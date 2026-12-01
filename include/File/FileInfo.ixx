@@ -1,7 +1,7 @@
 module;
 #include <utility>
 #include <QtCore/QFile>
-export module File:Info;
+export module File.Info;
 
 
 

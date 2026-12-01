@@ -2,7 +2,7 @@ module;
 
 #include <utility>
 
-module File:Info;
+module File.Info;
 
 namespace ArtifactCore {
 

@@ -206,6 +206,7 @@ void registerBuiltInConfigSchema() {
     schema.registerProperty({"Render/SolidRectBatch", "Enable batched solid-rect submission", QVariant::Bool, true});
     schema.registerProperty({"Render/SolidRectIndirect", "Use indirect draw for large solid-rect batches", QVariant::Bool, false});
     schema.registerProperty({"Render/SolidRectVerbose", "Log solid-rect batch flushes once per submit", QVariant::Bool, false});
+    schema.registerProperty({"Diagnostics/GpuPassTiming", "Record per-pass GPU timestamps for frame diagnostics", QVariant::Bool, false});
     schema.applyDefaultsToLayer(ConfigLayer::System);
 }
 }
@@ -399,6 +400,8 @@ Artifact::Grid::GridSettings ArtifactAppSettings::compositionGridSettings() cons
     settings.showMajor = impl_->store.valueBool("UI/CompositionGrid/ShowMajor", true);
     settings.showMinor = impl_->store.valueBool("UI/CompositionGrid/ShowMinor", true);
     settings.showAxis = impl_->store.valueBool("UI/CompositionGrid/ShowAxis", true);
+    settings.showNumbers =
+        impl_->store.valueBool("UI/CompositionGrid/ShowNumbers", false);
     settings.majorColor = ArtifactCore::FloatColor(
         impl_->store.value("UI/CompositionGrid/MajorColorR", 0.45).toFloat(),
         impl_->store.value("UI/CompositionGrid/MajorColorG", 0.45).toFloat(),
@@ -425,6 +428,7 @@ void ArtifactAppSettings::setCompositionGridSettings(
     impl_->store.setValue("UI/CompositionGrid/ShowMajor", settings.showMajor);
     impl_->store.setValue("UI/CompositionGrid/ShowMinor", settings.showMinor);
     impl_->store.setValue("UI/CompositionGrid/ShowAxis", settings.showAxis);
+    impl_->store.setValue("UI/CompositionGrid/ShowNumbers", settings.showNumbers);
     impl_->store.setValue("UI/CompositionGrid/MajorColorR", settings.majorColor.r());
     impl_->store.setValue("UI/CompositionGrid/MajorColorG", settings.majorColor.g());
     impl_->store.setValue("UI/CompositionGrid/MajorColorB", settings.majorColor.b());

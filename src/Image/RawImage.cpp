@@ -1,4 +1,5 @@
 module;
+#include <QtCore/qtypes.h>
 #include <limits>
 #include <iostream>
 #include <vector>

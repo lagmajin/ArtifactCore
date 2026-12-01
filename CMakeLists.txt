@@ -84,13 +84,8 @@ foreach(_artifact_source IN LISTS CORE_IMPL)
 endforeach()
 set(CORE_IMPL ${_artifact_normalized_core_impl})
 
-# Keep these sources out of the initial scanner pass because their MSVC build
-# uses explicit IFC/object edges. FileInfo is a private module partition that
-# CMake Ninja dyndep can misclassify as a second provider; OpenEXR is a primary
-# implementation with its own explicit MSVC dependency mapping. The final
-# Clang classification below handles each source according to its frontend.
+# OpenEXR uses explicit MSVC dependency mapping.
 set_source_files_properties(
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/File/FileInfo.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Image/OpenEXR.cpp"
     PROPERTIES CXX_SCAN_FOR_MODULES OFF
 )
@@ -146,11 +141,6 @@ if(MSVC)
             "/reference;ImageProcessing:AntiAliasing=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/ImageProcessing-AntiAliasing.ifc"
             "/reference;Particle=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Particle.ifc")
     set_source_files_properties(
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/File/FileInfo.cpp"
-        PROPERTIES
-            OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreFile.dir/include/File/FileInfo.ixx.obj"
-    )
-    set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Image/OpenEXR.cpp"
         PROPERTIES
             COMPILE_OPTIONS "/reference;Image.DeepImageBuffer=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Image.DeepImageBuffer.ifc;/reference;Core.Parallel=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.Parallel.ifc"
@@ -174,7 +164,6 @@ if(ARTIFACT_COMPILER_CLANG_GNU)
 endif()
 set(_artifact_scanned_impl ${CORE_IMPL})
 list(REMOVE_ITEM _artifact_scanned_impl
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/File/FileInfo.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Image/OpenEXR.cpp"
 )
 set_source_files_properties(${_artifact_scanned_impl} PROPERTIES CXX_SCAN_FOR_MODULES ON)
@@ -453,7 +442,7 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
     elseif(_artifact_impl_relative STREQUAL "src/Geometry/MeshImporter.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY
             COMPILE_OPTIONS
-                "/reference;MeshImporter=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/MeshImporter.ifc"
+                "/reference;MeshImporter=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreMeshImport.dir/MeshImporter.ifc"
                 "/reference;Mesh=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Mesh.ifc"
                 "/reference;Memory.SharedPtr=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Memory.SharedPtr.ifc"
                 "/reference;Utils.String.UniString=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Utils.String.UniString.ifc")
@@ -2315,12 +2304,6 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
                 "/reference;Property.Types=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Property.Types.ifc"
                 "/reference;FloatRGBA=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/FloatRGBA.ifc"
                 "/reference;Container.Debug.Registry=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Container.Debug.Registry.ifc")
-    elseif(_artifact_impl_relative STREQUAL "src/File/FileInfo.cpp")
-        # FileInfo is compiled by the split File target.  Its partition IFC
-        # must not resolve to the aggregate Core output directory.
-        set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY
-            COMPILE_OPTIONS
-                "/reference;File:Info=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreFile.dir/File-Info.ifc")
     elseif(_artifact_impl_relative MATCHES "^src/Configuration/" OR
            _artifact_impl_relative STREQUAL "src/Application/ArtifactAppSettings.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY
@@ -4610,6 +4593,10 @@ if(NOT TARGET ArtifactStdModule)
     endforeach()
 endif()
 
+set(_artifact_mesh_importer_module "${CMAKE_CURRENT_SOURCE_DIR}/include/Geometry/MeshImporter.ixx")
+set(_artifact_mesh_importer_impl "${CMAKE_CURRENT_SOURCE_DIR}/src/Geometry/MeshImporter.cpp")
+list(REMOVE_ITEM CORE_MODULES "${_artifact_mesh_importer_module}")
+list(REMOVE_ITEM CORE_IMPL "${_artifact_mesh_importer_impl}")
 add_library(ArtifactCore STATIC)
 
 set_target_properties(ArtifactCore PROPERTIES
@@ -4627,13 +4614,14 @@ endif()
 
 # MSVC specific C++23 modules settings
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCore PRIVATE /WX- /wd5050 /EHsc)
+    # Match the order used by the Video and Media module consumers.
+    target_compile_options(ArtifactCore PRIVATE /WX- /wd5050)
     # Enable C++23 standard (latest)
     target_compile_options(ArtifactCore PRIVATE $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest>)
     # Enable modules support
     target_compile_options(ArtifactCore PRIVATE $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module>)
     # Enable full C++23 library support
-    target_compile_options(ArtifactCore PRIVATE /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCore PRIVATE /Zc:__cplusplus /permissive- /EHsc)
     if(ARTIFACT_COMPILER_MSVC_CL)
         target_compile_options(ArtifactCore PRIVATE
             "/FI${CMAKE_CURRENT_SOURCE_DIR}/include/Compat/QtListForward.h")
@@ -4734,27 +4722,21 @@ if(MSVC)
     endif()
 endif()
 
-# DiligentEngine
-set(DILIGENT_CORE_LIBS "")
-set(DILIGENT_CORE_COMPILE_DEFINITIONS "")
-if(TARGET Diligent-GraphicsEngineD3D12-static)
-    list(APPEND DILIGENT_CORE_LIBS Diligent-GraphicsEngineD3D12-static)
-elseif(TARGET Diligent-GraphicsEngineD3D12-shared)
-    list(APPEND DILIGENT_CORE_LIBS Diligent-GraphicsEngineD3D12-shared)
-    list(APPEND DILIGENT_CORE_COMPILE_DEFINITIONS DILIGENT_D3D12_SHARED=1)
-endif()
-if(TARGET Diligent-GraphicsEngineD3DBase)
-    list(APPEND DILIGENT_CORE_LIBS Diligent-GraphicsEngineD3DBase)
+# Core exposes Diligent types, but D3D12 device creation belongs to the
+# application. Keep its backend and shader build prerequisites there.
+if(TARGET Diligent-PublicBuildSettings)
+    target_link_libraries(ArtifactCore PUBLIC Diligent-PublicBuildSettings)
 endif()
 if(TARGET Diligent-Common)
-    list(APPEND DILIGENT_CORE_LIBS Diligent-Common)
+    target_link_libraries(ArtifactCore PUBLIC Diligent-Common)
 endif()
-if(DILIGENT_CORE_LIBS)
-    target_link_libraries(ArtifactCore PUBLIC ${DILIGENT_CORE_LIBS})
-endif()
-if(DILIGENT_CORE_COMPILE_DEFINITIONS)
-    list(REMOVE_DUPLICATES DILIGENT_CORE_COMPILE_DEFINITIONS)
-    target_compile_definitions(ArtifactCore PUBLIC ${DILIGENT_CORE_COMPILE_DEFINITIONS})
+# GPUComputeContext references the Vulkan factory. Resolve it when linking
+# a consumer of the Core archive, without ordering Core compilation after it.
+if(TARGET Diligent-GraphicsEngineVk-static)
+    target_link_libraries(ArtifactCore INTERFACE Diligent-GraphicsEngineVk-static)
+elseif(TARGET Diligent-GraphicsEngineVk-shared)
+    target_link_libraries(ArtifactCore INTERFACE Diligent-GraphicsEngineVk-shared)
+    target_compile_definitions(ArtifactCore PRIVATE DILIGENT_VK_SHARED=1)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -5076,20 +5058,25 @@ if(TARGET ufbx)
     target_link_libraries(ArtifactCore PUBLIC ufbx)
 endif()
 
-# OpenUSD (libs/openusd submodule). Only the stage/shade/geom reader subset is
-# linked; tools, tests, python and docs are disabled in the root CMakeLists.
+add_library(ArtifactCoreMeshImport STATIC)
+set_target_properties(ArtifactCoreMeshImport PROPERTIES
+    CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+    CXX_MODULE_STD OFF FOLDER "ArtifactCore/Libraries")
+target_sources(ArtifactCoreMeshImport
+    PRIVATE "${_artifact_mesh_importer_impl}"
+    PUBLIC FILE_SET CXX_MODULES FILES "${_artifact_mesh_importer_module}")
+target_link_libraries(ArtifactCoreMeshImport PUBLIC ArtifactCore)
+target_compile_options(ArtifactCoreMeshImport PRIVATE
+    "$<TARGET_PROPERTY:ArtifactCore,COMPILE_OPTIONS>")
+
+# Keep OpenUSD generated-header ordering on the importer target.
 if(TARGET usd AND TARGET usdGeom AND TARGET usdShade)
-    target_link_libraries(ArtifactCore PUBLIC usd usdGeom usdShade)
-    # OpenUSD exposes only its install include path to consumers; its build
-    # header tree is PRIVATE. Reuse that tree for the in-source integration.
-    target_include_directories(ArtifactCore PRIVATE
+    target_link_libraries(ArtifactCoreMeshImport PRIVATE usd usdGeom usdShade)
+    target_include_directories(ArtifactCoreMeshImport PRIVATE
         "$<TARGET_PROPERTY:usd,INCLUDE_DIRECTORIES>"
         "${CMAKE_BINARY_DIR}/libs/openusd/include"
         "${CMAKE_SOURCE_DIR}/libs/openusd")
-    target_compile_definitions(ArtifactCore PRIVATE ARTIFACT_WITH_OPENUSD)
-    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Geometry/MeshImporter.cpp"
-        APPEND PROPERTY OBJECT_DEPENDS
-        "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/CXX.dd")
+    target_compile_definitions(ArtifactCoreMeshImport PRIVATE ARTIFACT_WITH_OPENUSD)
     message(STATUS "ArtifactCore: OpenUSD stage import enabled")
 else()
     message(STATUS "ArtifactCore: OpenUSD not available, USDC/USDZ import disabled")
@@ -5284,7 +5271,6 @@ target_sources(ArtifactCoreAI
     PRIVATE ${ARTIFACTCORE_AI_IMPL}
     PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_AI_MODULES}
 )
-target_link_libraries(ArtifactCoreAI PUBLIC ArtifactCore)
 if(TARGET onnxruntime::onnxruntime)
     target_link_libraries(ArtifactCoreAI PRIVATE onnxruntime::onnxruntime)
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/AI/OnnxImageSegmenter.cpp"
@@ -5299,7 +5285,7 @@ target_include_directories(ArtifactCoreAI PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreAI PRIVATE /EHsc /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreAI PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreAI PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -5361,7 +5347,7 @@ target_sources(ArtifactCoreMedia
     PRIVATE ${ARTIFACTCORE_MEDIA_IMPL}
     PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_MEDIA_MODULES}
 )
-target_link_libraries(ArtifactCoreMedia PUBLIC ArtifactCore ArtifactCoreVideo ArtifactCoreThread)
+target_link_libraries(ArtifactCoreMedia PUBLIC ArtifactCoreVideo ArtifactCoreThread)
 target_include_directories(ArtifactCoreMedia PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
@@ -6184,7 +6170,7 @@ target_include_directories(ArtifactCoreNLE PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreNLE PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreNLE PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- $<$<BOOL:${ARTIFACT_COMPILER_CLANG_CL}>:/EHsc>)
     target_compile_definitions(ArtifactCoreNLE PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6218,7 +6204,7 @@ target_include_directories(ArtifactCorePlayback PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCorePlayback PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCorePlayback PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- $<$<BOOL:${ARTIFACT_COMPILER_CLANG_CL}>:/EHsc>)
     target_compile_definitions(ArtifactCorePlayback PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6341,7 +6327,7 @@ target_include_directories(ArtifactCoreEvent PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreEvent PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreEvent PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- $<$<BOOL:${ARTIFACT_COMPILER_CLANG_CL}>:/EHsc>)
     target_compile_definitions(ArtifactCoreEvent PRIVATE PLATFORM_WIN32 _GUARDOVERFLOW_CRT_ALLOCATORS=1 _WIN32_WINNT=0x0A00 WINVER=0x0A00 _UNICODE UNICODE GLOG_USE_GLOG_EXPORT)
 endif()
 
@@ -6504,7 +6490,7 @@ target_include_directories(ArtifactCoreConfiguration PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreConfiguration PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreConfiguration PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- $<$<BOOL:${ARTIFACT_COMPILER_CLANG_CL}>:/EHsc>)
     target_compile_definitions(ArtifactCoreConfiguration PRIVATE PLATFORM_WIN32 _GUARDOVERFLOW_CRT_ALLOCATORS=1 _WIN32_WINNT=0x0A00 WINVER=0x0A00 _UNICODE UNICODE GLOG_USE_GLOG_EXPORT)
 endif()
 target_sources(ArtifactCoreExport
@@ -6596,7 +6582,7 @@ target_sources(ArtifactCoreGrid PRIVATE ${ARTIFACTCORE_GRID_IMPL} PUBLIC FILE_SE
 target_link_libraries(ArtifactCoreGrid PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreGrid PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreGrid PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreGrid PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- $<$<BOOL:${ARTIFACT_COMPILER_CLANG_CL}>:/EHsc>)
 endif()
 
 add_library(ArtifactCoreColorCollection STATIC)
@@ -7043,6 +7029,8 @@ endif()
 # file sets for the same provider.
 get_cmake_property(_artifactcore_cmake_variables VARIABLES)
 set(_artifactcore_module_implementation_sources)
+list(APPEND _artifactcore_module_implementation_sources
+    "${_artifact_mesh_importer_impl}")
 foreach(_artifactcore_variable IN LISTS _artifactcore_cmake_variables)
     if(_artifactcore_variable MATCHES "_IMPL$")
         foreach(_artifactcore_source IN LISTS ${_artifactcore_variable})
@@ -7127,54 +7115,11 @@ endif()
 # module map instead of MSVC's IFC references. Apply it after every split-
 # target property block so stale MSVC edges cannot bypass the scanner or
 # create dyndep cycles.
-function(artifactcore_configure_fileinfo_partition_for_clang source)
-    # CMake's Ninja dyndep treats this private module partition as a second
-    # provider. Keep its hand-authored interface dependency, translated from
-    # MSVC IFC syntax to Clang PCM syntax for either Clang frontend.
-    set_source_files_properties("${source}" PROPERTIES CXX_SCAN_FOR_MODULES OFF)
-    get_source_file_property(_fileinfo_compile_flags "${source}" COMPILE_FLAGS)
-    if(_fileinfo_compile_flags AND
-       NOT _fileinfo_compile_flags STREQUAL "NOTFOUND")
-        string(REPLACE " /TP" " " _fileinfo_compile_flags
-            "${_fileinfo_compile_flags}")
-        string(REPLACE "/TP " " " _fileinfo_compile_flags
-            "${_fileinfo_compile_flags}")
-        string(STRIP "${_fileinfo_compile_flags}" _fileinfo_compile_flags)
-        set_property(SOURCE "${source}" PROPERTY COMPILE_FLAGS
-            "${_fileinfo_compile_flags}")
-    endif()
-
-    get_source_file_property(_fileinfo_compile_options "${source}" COMPILE_OPTIONS)
-    if(_fileinfo_compile_options AND
-       NOT _fileinfo_compile_options STREQUAL "NOTFOUND")
-        set(_fileinfo_filtered_options)
-        set(_fileinfo_reference_value OFF)
-        foreach(_fileinfo_option IN LISTS _fileinfo_compile_options)
-            if(_fileinfo_reference_value)
-                string(REPLACE ".ifc" ".pcm" _fileinfo_clang_module_file
-                    "${_fileinfo_option}")
-                list(APPEND _fileinfo_filtered_options
-                    "-fmodule-file=${_fileinfo_clang_module_file}")
-                set(_fileinfo_reference_value OFF)
-            elseif(_fileinfo_option STREQUAL "/reference")
-                set(_fileinfo_reference_value ON)
-            else()
-                list(APPEND _fileinfo_filtered_options "${_fileinfo_option}")
-            endif()
-        endforeach()
-        set_property(SOURCE "${source}" PROPERTY COMPILE_OPTIONS
-            "${_fileinfo_filtered_options}")
-    endif()
-endfunction()
-
 if(ARTIFACT_COMPILER_CLANG_GNU OR ARTIFACT_COMPILER_CLANG_CL)
     foreach(_artifactcore_source IN LISTS
             _artifactcore_module_implementation_sources)
         set(_artifactcore_use_clang_module_map OFF)
-        if(_artifactcore_source MATCHES "/src/File/FileInfo[.]cpp$")
-            artifactcore_configure_fileinfo_partition_for_clang(
-                "${_artifactcore_source}")
-        elseif(ARTIFACT_COMPILER_CLANG_GNU)
+        if(ARTIFACT_COMPILER_CLANG_GNU)
             set_source_files_properties("${_artifactcore_source}" PROPERTIES
                 CXX_SCAN_FOR_MODULES ON)
             if(_artifactcore_source MATCHES "[.]cppm$")
@@ -7182,10 +7127,14 @@ if(ARTIFACT_COMPILER_CLANG_GNU OR ARTIFACT_COMPILER_CLANG_CL)
                     COMPILE_OPTIONS -x c++)
             endif()
             set(_artifactcore_use_clang_module_map ON)
-        elseif(ARTIFACT_COMPILER_CLANG_CL AND
-               _artifactcore_source MATCHES "[.]cpp$")
+        elseif(ARTIFACT_COMPILER_CLANG_CL)
             set_source_files_properties("${_artifactcore_source}" PROPERTIES
                 CXX_SCAN_FOR_MODULES ON)
+            if(_artifactcore_source MATCHES "[.]cppm$")
+                # These are implementation units, not module providers.
+                set_property(SOURCE "${_artifactcore_source}" APPEND PROPERTY
+                    COMPILE_OPTIONS /TP)
+            endif()
             set(_artifactcore_use_clang_module_map ON)
         endif()
 
@@ -7262,7 +7211,7 @@ endif()
 # OBJECT_DEPENDS edge from them to a module interface object would make ninja
 # report a cycle through CXX.dd.
 # ---------------------------------------------------------------------------
-if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
+if(MSVC AND NOT ARTIFACT_COMPILER_CLANG_CL AND CMAKE_GENERATOR MATCHES "Ninja")
     get_cmake_property(_artifact_closure_variables VARIABLES)
     foreach(_artifact_closure_variable IN LISTS _artifact_closure_variables)
         if(_artifact_closure_variable MATCHES "^ARTIFACTCORE_(.+)_MODULES$")

@@ -101,7 +101,7 @@ namespace ArtifactCore
 #if VULKAN_SUPPORTED
   EngineVkCreateInfo engineVKCI;
 
-  auto pVKFactory = GetEngineFactoryVk();
+  auto pVKFactory = LoadAndGetEngineFactoryVk();
   if (!pVKFactory)
   {
    return;

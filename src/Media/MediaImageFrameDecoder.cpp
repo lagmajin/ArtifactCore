@@ -17,7 +17,6 @@ module;
 module MediaImageFrameDecoder;
 
 import Video.VideoFrame;
-import Memory.SharedPtr;
 
 
 namespace ArtifactCore {
@@ -312,7 +311,7 @@ GpuVideoFrame makeGpuVideoFrameFromFrame(AVFrame* frame)
                     av_frame_free(&cloned);
                 }
             });
-        SharedPtr<void> frameRef(clonedFrame);
+        decltype(out.lifetime) frameRef(clonedFrame);
         if (!frameRef) {
             return out;
         }
@@ -362,7 +361,7 @@ GpuVideoFrame makeGpuVideoFrameFromFrame(AVFrame* frame)
                 av_frame_free(&cloned);
             }
         });
-    SharedPtr<void> frameRef(clonedFrame);
+    decltype(out.lifetime) frameRef(clonedFrame);
     if (!frameRef) {
         return out;
     }

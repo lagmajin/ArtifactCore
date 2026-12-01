@@ -109,7 +109,7 @@ struct GridSettings {
     bool showMajor   = true;
     bool showMinor   = true;
     bool showAxis    = true;    ///< 原点（X=0,Y=0）線を強調
-    bool showNumbers = false;   ///< グリッド数値を描画（後で拡張）
+    bool showNumbers = false;   ///< グリッド座標ラベルを表示
 
     // --- キャッシュ・計算結果（readonly）---
     mutable float cachedMajorPixelInterval = 0.0f;

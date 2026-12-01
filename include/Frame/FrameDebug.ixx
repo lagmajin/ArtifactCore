@@ -168,6 +168,9 @@ struct FrameDebugSnapshot {
     double renderLastFrameMs = 0.0;
     double renderAverageFrameMs = 0.0;
     double renderGpuFrameMs = 0.0;
+    // Per-pass GPU timings as "name=1.234ms | ..." when
+    // ARTIFACT_ENABLE_GPU_PASS_TIMING is enabled, otherwise "unavailable".
+    QString gpuPassTiming;
     bool renderGpuTimingAvailable = false;
     std::uint64_t renderGpuTimingExecutionId = 0;
     RenderCostStats renderCost;
@@ -475,6 +478,7 @@ inline QJsonObject FrameDebugSnapshot::toJson() const
     json.insert(QStringLiteral("renderLastFrameMs"), renderLastFrameMs);
     json.insert(QStringLiteral("renderAverageFrameMs"), renderAverageFrameMs);
     json.insert(QStringLiteral("renderGpuFrameMs"), renderGpuFrameMs);
+    json.insert(QStringLiteral("gpuPassTiming"), gpuPassTiming);
     json.insert(QStringLiteral("renderGpuTimingAvailable"), renderGpuTimingAvailable);
     json.insert(QStringLiteral("renderGpuTimingExecutionId"),
                 QString::number(renderGpuTimingExecutionId));
@@ -538,6 +542,7 @@ inline FrameDebugSnapshot FrameDebugSnapshot::fromJson(const QJsonObject& json)
     snapshot.renderLastFrameMs = json.value(QStringLiteral("renderLastFrameMs")).toDouble();
     snapshot.renderAverageFrameMs = json.value(QStringLiteral("renderAverageFrameMs")).toDouble();
     snapshot.renderGpuFrameMs = json.value(QStringLiteral("renderGpuFrameMs")).toDouble();
+    snapshot.gpuPassTiming = json.value(QStringLiteral("gpuPassTiming")).toString();
     snapshot.renderGpuTimingAvailable = json.value(
         QStringLiteral("renderGpuTimingAvailable")).toBool();
     snapshot.renderGpuTimingExecutionId = json.value(
