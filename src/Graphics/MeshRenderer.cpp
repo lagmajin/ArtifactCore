@@ -2198,6 +2198,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                                 out bool sceneLinearOutput) {
     closureWeight = 1.0f;
     sceneLinearOutput = false;
+    bool graphDiffuseOnly = false;
     float4 graphPrincipledFactors = PrincipledFactors;
     float4 graphClearcoatFactors = ClearcoatFactors;
     float4 graphClearcoatTintFactors = ClearcoatTintFactors;
@@ -2898,10 +2899,15 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                 (1.0 - metallic) * (1.0 - saturate(graphPrincipledFactors.z)) *
                 (diffuseLightScatter * diffuseViewScatter / 3.14159265) *
                 coatEnergy;
+            if (graphDiffuseOnly) {
+                // The Diffuse BSDF uses a Lambert base lobe at zero roughness;
+                // its roughness is applied by the Oren-Nayar path below.
+                burleyDiffuse = solidBase.rgb / 3.14159265;
+            }
             float diffuseSigma = saturate(graphSubsurfaceScatteringFactors.y);
             if (diffuseSigma > 1.0e-5) {
-                // Preserve the Burley base lobe while applying the Oren-Nayar
-                // single-scatter response and albedo-dependent energy return.
+                // Apply the rough-diffuse single-scatter response and
+                // albedo-dependent energy return to the selected diffuse base.
                 float diffuseOrenA = rcp(3.14159265 + diffuseSigma *
                                          (1.57079633 - 0.66666667));
                 float diffuseOrenB = diffuseSigma * diffuseOrenA;
@@ -3059,8 +3065,9 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
     float studioLight = 0.24 + key * 0.58 + fill * 0.18 + hemisphere * 0.10;
     float3 rimColor = lerp(solidBase.rgb, float3(1.0, 1.0, 1.0), 0.55);
     float specularPower = lerp(96.0, 4.0, roughness);
-    float studioSpecular = pow(saturate(key), specularPower) *
-                           lerp(0.08, 0.55, metallic);
+    float studioSpecular = graphDiffuseOnly ? 0.0
+        : pow(saturate(key), specularPower) *
+              lerp(0.08, 0.55, metallic);
     float3 studioEmission = emissionSample.rgb * emissionTint *
                             emissionStrength;
     float3 studioViewDirection = normalize(-In.ViewPosition);
@@ -3072,8 +3079,10 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
         clearcoatWeight, materialSheenTint, sheenRoughness,
         graphPrincipledFactors, graphClearcoatFactors,
         graphClearcoatTintFactors);
+    float3 studioRim = graphDiffuseOnly ? float3(0.0, 0.0, 0.0)
+                                        : rimColor * rim * 0.10;
     float3 studioHdr = (solidBase.rgb * studioLight * cavity +
-                        rimColor * rim * 0.10 +
+                        studioRim +
                         lerp(float3(1.0, 1.0, 1.0), solidBase.rgb,
                              metallic) * studioSpecular) * ao +
                        studioEmission;

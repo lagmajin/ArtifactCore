@@ -27,22 +27,22 @@ GUIエディタ上でユーザーが繋いだノード群から、リアルタ�
 *   選択中3D layerのマテリアルへgraph JSONを適用する。バックグラウンドcompile、Undo契約、save/reload、失敗表示と復旧の実動作は別途検証が必要。
 
 ### [~] フェーズ 4: 実用的なシェーダーノードの拡充 (部分実装)
-*   Value/RGB、Image Texture、Noise/Voronoi、Math、Mix、Color Ramp、color conversion、Principled、Emission、Fresnel、Normal Map、Bumpなどを実装済み。2026-12-03にRGB `SeparateColor`（R/G/B/A scalar outputs）、Vector2 `Mapping`（scale/offset/Z rotation）、`Emission` surface nodeを追加。
-*   Mappingは2D Point変換（scale→Z rotation→translation）のみ。3D mapping modes、動的なtransform input sockets、UV set選択・Image Texture slotごとの自動UV transform、Separate XYZ/HSV、型安全な変換、error/rollback、ノードごとのBlender数値・画像parityは残課題。現出力はRaster fixed-PBR Principled bundleに限られ、一般closureや任意lighting graphではない。
+*   Value/RGB、Image Texture、Noise/Voronoi、Math、Mix、Color Ramp、color conversion、Principled、Diffuse BSDF、Emission、Fresnel、Normal Map、Bumpなどを実装済み。2026-12-03にRGB `SeparateColor`（R/G/B/A scalar outputs）、Vector2 `Mapping`（scale/offset/Z rotation）、`Emission`と`Diffuse BSDF`のsurface closureを追加。
+*   Mappingは2D Point変換（scale→Z rotation→translation）のみ。3D mapping modes、動的なtransform input sockets、UV set選択・Image Texture slotごとの自動UV transform、Separate XYZ/HSV、型安全な変換、error/rollback、ノードごとのBlender数値・画像parityは残課題。出力は固定MeshRenderer lighting evaluatorに対応するPrincipled/Diffuse/Emission closureに限られ、一般closureや任意lighting graphではない。
 
 ## Blender-like flexibility: required output architecture (partially implemented)
 
-Node coverage alone does not meet the requested flexibility. `PinType::Shader` still uses a legacy bundle of `baseColor`, `metallic`, `roughness`, `emission`, `alpha`, `normal`, and `occlusion`. A new partial path handles one Principled branch mixed with Emission branches: `MixShaderNode` carries a PBR weight and separate weighted emission radiance, and `MeshRenderer` adds that radiance after its PBR lighting evaluation. `MaterialOutputNode` still adapts to the fixed PBR pixel shader. More than one Principled branch or an implicit default branch keeps the legacy per-field interpolation, so general closure composition remains unimplemented.
+Node coverage alone does not meet the requested flexibility. `PinType::Shader` is a connection marker while the raster integration lowers supported closures into HLSL strings for the fixed MeshRenderer lighting evaluator. The current path flattens reachable Principled, Diffuse, Emission, and implicit default Principled leaves, propagates Mix Shader weights, and evaluates each leaf independently. The Diffuse branch uses a Lambert base at zero roughness and the renderer's Oren-Nayar rough-diffuse path above zero, with other PBR lobes disabled. Material Output selects a unique active output when several exist. Closure kinds outside this bounded set and a backend-neutral, typed closure IR remain unimplemented.
 
 The next architecture milestone must preserve shader meaning through output and backend evaluation:
 
 1. Define a typed, serializable surface-expression/closure representation whose identity and parameters are independent of HLSL text and Diligent objects. Keep scalar/vector/color values and resource references typed alongside the closure sockets.
-2. Extend the current one-Principled-plus-Emission path to arbitrary weighted closure composition. The renderer must evaluate each Principled branch instead of interpolating PBR parameters when several are connected.
-3. Make `Material Output` consume an explicit surface result, with displacement and future volume outputs represented separately. Reject ambiguous multiple outputs and incompatible closure links with stable diagnostics.
+2. Extend the current weighted Principled/Diffuse/Emission path to additional closure kinds only when their individual lighting semantics can be represented and verified. Keep each branch independently evaluated instead of interpolating PBR parameters.
+3. Make `Material Output` consume a typed surface result, with displacement and future volume outputs represented separately. Preserve unique active-output selection and reject unsupported closure links with stable diagnostics.
 4. Place backend code generation and lighting evaluation behind the renderer integration boundary. Keep the current fixed-PBR path available as a compatibility route while the closure evaluator is introduced; do not make Core graph types depend on Diligent handles or shader-language source strings.
-5. Establish semantic fixtures for single Principled, emission, two weighted surface branches, normal/displacement routing, resource sampling, serialization migration, and failure recovery. Validate compiler output and rendered results on each supported backend before claiming parity.
+5. Establish semantic fixtures for single Principled, Diffuse, Emission, two weighted surface branches, normal/displacement routing, resource sampling, serialization migration, and failure recovery. Validate compiler output and rendered results on each supported backend before claiming parity.
 
-Exit criteria are a closure-preserving graph through JSON save/reload, node editing, compilation, and final rendered output; all `Mix Shader` branches evaluated as their own closure contributions; and verified D3D12/Vulkan behavior with measured compile/cache and steady-state allocation costs. The current Emission path is an initial implementation slice and does not satisfy this milestone.
+Exit criteria are a closure-preserving graph through JSON save/reload, node editing, compilation, and final rendered output; all `Mix Shader` branches evaluated as their own closure contributions; and verified D3D12/Vulkan behavior with measured compile/cache and steady-state allocation costs. The current Principled/Diffuse/Emission path is a source implementation slice and does not satisfy this milestone.
 
 ### 次の評価段階
 

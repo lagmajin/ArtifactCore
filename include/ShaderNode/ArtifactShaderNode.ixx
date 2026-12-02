@@ -41,9 +41,8 @@ namespace ShaderNode {
         Vector3,
         Vector4,
         Texture2D,
-        // Surface-shader link. The legacy renderer path currently lowers the
-        // shader graph to a Principled PBR branch plus weighted emission
-        // contributions; this is not a general closure value yet.
+        // Surface-shader link. The raster path evaluates a bounded set of
+        // independent weighted closure branches, not arbitrary closure data.
         Shader
     };
 
@@ -132,8 +131,8 @@ namespace ShaderNode {
     };
 
     // --- Blender-style material graph (realtime lowering) ---
-    // The MeshRenderer evaluates every flattened Principled/Emission closure
-    // independently, then combines the branch radiance using Mix Shader
+    // The MeshRenderer evaluates each flattened Principled/Diffuse/Emission
+    // closure independently, then combines branch radiance using Mix Shader
     // weights. The graph remains limited to the closure kinds declared here.
     // compileMaterialGraph() emits helperHlsl (global scope) and blockHlsl
     // (the per-closure evaluator body after its texture samples). The body
@@ -285,6 +284,13 @@ namespace ShaderNode {
     class PrincipledBSDFNode : public ShaderNodeBase {
     public:
         PrincipledBSDFNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
+    // Blender Diffuse BSDF: diffuse-only closure with Lambert and rough diffuse.
+    class DiffuseBSDFNode : public ShaderNodeBase {
+    public:
+        DiffuseBSDFNode(const std::string& nodeId);
         std::string generateHLSL() const override;
     };
 
