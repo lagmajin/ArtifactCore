@@ -2428,14 +2428,14 @@ namespace ShaderNode {
                         if (!normalSource.first || !normalSource.second) {
                             return;
                         }
-                        if (dynamic_cast<const BumpNode*>(
+                        if (!dynamic_cast<const NormalMapNode*>(
                                 normalSource.first)) {
-                            const std::string bumpNormal =
+                            const std::string worldNormal =
                                 sanitizeShaderId(normalSource.first->id) +
                                 "_" + normalSource.second->name;
                             block += std::format(
                                 "        graphWorldNormal = normalize({0});\n",
-                                bumpNormal);
+                                worldNormal);
                             block +=
                                 "        graphUseWorldNormal = 1.0f;\n";
                             return;
