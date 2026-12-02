@@ -146,6 +146,7 @@ namespace ShaderNode {
         id = nodeId;
         name = "Texture Coordinate";
         addOutput("UV", PinType::Vector2);
+        addOutput("UV1", PinType::Vector2);
     }
 
     GeometryNode::GeometryNode(const std::string& nodeId) {
@@ -1750,6 +1751,7 @@ namespace ShaderNode {
                                      matFloat4Lit(n->r, n->g, n->b, n->a));
             } else if (dynamic_cast<const TexCoordNode*>(node)) {
                 block += std::format("    float2 {0}_UV = In.UV;\n", sid);
+                block += std::format("    float2 {0}_UV1 = In.UV1;\n", sid);
             } else if (const auto* n = dynamic_cast<const MappingNode*>(node)) {
                 const std::string vector = resolver.valueExpr(
                     node, "Vector", PinType::Vector2, "In.UV");

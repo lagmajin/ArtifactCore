@@ -156,7 +156,7 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
-    // Phase 1 exposes UV only (Blender TexCoord has more sockets).
+    // Phase 1 exposes mesh UV0 (UV) and UV1; Blender TexCoord has more sockets.
     class TexCoordNode : public ShaderNodeBase {
     public:
         TexCoordNode(const std::string& nodeId);
