@@ -513,7 +513,38 @@ namespace ShaderNode {
     }
 
     void NodeGraph::link(Pin* from, Pin* to) {
-        if (!from || !to || from->isInput || !to->isInput) return;
+        if (!from || !to || from->isInput || !to->isInput ||
+            from->type != to->type || !from->owner || !to->owner) {
+            return;
+        }
+
+        const auto ownsPin = [this](const Pin* pin, bool input) {
+            for (const auto& node : nodes) {
+                if (!node || node.get() != pin->owner) {
+                    continue;
+                }
+                const auto& pins = input ? node->inputs : node->outputs;
+                for (const auto& candidate : pins) {
+                    if (candidate.get() == pin) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            return false;
+        };
+        if (!ownsPin(from, false) || !ownsPin(to, true)) {
+            return;
+        }
+
+        // Inputs have one source. The editor disconnects before rewiring; a
+        // direct duplicate or second writer is rejected without changing it.
+        for (const auto& link : links) {
+            if (link && link->toPin == to) {
+                return;
+            }
+        }
+
         auto nwLink = std::make_unique<Link>();
         nwLink->fromPin = from;
         nwLink->toPin = to;
@@ -1286,7 +1317,11 @@ namespace ShaderNode {
                 ++skippedLinks;
                 continue;
             }
+            const size_t linkCountBefore = staged.links.size();
             staged.link(fromPin, toPin);
+            if (staged.links.size() == linkCountBefore) {
+                ++skippedLinks;
+            }
         }
         if (skippedLinks > 0) {
             result.error = "skipped " + std::to_string(skippedLinks) + " link(s)";
