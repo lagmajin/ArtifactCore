@@ -24,7 +24,29 @@ import Container.NamedVector;
 namespace Artifact {
 namespace ShaderNode {
 
+    namespace {
+    std::string matFloatLit(float v);
+    }
+
     std::string Pin::getDefaultValueString() const {
+        if (hasDefaultValue && isInput) {
+            switch (type) {
+                case PinType::Float:
+                    return matFloatLit(defaultValue[0]);
+                case PinType::Vector2:
+                    return std::format("float2({0},{1})", matFloatLit(defaultValue[0]),
+                                       matFloatLit(defaultValue[1]));
+                case PinType::Vector3:
+                    return std::format("float3({0},{1},{2})", matFloatLit(defaultValue[0]),
+                                       matFloatLit(defaultValue[1]), matFloatLit(defaultValue[2]));
+                case PinType::Vector4:
+                    return std::format("float4({0},{1},{2},{3})", matFloatLit(defaultValue[0]),
+                                       matFloatLit(defaultValue[1]), matFloatLit(defaultValue[2]),
+                                       matFloatLit(defaultValue[3]));
+                default:
+                    break;
+            }
+        }
         switch(type) {
             case PinType::Float: return "0.0";
             case PinType::Vector2: return "float2(0.0, 0.0)";
@@ -76,10 +98,6 @@ namespace ShaderNode {
         pin->owner = this;
         pin->isInput = false;
         outputs.push_back(std::move(pin));
-    }
-
-    namespace {
-    std::string matFloatLit(float v);
     }
 
     ColorNode::ColorNode(const std::string& nodeId) {
@@ -667,6 +685,15 @@ namespace ShaderNode {
 
     struct MatResolver {
         const NodeGraph* graph = nullptr;
+        const Pin* inputPinFor(const ShaderNodeBase* node,
+                               const std::string& inputName) const {
+            for (const auto& input : node->inputs) {
+                if (input && input->name == inputName) {
+                    return input.get();
+                }
+            }
+            return nullptr;
+        }
         // (source node, source output pin) for a value input, or null.
         std::pair<const ShaderNodeBase*, const Pin*> sourceFor(
             const ShaderNodeBase* node, const std::string& inputName,
@@ -695,6 +722,10 @@ namespace ShaderNode {
             PinType fromType = toType;
             const auto src = sourceFor(node, pin, &fromType);
             if (!src.first || !src.second) {
+                const Pin* input = inputPinFor(node, pin);
+                if (input && input->hasDefaultValue && input->type == toType) {
+                    return input->getDefaultValueString();
+                }
                 return fallback;
             }
             const std::string v = sanitizeShaderId(src.first->id) + "_" +
@@ -911,6 +942,28 @@ namespace ShaderNode {
             p[QStringLiteral("b")] = static_cast<double>(v->b);
             p[QStringLiteral("a")] = static_cast<double>(v->a);
         }
+        QJsonObject socketDefaults;
+        for (const auto& input : n->inputs) {
+            if (!input || !input->hasDefaultValue || !input->isInput) {
+                continue;
+            }
+            size_t laneCount = 0;
+            switch (input->type) {
+                case PinType::Float: laneCount = 1; break;
+                case PinType::Vector2: laneCount = 2; break;
+                case PinType::Vector3: laneCount = 3; break;
+                case PinType::Vector4: laneCount = 4; break;
+                default: continue;
+            }
+            QJsonArray values;
+            for (size_t lane = 0; lane < laneCount; ++lane) {
+                values.push_back(static_cast<double>(input->defaultValue[lane]));
+            }
+            socketDefaults[QString::fromStdString(input->name)] = values;
+        }
+        if (!socketDefaults.isEmpty()) {
+            p[QStringLiteral("socketDefaults")] = socketDefaults;
+        }
     }
 
     void matReadParams(ShaderNodeBase* n, const QJsonObject& p) {
@@ -985,11 +1038,70 @@ namespace ShaderNode {
         return nullptr;
     }
 
+    bool matReadSocketDefaults(ShaderNodeBase* node, const QJsonObject& params,
+                               std::string& error) {
+        const QJsonValue defaultsValue = params.value(QStringLiteral("socketDefaults"));
+        if (defaultsValue.isUndefined()) {
+            return true;
+        }
+        if (!defaultsValue.isObject()) {
+            error = "socketDefaults must be an object";
+            return false;
+        }
+        constexpr double maxFloat = static_cast<double>(std::numeric_limits<float>::max());
+        const QJsonObject defaults = defaultsValue.toObject();
+        for (auto it = defaults.constBegin(); it != defaults.constEnd(); ++it) {
+            const std::string name = it.key().toStdString();
+            Pin* input = matFindPin(node->inputs, name);
+            if (!input || !input->isInput) {
+                error = "unknown socket default: " + name;
+                return false;
+            }
+            size_t laneCount = 0;
+            switch (input->type) {
+                case PinType::Float: laneCount = 1; break;
+                case PinType::Vector2: laneCount = 2; break;
+                case PinType::Vector3: laneCount = 3; break;
+                case PinType::Vector4: laneCount = 4; break;
+                default:
+                    error = "socket default is not numeric: " + name;
+                    return false;
+            }
+            const QJsonValue value = it.value();
+            if (!value.isArray()) {
+                error = "socket default must be an array: " + name;
+                return false;
+            }
+            const QJsonArray values = value.toArray();
+            if (values.size() != static_cast<qsizetype>(laneCount)) {
+                error = "socket default has wrong arity: " + name;
+                return false;
+            }
+            float parsed[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+            for (size_t lane = 0; lane < laneCount; ++lane) {
+                const QJsonValue component = values.at(static_cast<qsizetype>(lane));
+                const double number = component.toDouble(
+                    std::numeric_limits<double>::quiet_NaN());
+                if (!component.isDouble() || !std::isfinite(number) ||
+                    number < -maxFloat || number > maxFloat) {
+                    error = "socket default contains an invalid number: " + name;
+                    return false;
+                }
+                parsed[lane] = static_cast<float>(number);
+            }
+            for (size_t lane = 0; lane < 4; ++lane) {
+                input->defaultValue[lane] = parsed[lane];
+            }
+            input->hasDefaultValue = true;
+        }
+        return true;
+    }
+
     } // namespace
 
     std::string NodeGraph::toJson(const std::vector<MaterialGraphLayout>& layout) const {
         QJsonObject root;
-        root[QStringLiteral("version")] = 1;
+        root[QStringLiteral("version")] = 2;
         root[QStringLiteral("kind")] = QStringLiteral("artifact-material-graph");
         QJsonArray nodeArray;
         for (const auto& node : nodes) {
@@ -1044,7 +1156,8 @@ namespace ShaderNode {
             return result;
         }
         const QJsonObject root = document.object();
-        if (root.value(QStringLiteral("version")).toInt(-1) != 1) {
+        const int version = root.value(QStringLiteral("version")).toInt(-1);
+        if (version != 1 && version != 2) {
             result.error = "unsupported material graph version";
             return result;
         }
@@ -1114,6 +1227,9 @@ namespace ShaderNode {
                 }
             }
             matReadParams(created.get(), params);
+            if (!matReadSocketDefaults(created.get(), params, result.error)) {
+                return result;
+            }
             double x = 0.0;
             double y = 0.0;
             bool hasPos = false;

@@ -55,6 +55,8 @@ namespace ShaderNode {
         PinType type;
         ShaderNodeBase* owner;
         bool isInput;
+        float defaultValue[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        bool hasDefaultValue = false;
         std::string getDefaultValueString() const;
     };
 
