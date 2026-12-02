@@ -373,6 +373,13 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    // Exposes Vector3 components as typed scalar outputs.
+    class SeparateXYZNode : public ShaderNodeBase {
+    public:
+        SeparateXYZNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
     // Two-dimensional UV scale/offset mapping with stable, editable defaults.
     class MappingNode : public ShaderNodeBase {
     public:

@@ -382,6 +382,15 @@ namespace ShaderNode {
         addOutput("A", PinType::Float);
     }
 
+    SeparateXYZNode::SeparateXYZNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Separate XYZ";
+        addInput("Vector", PinType::Vector3);
+        addOutput("X", PinType::Float);
+        addOutput("Y", PinType::Float);
+        addOutput("Z", PinType::Float);
+    }
+
     MappingNode::MappingNode(const std::string& nodeId) {
         id = nodeId;
         name = "Mapping";
@@ -521,6 +530,10 @@ namespace ShaderNode {
 
     std::string SeparateColorNode::generateHLSL() const {
         return std::format("// Separate Color node {} (material-graph only)\n", id);
+    }
+
+    std::string SeparateXYZNode::generateHLSL() const {
+        return std::format("// Separate XYZ node {} (material-graph only)\n", id);
     }
 
     std::string MappingNode::generateHLSL() const {
@@ -909,6 +922,7 @@ namespace ShaderNode {
         if (dynamic_cast<const HueSatValNode*>(n)) return "HueSatVal";
         if (dynamic_cast<const LuminanceNode*>(n)) return "Luminance";
         if (dynamic_cast<const SeparateColorNode*>(n)) return "SeparateColor";
+        if (dynamic_cast<const SeparateXYZNode*>(n)) return "SeparateXYZ";
         if (dynamic_cast<const MappingNode*>(n)) return "Mapping";
         if (dynamic_cast<const MapRangeNode*>(n)) return "MapRange";
         if (dynamic_cast<const ClampNode*>(n)) return "Clamp";
@@ -946,6 +960,7 @@ namespace ShaderNode {
         if (type == "HueSatVal") return std::make_unique<HueSatValNode>(id);
         if (type == "Luminance") return std::make_unique<LuminanceNode>(id);
         if (type == "SeparateColor") return std::make_unique<SeparateColorNode>(id);
+        if (type == "SeparateXYZ") return std::make_unique<SeparateXYZNode>(id);
         if (type == "Mapping") return std::make_unique<MappingNode>(id);
         if (type == "MapRange") return std::make_unique<MapRangeNode>(id);
         if (type == "Clamp") return std::make_unique<ClampNode>(id);
@@ -1857,6 +1872,13 @@ namespace ShaderNode {
                 block += std::format("    float {0}_G = ({1}).g;\n", sid, c);
                 block += std::format("    float {0}_B = ({1}).b;\n", sid, c);
                 block += std::format("    float {0}_A = ({1}).a;\n", sid, c);
+            } else if (dynamic_cast<const SeparateXYZNode*>(node)) {
+                const std::string vector = resolver.valueExpr(
+                    node, "Vector", PinType::Vector3,
+                    "float3(0.0f,0.0f,0.0f)");
+                block += std::format("    float {0}_X = ({1}).x;\n", sid, vector);
+                block += std::format("    float {0}_Y = ({1}).y;\n", sid, vector);
+                block += std::format("    float {0}_Z = ({1}).z;\n", sid, vector);
             } else if (const auto* n = dynamic_cast<const MapRangeNode*>(node)) {
                 const std::string v = resolver.valueExpr(
                     node, "Value", PinType::Float, "1.0f");
