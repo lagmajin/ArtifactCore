@@ -1268,6 +1268,115 @@ namespace ShaderNode {
                 return result;
             }
             const QJsonObject params = entry.value(QStringLiteral("params")).toObject();
+            constexpr double maxFloat =
+                static_cast<double>(std::numeric_limits<float>::max());
+            const auto validateFloatValue = [&](const QJsonValue& value,
+                                                const std::string& field) {
+                const double number = value.toDouble(
+                    std::numeric_limits<double>::quiet_NaN());
+                if (!value.isDouble() || !std::isfinite(number) ||
+                    number < -maxFloat || number > maxFloat) {
+                    result.error = "invalid float parameter: " + type + "." + field;
+                    return false;
+                }
+                return true;
+            };
+            const auto validateFloatField = [&](const QJsonObject& object,
+                                                const char* key) {
+                const QJsonValue value = object.value(QLatin1String(key));
+                return value.isUndefined() ||
+                       validateFloatValue(value, std::string(key));
+            };
+            const auto validateEnum = [&](const char* key, int minimum,
+                                          int maximum) {
+                const QJsonValue value = params.value(QLatin1String(key));
+                if (value.isUndefined()) {
+                    return true;
+                }
+                const double number = value.toDouble(
+                    std::numeric_limits<double>::quiet_NaN());
+                if (!value.isDouble() || !std::isfinite(number) ||
+                    std::floor(number) != number || number < minimum ||
+                    number > maximum) {
+                    result.error = "invalid enum parameter: " + type + "." + key;
+                    return false;
+                }
+                return true;
+            };
+            if (type == "Value" && !validateFloatField(params, "value")) {
+                return result;
+            }
+            if (type == "RGB" || type == "LegacyColor") {
+                if (!validateFloatField(params, "r") ||
+                    !validateFloatField(params, "g") ||
+                    !validateFloatField(params, "b") ||
+                    !validateFloatField(params, "a")) {
+                    return result;
+                }
+                const QJsonValue alpha = params.value(QStringLiteral("a"));
+                if (!alpha.isUndefined()) {
+                    const double value = alpha.toDouble();
+                    if (value < 0.0 || value > 1.0) {
+                        result.error = "Base Color alpha must be within [0,1]";
+                        return result;
+                    }
+                }
+            }
+            if (type == "Math" && !validateEnum("op", 0, 16)) {
+                return result;
+            }
+            if (type == "MixRGB" && !validateEnum("blend", 0, 7)) {
+                return result;
+            }
+            if (type == "ImageTexture" && !validateEnum("slot", 0, 5)) {
+                return result;
+            }
+            if (type == "MapRange" && !validateEnum("interp", 0, 3)) {
+                return result;
+            }
+            if (type == "ColorRamp") {
+                if (!validateEnum("interp", 0, 2)) {
+                    return result;
+                }
+                const QJsonValue stopsValue = params.value(QStringLiteral("stops"));
+                if (!stopsValue.isUndefined()) {
+                    if (!stopsValue.isArray()) {
+                        result.error = "Color Ramp stops must be an array";
+                        return result;
+                    }
+                    const QJsonArray stops = stopsValue.toArray();
+                    if (stops.isEmpty() || stops.size() > 64) {
+                        result.error = "Color Ramp stop count must be within [1,64]";
+                        return result;
+                    }
+                    for (qsizetype stopIndex = 0; stopIndex < stops.size(); ++stopIndex) {
+                        const QJsonValue stopValue = stops.at(stopIndex);
+                        if (!stopValue.isObject()) {
+                            result.error = "Color Ramp stop must be an object";
+                            return result;
+                        }
+                        const QJsonObject stop = stopValue.toObject();
+                        const char* keys[] = {"pos", "r", "g", "b", "a"};
+                        for (const char* key : keys) {
+                            const QJsonValue value = stop.value(QLatin1String(key));
+                            if (!value.isUndefined() &&
+                                !validateFloatValue(
+                                    value, "stops[" + std::to_string(stopIndex) +
+                                               "]." + key)) {
+                                return result;
+                            }
+                        }
+                        const QJsonValue alpha = stop.value(QStringLiteral("a"));
+                        if (!alpha.isUndefined()) {
+                            const double value = alpha.toDouble();
+                            if (value < 0.0 || value > 1.0) {
+                                result.error = "Color Ramp alpha must be within [0,1]";
+                                return result;
+                            }
+                        }
+                    }
+                }
+            }
             if (type == "SeparateColor") {
                 const QJsonValue mode = params.value(QStringLiteral("mode"));
                 if (!mode.isUndefined() &&
@@ -1277,8 +1386,6 @@ namespace ShaderNode {
                 }
             }
             if (type == "Mapping") {
-                constexpr double maxFloat =
-                    static_cast<double>(std::numeric_limits<float>::max());
                 const char* keys[] = {"scaleX", "scaleY", "rotationRadians",
                                       "offsetX", "offsetY"};
                 for (const char* key : keys) {
