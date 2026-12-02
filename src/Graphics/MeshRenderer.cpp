@@ -2477,6 +2477,7 @@ float4 PSMain(PSInput In) : SV_Target {
     if (In.Mode > 3.5 && In.Mode < 4.5) {
         float3 emissionColor =
             emissionSample.rgb * emissionTint * emissionStrength;
+        // __ARTIFACT_MATERIAL_GRAPH_EMISSION_RESULT__
         return float4(sceneLinearToMeshOutput(emissionColor), outputAlpha);
     }
     if (In.Mode > 4.5 && In.Mode < 6.5) {
@@ -3000,9 +3001,9 @@ float4 PSMain(PSInput In) : SV_Target {
         emissionColor *= evaluateEmissionLayerEnergy(
             worldNormal, coatNormal, viewDirection, metallic,
             clearcoatWeight, materialSheenTint, sheenRoughness);
-        return float4(sceneLinearToMeshOutput(
-                          directColor + ambientColor + emissionColor),
-                      outputAlpha);
+        float3 graphLitRadiance = directColor + ambientColor + emissionColor;
+        // __ARTIFACT_MATERIAL_GRAPH_LIT_RESULT__
+        return float4(sceneLinearToMeshOutput(graphLitRadiance), outputAlpha);
     }
 
     // Preserve the camera-relative studio rig when the composition has no
@@ -3033,7 +3034,9 @@ float4 PSMain(PSInput In) : SV_Target {
                         lerp(float3(1.0, 1.0, 1.0), solidBase.rgb,
                              metallic) * studioSpecular) * ao +
                        studioEmission;
-    return float4(sceneLinearToMeshOutput(studioHdr), outputAlpha);
+    float3 graphStudioRadiance = studioHdr;
+    // __ARTIFACT_MATERIAL_GRAPH_STUDIO_RESULT__
+    return float4(sceneLinearToMeshOutput(graphStudioRadiance), outputAlpha);
 }
 )";
 
@@ -4138,6 +4141,28 @@ void MeshRenderer::createPSO()
         if (bodyPos != std::string::npos) {
             meshPSFinal.replace(bodyPos, kMarker.size(), replacement);
         }
+        const bool hasMaterialGraph =
+            !pImpl_->materialGraphBlock_.empty();
+        const auto replaceGraphResult = [&](std::string_view marker,
+                                            const std::string& graphCode) {
+            const size_t markerPos = meshPSFinal.find(marker);
+            if (markerPos != std::string::npos) {
+                meshPSFinal.replace(markerPos, marker.size(),
+                                    hasMaterialGraph ? graphCode : std::string{});
+            }
+        };
+        replaceGraphResult(
+            "// __ARTIFACT_MATERIAL_GRAPH_EMISSION_RESULT__",
+            "        emissionColor = emissionColor * graphPbrWeight + "
+            "graphClosureEmission;\n");
+        replaceGraphResult(
+            "// __ARTIFACT_MATERIAL_GRAPH_LIT_RESULT__",
+            "        graphLitRadiance = graphLitRadiance * graphPbrWeight + "
+            "graphClosureEmission;\n");
+        replaceGraphResult(
+            "// __ARTIFACT_MATERIAL_GRAPH_STUDIO_RESULT__",
+            "    graphStudioRadiance = graphStudioRadiance * graphPbrWeight + "
+            "graphClosureEmission;\n");
     }
     const bool hdrMeshTarget = renderTargetFormat_ == TEX_FORMAT_RGBA16_FLOAT ||
                                renderTargetFormat_ == TEX_FORMAT_RGBA32_FLOAT;

@@ -1,5 +1,10 @@
 # Shader Node System (Project Roadmap & Progress)
 
+**最終更新:** 2026-12-03
+**ステータス:** In Progress
+
+このメモは初期ロードマップから現状へ更新したもの。詳細なR0〜R3の契約・評価状況は親repoの `docs/planned/MILESTONE_SHADER_GRAPH_RND_2026-11-13.md` と `docs/planned/MILESTONE_SHADER_GRAPH_R2_RUNTIME_PARITY_2026-11-15.md` を正とする。
+
 ## 🎯 プロジェクトの目的
 Blenderの「Shader Node」やUnreal Engineの「Material Editor」に相当する、有向非巡回グラフ(DAG)ベースのマテリアル／シェーダー構築システムのコア基盤を作成する。
 GUIエディタ上でユーザーが繋いだノード群から、リアルタイムで1つの巨大なHLSL/GLSLコード文字列を自動生成（コードジェネレート）し、JITコンパイルして描画に反映させるためのバックエンドアーキテクチャ。
@@ -13,17 +18,37 @@ GUIエディタ上でユーザーが繋いだノード群から、リアルタ�
 *   **配置場所**: `ArtifactCore\include\ShaderNode`, `ArtifactCore\src\ShaderNode`
 *   **モジュール名**: `Artifact.ShaderNode.Core`
 
-### [ ] フェーズ 2: 実行時コンパイル(JIT)との結合 (未着手)
-*   生成されたHLSL文字列を `Artifact::Graphics::Shader` などの実行時コンパイラ（D3DCompile / DXC）に渡し、動的にコンパイルできるかテストする。
-*   コンパイルされたシェーダーをダミーの `Plane Layer` やメッシュに割り当てて描画を検証する。
+### [~] フェーズ 2: 実行時コンパイル(JIT)との結合 (接続済み・検証中)
+*   `ArtifactIRenderer` がマテリアルのgraph JSONを `MeshRenderer` へ渡し、既存Raster Principled PBRのHLSLへgraph helper/bodyをspliceする。
+*   shader compile / PSO failure時のrollback、D3D12/Vulkan parity、production capture、cache churnは未検証。現段階は任意のshader全文を生成するJIT backendではない。
 
-### [ ] フェーズ 3: ノードエディタ(UI)の作成 (未着手)
-*   Qt (QGraphicsView / NodeEditorライブラリ) をベースとしたUI構築。
-*   UI操作（ノード追加、結線）に応じて C++の `NodeGraph` を構築し、バックグラウンドでコード生成〜コンパイルを走らせる連携処理。
+### [x] フェーズ 3: ノードエディタ(UI)の作成 (基本実装済み)
+*   `ArtifactShaderGraphWidget` にノード追加・移動・結線・JSON import/exportの編集面がある。
+*   選択中3D layerのマテリアルへgraph JSONを適用する。バックグラウンドcompile、Undo契約、save/reload、失敗表示と復旧の実動作は別途検証が必要。
 
-### [ ] フェーズ 4: 実用的なシェーダーノードの拡充 (未着手)
-*   `TextureNode`, `MathNode`, `ColorNode`, `MixRGBNode`, `NoiseNode` (Perlin/Fractal等) など、具体的なノード実装を増やす。
-*   BSDFやライティングと結合するためのPBR対応出力ノードの設計。
+### [~] フェーズ 4: 実用的なシェーダーノードの拡充 (部分実装)
+*   Value/RGB、Image Texture、Noise/Voronoi、Math、Mix、Color Ramp、color conversion、Principled、Emission、Fresnel、Normal Map、Bumpなどを実装済み。2026-12-03にRGB `SeparateColor`（R/G/B/A scalar outputs）、Vector2 `Mapping`（scale/offset）、`Emission` surface nodeを追加。
+*   Mappingの回転・UV set選択・Image Texture slotごとの自動UV transform、Separate XYZ/HSV、型安全な変換、error/rollback、ノードごとのBlender数値・画像parityは残課題。現出力はRaster fixed-PBR Principled bundleに限られ、一般closureや任意lighting graphではない。
+
+## Blender-like flexibility: required output architecture (partially implemented)
+
+Node coverage alone does not meet the requested flexibility. `PinType::Shader` still uses a legacy bundle of `baseColor`, `metallic`, `roughness`, `emission`, `alpha`, `normal`, and `occlusion`. A new partial path handles one Principled branch mixed with Emission branches: `MixShaderNode` carries a PBR weight and separate weighted emission radiance, and `MeshRenderer` adds that radiance after its PBR lighting evaluation. `MaterialOutputNode` still adapts to the fixed PBR pixel shader. More than one Principled branch or an implicit default branch keeps the legacy per-field interpolation, so general closure composition remains unimplemented.
+
+The next architecture milestone must preserve shader meaning through output and backend evaluation:
+
+1. Define a typed, serializable surface-expression/closure representation whose identity and parameters are independent of HLSL text and Diligent objects. Keep scalar/vector/color values and resource references typed alongside the closure sockets.
+2. Extend the current one-Principled-plus-Emission path to arbitrary weighted closure composition. The renderer must evaluate each Principled branch instead of interpolating PBR parameters when several are connected.
+3. Make `Material Output` consume an explicit surface result, with displacement and future volume outputs represented separately. Reject ambiguous multiple outputs and incompatible closure links with stable diagnostics.
+4. Place backend code generation and lighting evaluation behind the renderer integration boundary. Keep the current fixed-PBR path available as a compatibility route while the closure evaluator is introduced; do not make Core graph types depend on Diligent handles or shader-language source strings.
+5. Establish semantic fixtures for single Principled, emission, two weighted surface branches, normal/displacement routing, resource sampling, serialization migration, and failure recovery. Validate compiler output and rendered results on each supported backend before claiming parity.
+
+Exit criteria are a closure-preserving graph through JSON save/reload, node editing, compilation, and final rendered output; all `Mix Shader` branches evaluated as their own closure contributions; and verified D3D12/Vulkan behavior with measured compile/cache and steady-state allocation costs. The current Emission path is an initial implementation slice and does not satisfy this milestone.
+
+### 次の評価段階
+
+*   R&Dのplanned packed MetallicRoughness fixtureで、`B -> Metallic` と `G -> Roughness` のJSON load/lowering/save-reloadを確認する。
+*   explicit test/build permission後にVulkan captureを行い、続いてD3D12との比較、Production Preview/final、性能・hot-path allocationを測る。
+*   Source実装だけでCore promotionやBlender parityを宣言しない。
 
 ---
 *※このファイルはAIと開発者がプロジェクトの文脈とゴールを思い出すためのメモです。次のステップに着手する際はフェーズ2から進めてください。*

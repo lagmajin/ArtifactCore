@@ -4,9 +4,11 @@ module;
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <limits>
 #include <vector>
 #include <format>
 #include <QJsonDocument>
@@ -233,6 +235,14 @@ namespace ShaderNode {
         addOutput("BSDF", PinType::Shader);
     }
 
+    EmissionNode::EmissionNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Emission";
+        addInput("Color", PinType::Vector4);
+        addInput("Strength", PinType::Float);
+        addOutput("Emission", PinType::Shader);
+    }
+
     MixShaderNode::MixShaderNode(const std::string& nodeId) {
         id = nodeId;
         name = "Mix Shader";
@@ -299,6 +309,23 @@ namespace ShaderNode {
         name = "Luminance";
         addInput("Color", PinType::Vector4);
         addOutput("Val", PinType::Float);
+    }
+
+    SeparateColorNode::SeparateColorNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Separate Color";
+        addInput("Color", PinType::Vector4);
+        addOutput("R", PinType::Float);
+        addOutput("G", PinType::Float);
+        addOutput("B", PinType::Float);
+        addOutput("A", PinType::Float);
+    }
+
+    MappingNode::MappingNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Mapping";
+        addInput("Vector", PinType::Vector2);
+        addOutput("Vector", PinType::Vector2);
     }
 
     MapRangeNode::MapRangeNode(const std::string& nodeId) {
@@ -384,6 +411,10 @@ namespace ShaderNode {
         return std::format("// Principled BSDF node {} (material-graph only)\n", id);
     }
 
+    std::string EmissionNode::generateHLSL() const {
+        return std::format("// Emission node {} (material-graph only)\n", id);
+    }
+
     std::string MixShaderNode::generateHLSL() const {
         return std::format("// Mix Shader node {} (material-graph only)\n", id);
     }
@@ -414,6 +445,14 @@ namespace ShaderNode {
 
     std::string LuminanceNode::generateHLSL() const {
         return std::format("// Luminance node {} (material-graph only)\n", id);
+    }
+
+    std::string SeparateColorNode::generateHLSL() const {
+        return std::format("// Separate Color node {} (material-graph only)\n", id);
+    }
+
+    std::string MappingNode::generateHLSL() const {
+        return std::format("// Mapping node {} (material-graph only)\n", id);
     }
 
     std::string MapRangeNode::generateHLSL() const {
@@ -739,6 +778,7 @@ namespace ShaderNode {
         if (dynamic_cast<const MixRGBNode*>(n)) return "MixRGB";
         if (dynamic_cast<const ColorRampNode*>(n)) return "ColorRamp";
         if (dynamic_cast<const PrincipledBSDFNode*>(n)) return "Principled";
+        if (dynamic_cast<const EmissionNode*>(n)) return "Emission";
         if (dynamic_cast<const MixShaderNode*>(n)) return "MixShader";
         if (dynamic_cast<const GeometryNode*>(n)) return "Geometry";
         if (dynamic_cast<const FresnelNode*>(n)) return "Fresnel";
@@ -750,6 +790,8 @@ namespace ShaderNode {
         if (dynamic_cast<const GammaNode*>(n)) return "Gamma";
         if (dynamic_cast<const HueSatValNode*>(n)) return "HueSatVal";
         if (dynamic_cast<const LuminanceNode*>(n)) return "Luminance";
+        if (dynamic_cast<const SeparateColorNode*>(n)) return "SeparateColor";
+        if (dynamic_cast<const MappingNode*>(n)) return "Mapping";
         if (dynamic_cast<const MapRangeNode*>(n)) return "MapRange";
         if (dynamic_cast<const ClampNode*>(n)) return "Clamp";
         if (dynamic_cast<const MaterialOutputNode*>(n)) return "MaterialOutput";
@@ -771,6 +813,7 @@ namespace ShaderNode {
         if (type == "MixRGB") return std::make_unique<MixRGBNode>(id);
         if (type == "ColorRamp") return std::make_unique<ColorRampNode>(id);
         if (type == "Principled") return std::make_unique<PrincipledBSDFNode>(id);
+        if (type == "Emission") return std::make_unique<EmissionNode>(id);
         if (type == "MixShader") return std::make_unique<MixShaderNode>(id);
         if (type == "Geometry") return std::make_unique<GeometryNode>(id);
         if (type == "Fresnel") return std::make_unique<FresnelNode>(id);
@@ -782,6 +825,8 @@ namespace ShaderNode {
         if (type == "Gamma") return std::make_unique<GammaNode>(id);
         if (type == "HueSatVal") return std::make_unique<HueSatValNode>(id);
         if (type == "Luminance") return std::make_unique<LuminanceNode>(id);
+        if (type == "SeparateColor") return std::make_unique<SeparateColorNode>(id);
+        if (type == "Mapping") return std::make_unique<MappingNode>(id);
         if (type == "MapRange") return std::make_unique<MapRangeNode>(id);
         if (type == "Clamp") return std::make_unique<ClampNode>(id);
         if (type == "MaterialOutput") return std::make_unique<MaterialOutputNode>(id);
@@ -826,6 +871,13 @@ namespace ShaderNode {
             p[QStringLiteral("stops")] = stops;
         } else if (const auto* v = dynamic_cast<const ImageTextureNode*>(n)) {
             p[QStringLiteral("slot")] = static_cast<int>(v->slot);
+        } else if (dynamic_cast<const SeparateColorNode*>(n)) {
+            p[QStringLiteral("mode")] = QStringLiteral("RGB");
+        } else if (const auto* v = dynamic_cast<const MappingNode*>(n)) {
+            p[QStringLiteral("scaleX")] = static_cast<double>(v->scaleX);
+            p[QStringLiteral("scaleY")] = static_cast<double>(v->scaleY);
+            p[QStringLiteral("offsetX")] = static_cast<double>(v->offsetX);
+            p[QStringLiteral("offsetY")] = static_cast<double>(v->offsetY);
         } else if (const auto* v = dynamic_cast<const MapRangeNode*>(n)) {
             p[QStringLiteral("interp")] = static_cast<int>(v->interp);
             p[QStringLiteral("clamp")] = v->clampRange;
@@ -881,6 +933,11 @@ namespace ShaderNode {
         } else if (auto* v = dynamic_cast<ImageTextureNode*>(n)) {
             const int slot = std::clamp(p.value(QStringLiteral("slot")).toInt(0), 0, 5);
             v->slot = static_cast<ImageTextureNode::Slot>(slot);
+        } else if (auto* v = dynamic_cast<MappingNode*>(n)) {
+            v->scaleX = static_cast<float>(matFiniteDouble(p, "scaleX", v->scaleX));
+            v->scaleY = static_cast<float>(matFiniteDouble(p, "scaleY", v->scaleY));
+            v->offsetX = static_cast<float>(matFiniteDouble(p, "offsetX", v->offsetX));
+            v->offsetY = static_cast<float>(matFiniteDouble(p, "offsetY", v->offsetY));
         } else if (auto* v = dynamic_cast<MapRangeNode*>(n)) {
             const int interp = std::clamp(p.value(QStringLiteral("interp")).toInt(0), 0, 3);
             v->interp = static_cast<MapRangeNode::Interp>(interp);
@@ -1003,7 +1060,33 @@ namespace ShaderNode {
                 result.error = "unknown node type: " + type;
                 return result;
             }
-            matReadParams(created.get(), entry.value(QStringLiteral("params")).toObject());
+            const QJsonObject params = entry.value(QStringLiteral("params")).toObject();
+            if (type == "SeparateColor") {
+                const QJsonValue mode = params.value(QStringLiteral("mode"));
+                if (!mode.isUndefined() &&
+                    (!mode.isString() || mode.toString() != QStringLiteral("RGB"))) {
+                    result.error = "unsupported SeparateColor mode";
+                    return result;
+                }
+            }
+            if (type == "Mapping") {
+                constexpr double maxFloat =
+                    static_cast<double>(std::numeric_limits<float>::max());
+                const char* keys[] = {"scaleX", "scaleY", "offsetX", "offsetY"};
+                for (const char* key : keys) {
+                    const QJsonValue value = params.value(QLatin1String(key));
+                    if (value.isUndefined()) {
+                        continue;
+                    }
+                    const double number = value.toDouble(std::numeric_limits<double>::quiet_NaN());
+                    if (!value.isDouble() || !std::isfinite(number) ||
+                        number < -maxFloat || number > maxFloat) {
+                        result.error = std::string("invalid Mapping parameter: ") + key;
+                        return result;
+                    }
+                }
+            }
+            matReadParams(created.get(), params);
             double x = 0.0;
             double y = 0.0;
             bool hasPos = false;
@@ -1070,6 +1153,8 @@ namespace ShaderNode {
                 "    float graphAlpha = 1.0f;\n"
                 "    float3 graphNormalSample = normalSample;\n"
                 "    float graphOcclusion = occlusionSample;\n"
+                "    float graphPbrWeight = 1.0f;\n"
+                "    float3 graphClosureEmission = float3(0.0f,0.0f,0.0f);\n"
                 "    float3 graphWorldNormal = float3(0.0f,0.0f,1.0f);\n"
                 "    float graphUseWorldNormal = 0.0f;\n";
             uint64_t h = 14695981039346656037ULL;
@@ -1132,6 +1217,28 @@ namespace ShaderNode {
         }
 
         MatResolver resolver{this};
+        const PrincipledBSDFNode* onlyPrincipledClosure = nullptr;
+        std::size_t principledClosureCount = 0;
+        for (const ShaderNodeBase* node : order) {
+            if (const auto* principled =
+                    dynamic_cast<const PrincipledBSDFNode*>(node)) {
+                onlyPrincipledClosure = principled;
+                ++principledClosureCount;
+            }
+        }
+        bool hasDefaultMixShaderBranch = false;
+        for (const ShaderNodeBase* node : order) {
+            if (!dynamic_cast<const MixShaderNode*>(node)) {
+                continue;
+            }
+            const auto a = resolver.sourceFor(node, "A");
+            const auto b = resolver.sourceFor(node, "B");
+            hasDefaultMixShaderBranch = hasDefaultMixShaderBranch ||
+                                        !a.first || !a.second ||
+                                        !b.first || !b.second;
+        }
+        const bool canPreserveEmissionMix =
+            !hasDefaultMixShaderBranch && principledClosureCount <= 1;
         std::string block = "    // Material graph auto-generated block\n";
         // World-normal override channel (Bump via Displacement). Declared up
         // front so any node can set it; the renderer epilogue applies it.
@@ -1147,6 +1254,15 @@ namespace ShaderNode {
                                      matFloat4Lit(n->r, n->g, n->b, n->a));
             } else if (dynamic_cast<const TexCoordNode*>(node)) {
                 block += std::format("    float2 {0}_UV = In.UV;\n", sid);
+            } else if (const auto* n = dynamic_cast<const MappingNode*>(node)) {
+                const std::string vector = resolver.valueExpr(
+                    node, "Vector", PinType::Vector2, "In.UV");
+                const std::string scale = std::format(
+                    "float2({0},{1})", matFloatLit(n->scaleX), matFloatLit(n->scaleY));
+                const std::string offset = std::format(
+                    "float2({0},{1})", matFloatLit(n->offsetX), matFloatLit(n->offsetY));
+                block += std::format("    float2 {0}_Vector = (({1} * {2}) + {3});\n",
+                                     sid, vector, scale, offset);
             } else if (dynamic_cast<const GeometryNode*>(node)) {
                 block += std::format("    float3 {0}_Position = In.WorldPosition;\n", sid);
                 block += std::format("    float3 {0}_Normal = normalize(In.WorldNormal);\n", sid);
@@ -1256,6 +1372,14 @@ namespace ShaderNode {
                     "float4(0.0f,0.0f,0.0f,1.0f)");
                 block += std::format("    float {0}_Val = dot(({1}).rgb, float3(0.2126f, 0.7152f, 0.0722f));\n",
                                      sid, c);
+            } else if (dynamic_cast<const SeparateColorNode*>(node)) {
+                const std::string c = resolver.valueExpr(
+                    node, "Color", PinType::Vector4,
+                    "float4(0.0f,0.0f,0.0f,1.0f)");
+                block += std::format("    float {0}_R = ({1}).r;\n", sid, c);
+                block += std::format("    float {0}_G = ({1}).g;\n", sid, c);
+                block += std::format("    float {0}_B = ({1}).b;\n", sid, c);
+                block += std::format("    float {0}_A = ({1}).a;\n", sid, c);
             } else if (const auto* n = dynamic_cast<const MapRangeNode*>(node)) {
                 const std::string v = resolver.valueExpr(
                     node, "Value", PinType::Float, "1.0f");
@@ -1570,6 +1694,25 @@ namespace ShaderNode {
                 block += std::format("    float {0}_alpha = saturate({1});\n", sid, alpha);
                 block += std::format("    float3 {0}_normal = {1};\n", sid, normal);
                 block += std::format("    float {0}_occlusion = saturate({1});\n", sid, occ);
+                block += std::format("    float {0}_pbrWeight = 1.0f;\n", sid);
+                block += std::format("    float3 {0}_closureEmission = float3(0.0f,0.0f,0.0f);\n", sid);
+            } else if (dynamic_cast<const EmissionNode*>(node)) {
+                const std::string color = resolver.valueExpr(
+                    node, "Color", PinType::Vector4,
+                    "float4(1.0f,1.0f,1.0f,1.0f)");
+                const std::string strength = resolver.valueExpr(
+                    node, "Strength", PinType::Float, "1.0f");
+                const std::string emission = std::format(
+                    "(({0}).rgb * max(({1}), 0.0f))", color, strength);
+                block += std::format("    float4 {0}_baseColor = float4(0.0f,0.0f,0.0f,1.0f);\n", sid);
+                block += std::format("    float {0}_metallic = 0.0f;\n", sid);
+                block += std::format("    float {0}_roughness = 1.0f;\n", sid);
+                block += std::format("    float3 {0}_emission = {1};\n", sid, emission);
+                block += std::format("    float {0}_alpha = 1.0f;\n", sid);
+                block += std::format("    float3 {0}_normal = normalSample;\n", sid);
+                block += std::format("    float {0}_occlusion = 1.0f;\n", sid);
+                block += std::format("    float {0}_pbrWeight = 0.0f;\n", sid);
+                block += std::format("    float3 {0}_closureEmission = {1};\n", sid, emission);
             } else if (dynamic_cast<const MixShaderNode*>(node)) {
                 const std::string f = resolver.valueExpr(
                     node, "Fac", PinType::Float, "0.5f");
@@ -1597,6 +1740,16 @@ namespace ShaderNode {
                 block += std::format("    float {0}_alpha = lerp({1}, {2}, {0}_fac);\n", sid, aAlp, bAlp);
                 block += std::format("    float3 {0}_normal = lerp({1}, {2}, {0}_fac);\n", sid, aNrm, bNrm);
                 block += std::format("    float {0}_occlusion = lerp({1}, {2}, {0}_fac);\n", sid, aOcc, bOcc);
+                const std::string aPbrWeight = a.empty() ? "1.0f" : a + "_pbrWeight";
+                const std::string bPbrWeight = b.empty() ? "1.0f" : b + "_pbrWeight";
+                const std::string aClosureEmission = a.empty()
+                    ? "float3(0.0f,0.0f,0.0f)" : a + "_closureEmission";
+                const std::string bClosureEmission = b.empty()
+                    ? "float3(0.0f,0.0f,0.0f)" : b + "_closureEmission";
+                block += std::format("    float {0}_pbrWeight = lerp({1}, {2}, {0}_fac);\n",
+                                     sid, aPbrWeight, bPbrWeight);
+                block += std::format("    float3 {0}_closureEmission = lerp({1}, {2}, {0}_fac);\n",
+                                     sid, aClosureEmission, bClosureEmission);
             } else if (dynamic_cast<const MaterialOutputNode*>(node)) {
                 const std::string surf = resolver.bundlePrefix(node, "Surface");
                 if (surf.empty()) {
@@ -1608,7 +1761,36 @@ namespace ShaderNode {
                     block += "    float graphAlpha = 1.0f;\n";
                     block += "    float3 graphNormalSample = normalSample;\n";
                     block += "    float graphOcclusion = occlusionSample;\n";
+                    block += "    float graphPbrWeight = 1.0f;\n";
+                    block += "    float3 graphClosureEmission = float3(0.0f,0.0f,0.0f);\n";
+                } else if (canPreserveEmissionMix &&
+                           principledClosureCount == 1) {
+                    const std::string pbr =
+                        sanitizeShaderId(onlyPrincipledClosure->id);
+                    block += std::format("    float4 graphBaseColor = {0}_baseColor;\n", pbr);
+                    block += std::format("    float graphMetallic = {0}_metallic;\n", pbr);
+                    block += std::format("    float graphRoughness = {0}_roughness;\n", pbr);
+                    block += std::format("    float3 graphEmission = {0}_emission;\n", pbr);
+                    block += std::format("    float graphAlpha = {0}_alpha;\n", pbr);
+                    block += std::format("    float3 graphNormalSample = {0}_normal;\n", pbr);
+                    block += std::format("    float graphOcclusion = {0}_occlusion;\n", pbr);
+                    block += std::format("    float graphPbrWeight = {0}_pbrWeight;\n", surf);
+                    block += std::format("    float3 graphClosureEmission = {0}_closureEmission;\n", surf);
+                } else if (canPreserveEmissionMix &&
+                           principledClosureCount == 0) {
+                    block += "    float4 graphBaseColor = float4(0.8f,0.8f,0.8f,1.0f);\n";
+                    block += "    float graphMetallic = 0.0f;\n";
+                    block += "    float graphRoughness = 0.5f;\n";
+                    block += "    float3 graphEmission = float3(0.0f,0.0f,0.0f);\n";
+                    block += "    float graphAlpha = 1.0f;\n";
+                    block += "    float3 graphNormalSample = normalSample;\n";
+                    block += "    float graphOcclusion = occlusionSample;\n";
+                    block += std::format("    float graphPbrWeight = {0}_pbrWeight;\n", surf);
+                    block += std::format("    float3 graphClosureEmission = {0}_closureEmission;\n", surf);
                 } else {
+                    // More than one Principled branch still uses the legacy
+                    // parameter interpolation path until each PBR closure can
+                    // be evaluated independently by the renderer.
                     block += std::format("    float4 graphBaseColor = {0}_baseColor;\n", surf);
                     block += std::format("    float graphMetallic = {0}_metallic;\n", surf);
                     block += std::format("    float graphRoughness = {0}_roughness;\n", surf);
@@ -1616,6 +1798,11 @@ namespace ShaderNode {
                     block += std::format("    float graphAlpha = {0}_alpha;\n", surf);
                     block += std::format("    float3 graphNormalSample = {0}_normal;\n", surf);
                     block += std::format("    float graphOcclusion = {0}_occlusion;\n", surf);
+                    block += "    float graphPbrWeight = 1.0f;\n";
+                    block += "    float3 graphClosureEmission = float3(0.0f,0.0f,0.0f);\n";
+                    if (result.error.empty()) {
+                        result.error = "warning: Surface graph uses legacy PBR parameter mixing; multiple or implicit Principled branches are not closure-evaluated";
+                    }
                 }
                 // Blender Displacement: world-space normal from a Bump node.
                 // Unconnected (or non-vector) links leave the flag at 0.

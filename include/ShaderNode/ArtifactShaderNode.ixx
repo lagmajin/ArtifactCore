@@ -41,8 +41,9 @@ namespace ShaderNode {
         Vector3,
         Vector4,
         Texture2D,
-        // BSDF-bundle link (Blender Shader socket equivalent). Codegen treats
-        // this as a bundle-prefix reference, not a value variable.
+        // Surface-shader link. The legacy renderer path currently lowers the
+        // shader graph to a Principled PBR branch plus weighted emission
+        // contributions; this is not a general closure value yet.
         Shader
     };
 
@@ -129,18 +130,16 @@ namespace ShaderNode {
     };
 
     // --- Blender-style material graph (realtime lowering) ---
-    // Closures do not exist in the fixed MeshRenderer lighting path, so a
-    // BSDF link compiles to a bundle of PBR parameter variables named
-    // "<sanitizedId>_baseColor|_metallic|_roughness|_emission|_alpha"
-    // "|_normal|_occlusion".
+    // The current MeshRenderer integration supports one Principled PBR
+    // branch plus weighted Emission branches. Additional Principled branches
+    // still use the legacy parameter-bundle approximation.
     // compileMaterialGraph() emits two splices: helperHlsl (global scope,
     // function definitions) and blockHlsl (PSMain body after the texture
     // samples, where In, g_* textures/samplers and cbuffers are in scope).
-    // blockHlsl MUST define: float4 graphBaseColor; float graphMetallic;
-    // float graphRoughness; float3 graphEmission; float graphAlpha;
-    // float3 graphNormalSample; float graphOcclusion.
-    // Only In.UV may be referenced by graph code (phase 1). Unconnected
-    // Normal/Occlusion fall back to the sampled values (fixed-path parity).
+    // blockHlsl MUST define the graphBaseColor/Metallic/Roughness/Emission/
+    // Alpha/Normal/Occlusion values plus graphPbrWeight and
+    // graphClosureEmission. Graph expressions use the existing Raster
+    // MeshRenderer pixel-shader context; this is not arbitrary shader source.
     std::string sanitizeShaderId(const std::string& id);
 
     class ValueNode : public ShaderNodeBase {
@@ -283,6 +282,12 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    class EmissionNode : public ShaderNodeBase {
+    public:
+        EmissionNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
     class MixShaderNode : public ShaderNodeBase {
     public:
         MixShaderNode(const std::string& nodeId);
@@ -337,6 +342,25 @@ namespace ShaderNode {
     class LuminanceNode : public ShaderNodeBase {
     public:
         LuminanceNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
+    // Exposes the raw RGBA channels as scalar outputs so packed material maps
+    // do not rely on implicit Vector4-to-Float casts.
+    class SeparateColorNode : public ShaderNodeBase {
+    public:
+        SeparateColorNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
+    // Two-dimensional UV scale/offset mapping with stable, editable defaults.
+    class MappingNode : public ShaderNodeBase {
+    public:
+        float scaleX = 1.0f;
+        float scaleY = 1.0f;
+        float offsetX = 0.0f;
+        float offsetY = 0.0f;
+        MappingNode(const std::string& nodeId);
         std::string generateHLSL() const override;
     };
 
