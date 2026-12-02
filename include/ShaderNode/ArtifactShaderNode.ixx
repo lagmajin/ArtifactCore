@@ -302,6 +302,7 @@ namespace ShaderNode {
 
     class MaterialOutputNode : public ShaderNodeBase {
     public:
+        bool active = false;
         MaterialOutputNode(const std::string& nodeId);
         std::string generateHLSL() const override;
     };

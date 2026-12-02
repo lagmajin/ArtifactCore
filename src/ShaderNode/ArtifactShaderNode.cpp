@@ -972,6 +972,8 @@ namespace ShaderNode {
         } else if (const auto* v = dynamic_cast<const MapRangeNode*>(n)) {
             p[QStringLiteral("interp")] = static_cast<int>(v->interp);
             p[QStringLiteral("clamp")] = v->clampRange;
+        } else if (const auto* v = dynamic_cast<const MaterialOutputNode*>(n)) {
+            p[QStringLiteral("active")] = v->active;
         } else if (const auto* v = dynamic_cast<const ColorNode*>(n)) {
             p[QStringLiteral("r")] = static_cast<double>(v->r);
             p[QStringLiteral("g")] = static_cast<double>(v->g);
@@ -1059,6 +1061,8 @@ namespace ShaderNode {
             const int interp = std::clamp(p.value(QStringLiteral("interp")).toInt(0), 0, 3);
             v->interp = static_cast<MapRangeNode::Interp>(interp);
             v->clampRange = p.value(QStringLiteral("clamp")).toBool(v->clampRange);
+        } else if (auto* v = dynamic_cast<MaterialOutputNode*>(n)) {
+            v->active = p.value(QStringLiteral("active")).toBool(v->active);
         } else if (auto* v = dynamic_cast<ColorNode*>(n)) {
             v->r = static_cast<float>(matFiniteDouble(p, "r", v->r));
             v->g = static_cast<float>(matFiniteDouble(p, "g", v->g));
@@ -1411,6 +1415,13 @@ namespace ShaderNode {
                     return result;
                 }
             }
+            if (type == "MaterialOutput") {
+                const QJsonValue active = params.value(QStringLiteral("active"));
+                if (!active.isUndefined() && !active.isBool()) {
+                    result.error = "invalid Material Output active selection";
+                    return result;
+                }
+            }
             matReadParams(created.get(), params);
             if (!matReadSocketDefaults(created.get(), params, result.error)) {
                 return result;
@@ -1501,14 +1512,29 @@ namespace ShaderNode {
             return result;
         };
 
-        MaterialOutputNode* root = nullptr;
+        MaterialOutputNode* onlyOutput = nullptr;
+        MaterialOutputNode* activeOutput = nullptr;
+        size_t outputCount = 0u;
+        size_t activeOutputCount = 0u;
         for (const auto& n : nodes) {
             if (auto* out = dynamic_cast<MaterialOutputNode*>(n.get())) {
-                if (root) {
-                    return fail("multiple Material Output nodes require explicit selection");
+                ++outputCount;
+                onlyOutput = out;
+                if (out->active) {
+                    ++activeOutputCount;
+                    activeOutput = out;
                 }
-                root = out;
             }
+        }
+        MaterialOutputNode* root = nullptr;
+        if (outputCount == 1u) {
+            root = onlyOutput;
+        } else if (outputCount > 1u && activeOutputCount == 1u) {
+            root = activeOutput;
+        } else if (outputCount > 1u && activeOutputCount == 0u) {
+            return fail("multiple Material Output nodes require explicit selection");
+        } else if (outputCount > 1u) {
+            return fail("multiple Material Output nodes have active selection");
         }
         if (!root) {
             return fail("no Material Output node");
