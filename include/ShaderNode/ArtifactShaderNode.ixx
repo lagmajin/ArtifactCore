@@ -208,6 +208,11 @@ namespace ShaderNode {
             Occlusion
         };
         Slot slot = Slot::BaseColor;
+        // Stable project asset identity. Empty keeps the legacy material-slot
+        // binding so version 1/2 graphs preserve their existing behavior.
+        std::string assetId;
+        // Color images use sRGB decoding; numeric maps use linear decoding.
+        bool srgb = true;
         ImageTextureNode(const std::string& nodeId,
                          Slot s = Slot::BaseColor);
         std::string generateHLSL() const override;
@@ -383,6 +388,14 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    inline constexpr unsigned int MaxMaterialGraphTextureResources = 8u;
+    inline constexpr unsigned int MaterialGraphTextureRegisterBase = 27u;
+
+    struct MaterialGraphTextureResource {
+        std::string assetId;
+        bool srgb = true;
+    };
+
     struct MaterialGraphResult {
         bool ok = false;
         std::string error;
@@ -390,6 +403,11 @@ namespace ShaderNode {
         unsigned int closureCount = 1;
         // Global-scope helpers (functions). Splice before PSMain.
         std::string helperHlsl;
+        // Fixed-capacity, node-scoped texture bindings. Asset IDs remain
+        // outside shader source hashes; only resource slot count affects HLSL.
+        std::array<MaterialGraphTextureResource,
+                   MaxMaterialGraphTextureResources> textureResources{};
+        unsigned int textureResourceCount = 0u;
         // Body statements. Splice inside the closure evaluator after samples.
         std::string blockHlsl;
         std::string hashHex;

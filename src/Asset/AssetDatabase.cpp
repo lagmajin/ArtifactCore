@@ -11,6 +11,7 @@ class tst_QList;
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QMutexLocker>
 
 module Asset.Database;
 
@@ -37,6 +38,7 @@ QString normalizedAssetPath(const QString& path) {
 }
 
 void AssetDatabase::clear() {
+    QMutexLocker locker(&mutex_);
     assets_.clear();
     pathToId_.clear();
 }
@@ -56,6 +58,7 @@ QUuid AssetDatabase::registerAsset(const QString& path, AssetType type,
     if (identity.isEmpty()) {
         return {};
     }
+    QMutexLocker locker(&mutex_);
     if (pathToId_.contains(identity)) {
         return pathToId_[identity];
     }
@@ -77,6 +80,7 @@ QUuid AssetDatabase::registerAsset(const QString& path, AssetType type,
 }
 
 void AssetDatabase::unregisterAsset(const QUuid& id) {
+    QMutexLocker locker(&mutex_);
     if (assets_.contains(id)) {
         const QString path = assets_[id].absolutePath;
         if (pathToId_.value(path) == id) {
@@ -87,11 +91,14 @@ void AssetDatabase::unregisterAsset(const QUuid& id) {
 }
 
 AssetInfo AssetDatabase::getAssetInfo(const QUuid& id) const {
+    QMutexLocker locker(&mutex_);
     return assets_.value(id);
 }
 
 QUuid AssetDatabase::findAssetByPath(const QString& path) const {
-    return pathToId_.value(normalizedAssetPath(path));
+    const QString identity = normalizedAssetPath(path);
+    QMutexLocker locker(&mutex_);
+    return pathToId_.value(identity);
 }
 
 bool AssetDatabase::relinkAssetPath(const QString& oldPath,
@@ -102,6 +109,7 @@ bool AssetDatabase::relinkAssetPath(const QString& oldPath,
         oldIdentity == newIdentity) {
         return false;
     }
+    QMutexLocker locker(&mutex_);
     const auto oldIt = pathToId_.constFind(oldIdentity);
     if (oldIt == pathToId_.cend() || pathToId_.contains(newIdentity)) {
         return false;
@@ -119,6 +127,7 @@ bool AssetDatabase::relinkAssetPath(const QString& oldPath,
 }
 
 QList<AssetInfo> AssetDatabase::findAssetsByType(AssetType type) const {
+    QMutexLocker locker(&mutex_);
     QList<AssetInfo> result;
     for (const auto& info : assets_) {
         if (info.type == type) result.append(info);
@@ -127,6 +136,7 @@ QList<AssetInfo> AssetDatabase::findAssetsByType(AssetType type) const {
 }
 
 QList<AssetInfo> AssetDatabase::allAssets() const {
+    QMutexLocker locker(&mutex_);
     return assets_.values();
 }
 
@@ -135,8 +145,8 @@ bool AssetDatabase::fromJson(const QByteArray& payload) {
     if (doc.isNull() || !doc.isArray()) return false;
     QJsonArray array = doc.array();
 
-    assets_.clear();
-    pathToId_.clear();
+    QMap<QUuid, AssetInfo> parsedAssets;
+    QMap<QString, QUuid> parsedPathToId;
 
     for (const auto& v : array) {
         QJsonObject obj = v.toObject();
@@ -163,22 +173,30 @@ bool AssetDatabase::fromJson(const QByteArray& payload) {
         if (info.name.trimmed().isEmpty()) {
             info.name = QFileInfo(info.absolutePath).fileName();
         }
-        if (assets_.contains(info.id)) {
+        if (parsedAssets.contains(info.id)) {
             continue;
         }
-        const auto existingId = pathToId_.value(info.absolutePath);
+        const auto existingId = parsedPathToId.value(info.absolutePath);
         if (!existingId.isNull()) {
             continue;
         }
-        assets_[info.id] = info;
-        pathToId_[info.absolutePath] = info.id;
+        parsedAssets[info.id] = info;
+        parsedPathToId[info.absolutePath] = info.id;
     }
+    QMutexLocker locker(&mutex_);
+    assets_ = std::move(parsedAssets);
+    pathToId_ = std::move(parsedPathToId);
     return true;
 }
 
 QByteArray AssetDatabase::toJson() const {
+    QMap<QUuid, AssetInfo> assetsSnapshot;
+    {
+        QMutexLocker locker(&mutex_);
+        assetsSnapshot = assets_;
+    }
     QJsonArray array;
-    for (const auto& info : assets_) {
+    for (const auto& info : assetsSnapshot) {
         QJsonObject obj;
         obj["id"] = info.id.toString();
         obj["name"] = info.name;

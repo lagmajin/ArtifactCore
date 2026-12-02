@@ -26,6 +26,7 @@ module;
 #include <QVector3D>
 #include <QDebug>
 #include <QFileInfo>
+#include <QUuid>
 #include <QVector>
 
 module Graphics.MeshRenderer;
@@ -39,12 +40,30 @@ import Graphics.Compute;
 import IO.ImageImporter;
 import Image.Raw;
 import Artifact.ShaderNode.Core;
+import Asset.Database;
+import AssetType;
 
 namespace ArtifactCore {
 
 namespace {
 
 std::atomic<std::uint64_t> nextMeshPipelineCacheName{1};
+
+constexpr std::array<const char*,
+    Artifact::ShaderNode::MaxMaterialGraphTextureResources>
+    materialGraphTextureVariableNames = {
+        "g_MaterialGraphTexture0", "g_MaterialGraphTexture1",
+        "g_MaterialGraphTexture2", "g_MaterialGraphTexture3",
+        "g_MaterialGraphTexture4", "g_MaterialGraphTexture5",
+        "g_MaterialGraphTexture6", "g_MaterialGraphTexture7"};
+
+constexpr std::array<const char*,
+    Artifact::ShaderNode::MaxMaterialGraphTextureResources>
+    materialGraphTextureDebugNames = {
+        "MeshRenderer_MaterialGraphTexture0", "MeshRenderer_MaterialGraphTexture1",
+        "MeshRenderer_MaterialGraphTexture2", "MeshRenderer_MaterialGraphTexture3",
+        "MeshRenderer_MaterialGraphTexture4", "MeshRenderer_MaterialGraphTexture5",
+        "MeshRenderer_MaterialGraphTexture6", "MeshRenderer_MaterialGraphTexture7"};
 
 std::string makeMeshPipelineCacheName(const char* family)
 {
@@ -3247,6 +3266,15 @@ struct MeshRenderer::Impl {
     std::string materialGraphHelpers_;
     std::string materialGraphBlock_;
     unsigned int materialGraphClosureCount_ = 1u;
+    unsigned int materialGraphTextureCount_ = 0u;
+    std::array<bool, Artifact::ShaderNode::MaxMaterialGraphTextureResources>
+        materialGraphTextureSrgb_{};
+    std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>,
+               Artifact::ShaderNode::MaxMaterialGraphTextureResources>
+        materialGraphTextures_;
+    std::array<Diligent::RefCntAutoPtr<Diligent::ITextureView>,
+               Artifact::ShaderNode::MaxMaterialGraphTextureResources>
+        materialGraphTextureSRVs_;
     // Last graph JSON handed in (layer-owned). Recompiles only on change.
     std::string materialGraphJson_;
     Diligent::RefCntAutoPtr<Diligent::IPipelineState>         pPSO_;
@@ -4266,7 +4294,8 @@ void MeshRenderer::createPSO()
     // Resource layout
     PSOCreateInfo.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
     
-    static std::array<ShaderResourceVariableDesc, 30> Vars = {{
+    constexpr size_t FixedVariableCount = 30u;
+    static const std::array<ShaderResourceVariableDesc, FixedVariableCount> FixedVars = {{
         {SHADER_TYPE_VERTEX, "g_Instances", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {SHADER_TYPE_PIXEL, "MaterialParams", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {SHADER_TYPE_PIXEL, "g_BaseColorTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
@@ -4298,8 +4327,21 @@ void MeshRenderer::createPSO()
         {SHADER_TYPE_PIXEL, "g_AnisotropyTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {SHADER_TYPE_PIXEL, "g_BaseColorSampler", SHADER_RESOURCE_VARIABLE_TYPE_STATIC}
     }};
+    constexpr size_t MaxGraphVariables = FixedVariableCount +
+        Artifact::ShaderNode::MaxMaterialGraphTextureResources;
+    std::array<ShaderResourceVariableDesc, MaxGraphVariables> Vars{};
+    std::copy(FixedVars.begin(), FixedVars.end(), Vars.begin());
+    const unsigned int graphTextureCount = std::min(
+        pImpl_->materialGraphTextureCount_,
+        Artifact::ShaderNode::MaxMaterialGraphTextureResources);
+    for (unsigned int index = 0; index < graphTextureCount; ++index) {
+        Vars[FixedVariableCount + index] = {
+            SHADER_TYPE_PIXEL, materialGraphTextureVariableNames[index],
+            SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC};
+    }
     PSOCreateInfo.PSODesc.ResourceLayout.Variables = Vars.data();
-    PSOCreateInfo.PSODesc.ResourceLayout.NumVariables = (Uint32)Vars.size();
+    PSOCreateInfo.PSODesc.ResourceLayout.NumVariables =
+        static_cast<Uint32>(FixedVariableCount + graphTextureCount);
     
     pDevice->CreateGraphicsPipelineState(PSOCreateInfo, &pImpl_->pPSO_);
 
@@ -5179,6 +5221,20 @@ void MeshRenderer::prepare(IDeviceContext* pContext)
                                  : pImpl_->pGoboTextureSRVs_[lightIndex]
                                  ? pImpl_->pGoboTextureSRVs_[lightIndex]
                                  : pImpl_->pBaseColorTextureSRV_);
+            }
+        }
+        for (unsigned int index = 0;
+             index < pImpl_->materialGraphTextureCount_; ++index) {
+            if (auto* graphTextureVar = activeSRB->GetVariableByName(
+                    SHADER_TYPE_PIXEL,
+                    materialGraphTextureVariableNames[index])) {
+                auto* fallback = pImpl_->materialGraphTextureSrgb_[index]
+                    ? pImpl_->pWhiteBaseColorTextureSRV_.RawPtr()
+                    : pImpl_->pLinearWhiteTextureSRV_.RawPtr();
+                graphTextureVar->Set(
+                    pImpl_->materialGraphTextureSRVs_[index]
+                        ? pImpl_->materialGraphTextureSRVs_[index].RawPtr()
+                        : fallback);
             }
         }
         if (auto* sampVar = activeSRB->GetVariableByName(SHADER_TYPE_PIXEL, "g_BaseColorSampler")) {
@@ -6869,9 +6925,17 @@ void MeshRenderer::setMaterialGraph(const std::string& helperHlsl,
         pImpl_->materialGraphClosureCount_ == normalizedClosureCount) {
         return;
     }
+    pImpl_->materialGraphTextureCount_ = 0u;
+    for (unsigned int index = 0;
+         index < Artifact::ShaderNode::MaxMaterialGraphTextureResources;
+         ++index) {
+        pImpl_->materialGraphTextures_[index] = nullptr;
+        pImpl_->materialGraphTextureSRVs_[index] = nullptr;
+    }
     pImpl_->materialGraphHelpers_ = helperHlsl;
     pImpl_->materialGraphBlock_ = blockHlsl;
     pImpl_->materialGraphClosureCount_ = normalizedClosureCount;
+    pImpl_->materialGraphJson_.clear();
     prepared_ = false;
     // Per-format PSO sets below would otherwise restore a stale variant.
     pImpl_->pipelineSets_.clear();
@@ -6886,12 +6950,22 @@ void MeshRenderer::setMaterialGraphBlock(const std::string& blockHlsl)
 void MeshRenderer::clearMaterialGraph()
 {
     if (pImpl_->materialGraphHelpers_.empty() &&
-        pImpl_->materialGraphBlock_.empty()) {
+        pImpl_->materialGraphBlock_.empty() &&
+        pImpl_->materialGraphTextureCount_ == 0u) {
         return;
     }
     pImpl_->materialGraphHelpers_.clear();
     pImpl_->materialGraphBlock_.clear();
     pImpl_->materialGraphClosureCount_ = 1u;
+    pImpl_->materialGraphJson_.clear();
+    pImpl_->materialGraphTextureCount_ = 0u;
+    for (unsigned int index = 0;
+         index < Artifact::ShaderNode::MaxMaterialGraphTextureResources;
+         ++index) {
+        pImpl_->materialGraphTextures_[index] = nullptr;
+        pImpl_->materialGraphTextureSRVs_[index] = nullptr;
+        pImpl_->materialGraphTextureSrgb_[index] = false;
+    }
     prepared_ = false;
     pImpl_->pipelineSets_.clear();
     createPSO();
@@ -6923,9 +6997,55 @@ bool MeshRenderer::setMaterialGraphJson(const std::string& json)
     }
     const ::Artifact::ShaderNode::MaterialGraphResult compiled =
         graph.compileMaterialGraph();
+    pImpl_->materialGraphTextureCount_ = compiled.textureResourceCount;
+    for (unsigned int index = 0;
+         index < Artifact::ShaderNode::MaxMaterialGraphTextureResources;
+         ++index) {
+        pImpl_->materialGraphTextures_[index] = nullptr;
+        pImpl_->materialGraphTextureSRVs_[index] = nullptr;
+        pImpl_->materialGraphTextureSrgb_[index] = false;
+    }
+    for (unsigned int index = 0;
+         index < pImpl_->materialGraphTextureCount_; ++index) {
+        const auto& resource = compiled.textureResources[index];
+        pImpl_->materialGraphTextureSrgb_[index] = resource.srgb;
+        const QUuid assetId = QUuid::fromString(
+            QString::fromStdString(resource.assetId));
+        const AssetInfo info = AssetDatabase::instance().getAssetInfo(assetId);
+        if (assetId.isNull() || info.id.isNull() ||
+            info.type != AssetType::Image || info.absolutePath.isEmpty()) {
+            qWarning() << "[MeshRenderer] Material graph image asset is missing or not an image:"
+                       << QString::fromStdString(resource.assetId);
+            continue;
+        }
+        const bool loadedTexture = resource.srgb
+            ? loadSrgbTexture(context_, info.absolutePath,
+                              materialGraphTextureDebugNames[index],
+                              pImpl_->materialGraphTextures_[index],
+                              pImpl_->materialGraphTextureSRVs_[index])
+            : loadLinearTexture(context_, info.absolutePath,
+                                materialGraphTextureDebugNames[index],
+                                pImpl_->materialGraphTextures_[index],
+                                pImpl_->materialGraphTextureSRVs_[index]);
+        if (!loadedTexture) {
+            qWarning() << "[MeshRenderer] Material graph image asset failed to load:"
+                       << info.absolutePath;
+        }
+    }
     pImpl_->materialGraphJson_ = json;
-    setMaterialGraph(compiled.helperHlsl, compiled.blockHlsl,
-                     compiled.closureCount);
+    prepared_ = false;
+    const unsigned int normalizedClosureCount =
+        compiled.blockHlsl.empty() ? 1u : std::max(compiled.closureCount, 1u);
+    if (pImpl_->materialGraphHelpers_ != compiled.helperHlsl ||
+        pImpl_->materialGraphBlock_ != compiled.blockHlsl ||
+        pImpl_->materialGraphClosureCount_ != normalizedClosureCount) {
+        pImpl_->materialGraphHelpers_ = compiled.helperHlsl;
+        pImpl_->materialGraphBlock_ = compiled.blockHlsl;
+        pImpl_->materialGraphClosureCount_ = normalizedClosureCount;
+        prepared_ = false;
+        pImpl_->pipelineSets_.clear();
+        createPSO();
+    }
     return true;
 }
 

@@ -7,6 +7,7 @@ class tst_QList;
 #include <QUuid>
 #include <QMap>
 #include <QList>
+#include <QMutex>
 
 export module Asset.Database;
 
@@ -67,6 +68,7 @@ public:
 
 private:
     AssetDatabase() = default;
+    mutable QMutex mutex_;
     QMap<QUuid, AssetInfo> assets_;
     QMap<QString, QUuid> pathToId_;
 };

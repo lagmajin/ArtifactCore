@@ -928,6 +928,8 @@ namespace ShaderNode {
             p[QStringLiteral("stops")] = stops;
         } else if (const auto* v = dynamic_cast<const ImageTextureNode*>(n)) {
             p[QStringLiteral("slot")] = static_cast<int>(v->slot);
+            p[QStringLiteral("assetId")] = QString::fromStdString(v->assetId);
+            p[QStringLiteral("srgb")] = v->srgb;
         } else if (dynamic_cast<const SeparateColorNode*>(n)) {
             p[QStringLiteral("mode")] = QStringLiteral("RGB");
         } else if (const auto* v = dynamic_cast<const MappingNode*>(n)) {
@@ -1013,6 +1015,8 @@ namespace ShaderNode {
         } else if (auto* v = dynamic_cast<ImageTextureNode*>(n)) {
             const int slot = std::clamp(p.value(QStringLiteral("slot")).toInt(0), 0, 5);
             v->slot = static_cast<ImageTextureNode::Slot>(slot);
+            v->assetId = p.value(QStringLiteral("assetId")).toString().toStdString();
+            v->srgb = p.value(QStringLiteral("srgb")).toBool(true);
         } else if (auto* v = dynamic_cast<MappingNode*>(n)) {
             v->scaleX = static_cast<float>(matFiniteDouble(p, "scaleX", v->scaleX));
             v->scaleY = static_cast<float>(matFiniteDouble(p, "scaleY", v->scaleY));
@@ -1104,7 +1108,7 @@ namespace ShaderNode {
 
     std::string NodeGraph::toJson(const std::vector<MaterialGraphLayout>& layout) const {
         QJsonObject root;
-        root[QStringLiteral("version")] = 2;
+        root[QStringLiteral("version")] = 3;
         root[QStringLiteral("kind")] = QStringLiteral("artifact-material-graph");
         QJsonArray nodeArray;
         for (const auto& node : nodes) {
@@ -1160,7 +1164,7 @@ namespace ShaderNode {
         }
         const QJsonObject root = document.object();
         const int version = root.value(QStringLiteral("version")).toInt(-1);
-        if (version != 1 && version != 2) {
+        if (version != 1 && version != 2 && version != 3) {
             result.error = "unsupported material graph version";
             return result;
         }
@@ -1229,6 +1233,16 @@ namespace ShaderNode {
                     }
                 }
             }
+            if (type == "ImageTexture") {
+                const QJsonValue assetId = params.value(QStringLiteral("assetId"));
+                const QJsonValue srgb = params.value(QStringLiteral("srgb"));
+                if ((!assetId.isUndefined() &&
+                     (!assetId.isString() || assetId.toString().size() > 64)) ||
+                    (!srgb.isUndefined() && !srgb.isBool())) {
+                    result.error = "invalid Image Texture asset parameters";
+                    return result;
+                }
+            }
             matReadParams(created.get(), params);
             if (!matReadSocketDefaults(created.get(), params, result.error)) {
                 return result;
@@ -1291,6 +1305,8 @@ namespace ShaderNode {
             result.error = msg;
             result.closureCount = 1u;
             result.helperHlsl.clear();
+            result.textureResourceCount = 0u;
+            result.textureResources = {};
             result.blockHlsl =
                 "    // Material graph invalid: " + msg + "\n"
                 "    float4 graphBaseColor = float4(1.0f,0.0f,1.0f,1.0f);\n"
@@ -1652,7 +1668,29 @@ namespace ShaderNode {
                 const std::string uv = resolver.valueExpr(
                     node, "UV", PinType::Vector2, "In.UV");
                 std::string tex;
-                switch (n->slot) {
+                if (!n->assetId.empty()) {
+                    unsigned int resourceIndex = result.textureResourceCount;
+                    for (unsigned int index = 0;
+                         index < result.textureResourceCount; ++index) {
+                        const auto& resource = result.textureResources[index];
+                        if (resource.assetId == n->assetId &&
+                            resource.srgb == n->srgb) {
+                            resourceIndex = index;
+                            break;
+                        }
+                    }
+                    if (resourceIndex == result.textureResourceCount) {
+                        if (result.textureResourceCount >=
+                            MaxMaterialGraphTextureResources) {
+                            return fail("material graph exceeds the 8 image resource limit");
+                        }
+                        result.textureResources[result.textureResourceCount++] =
+                            MaterialGraphTextureResource{n->assetId, n->srgb};
+                    }
+                    tex = "g_MaterialGraphTexture" +
+                          std::to_string(resourceIndex);
+                } else {
+                    switch (n->slot) {
                     case ImageTextureNode::Slot::Opacity:
                         tex = "g_OpacityTexture";
                         break;
@@ -1672,6 +1710,7 @@ namespace ShaderNode {
                     default:
                         tex = "g_BaseColorTexture";
                         break;
+                    }
                 }
                 block += std::format("    float4 {0}_Color = {1}.Sample(g_BaseColorSampler, {2});\n",
                                      sid, tex, uv);
@@ -2163,6 +2202,12 @@ namespace ShaderNode {
         result.ok = true;
         if (outputs.size() > 1 && result.error.empty()) {
             result.error = "warning: multiple Material Output nodes, using first";
+        }
+        for (unsigned int index = 0;
+             index < result.textureResourceCount; ++index) {
+            result.helperHlsl += std::format(
+                "Texture2D g_MaterialGraphTexture{0} : register(t{1});\n",
+                index, MaterialGraphTextureRegisterBase + index);
         }
         matEmitProceduralHelpers(result.helperHlsl);
         result.blockHlsl = std::move(block);
