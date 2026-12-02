@@ -274,6 +274,7 @@ namespace ShaderNode {
         // Occlusion has no Blender Principled counterpart; phase-1 extension
         // that feeds the renderer's AO term.
         addInput("Occlusion", PinType::Float);
+        addInput("Normal UV", PinType::Vector2);
         addOutput("BSDF", PinType::Shader);
     }
 
@@ -283,6 +284,7 @@ namespace ShaderNode {
         addInput("Color", PinType::Vector4);
         addInput("Roughness", PinType::Float);
         addInput("Normal", PinType::Vector3);
+        addInput("Normal UV", PinType::Vector2);
         addOutput("BSDF", PinType::Shader);
     }
 
@@ -294,6 +296,7 @@ namespace ShaderNode {
         addInput("Anisotropy", PinType::Float);
         addInput("Rotation", PinType::Float);
         addInput("Normal", PinType::Vector3);
+        addInput("Normal UV", PinType::Vector2);
         addOutput("BSDF", PinType::Shader);
     }
 
@@ -2418,6 +2421,30 @@ namespace ShaderNode {
                 block += "    float graphOcclusion = occlusionSample;\n";
                 block += "    float graphPbrWeight = 1.0f;\n";
                 block += "    float3 graphClosureEmission = float3(0.0f,0.0f,0.0f);\n";
+                const auto appendGraphNormalBinding =
+                    [&block, &resolver](const ShaderNodeBase* bsdf) {
+                        const auto normalSource =
+                            resolver.sourceFor(bsdf, "Normal");
+                        if (!normalSource.first) {
+                            return;
+                        }
+                        block +=
+                            "        graphNormalMapEnabled = 1.0f;\n";
+                        const auto normalUvSource =
+                            resolver.sourceFor(bsdf, "Normal UV");
+                        if (normalUvSource.first) {
+                            block += std::format(
+                                "        graphNormalMapUv = {0};\n",
+                                resolver.valueExpr(
+                                    bsdf, "Normal UV", PinType::Vector2,
+                                    "normalMapUv"));
+                        } else if (dynamic_cast<const NormalMapNode*>(
+                                       normalSource.first)) {
+                            block += std::format(
+                                "        graphNormalMapUv = {0}_normalUv;\n",
+                                sanitizeShaderId(normalSource.first->id));
+                        }
+                    };
                 for (std::size_t closureIndex = 0;
                      closureIndex < surfaceClosures.size(); ++closureIndex) {
                     const SurfaceClosure& closure = surfaceClosures[closureIndex];
@@ -2433,17 +2460,7 @@ namespace ShaderNode {
                         block += std::format("        graphEmission = {0}_emission;\n", pbr);
                         block += std::format("        graphAlpha = {0}_alpha;\n", pbr);
                         block += std::format("        graphNormalSample = {0}_normal;\n", pbr);
-                        const auto normalSource =
-                            resolver.sourceFor(principled, "Normal");
-                        if (normalSource.first) {
-                            block += "        graphNormalMapEnabled = 1.0f;\n";
-                            if (dynamic_cast<const NormalMapNode*>(
-                                    normalSource.first)) {
-                                block += std::format(
-                                    "        graphNormalMapUv = {0}_normalUv;\n",
-                                    sanitizeShaderId(normalSource.first->id));
-                            }
-                        }
+                        appendGraphNormalBinding(principled);
                         block += std::format("        graphOcclusion = {0}_occlusion;\n", pbr);
                         block += std::format(
                             "        graphPrincipledFactors = float4({0}_specular, {0}_ior, {0}_transmission, {0}_sheen);\n",
@@ -2494,17 +2511,7 @@ namespace ShaderNode {
                         block += "        graphAlpha = 1.0f;\n";
                         block += std::format(
                             "        graphNormalSample = {0}_Normal;\n", diffuseId);
-                        const auto normalSource =
-                            resolver.sourceFor(diffuse, "Normal");
-                        if (normalSource.first) {
-                            block += "        graphNormalMapEnabled = 1.0f;\n";
-                            if (dynamic_cast<const NormalMapNode*>(
-                                    normalSource.first)) {
-                                block += std::format(
-                                    "        graphNormalMapUv = {0}_normalUv;\n",
-                                    sanitizeShaderId(normalSource.first->id));
-                            }
-                        }
+                        appendGraphNormalBinding(diffuse);
                         block += "        graphOcclusion = 1.0f;\n";
                         block += "        graphPrincipledFactors = float4(0.0f,1.0f,0.0f,0.0f);\n";
                         block += "        graphTransmissionMode.x = 0.0f;\n";
@@ -2534,17 +2541,7 @@ namespace ShaderNode {
                         block += "        graphAlpha = 1.0f;\n";
                         block += std::format(
                             "        graphNormalSample = {0}_Normal;\n", glossyId);
-                        const auto normalSource =
-                            resolver.sourceFor(glossy, "Normal");
-                        if (normalSource.first) {
-                            block += "        graphNormalMapEnabled = 1.0f;\n";
-                            if (dynamic_cast<const NormalMapNode*>(
-                                    normalSource.first)) {
-                                block += std::format(
-                                    "        graphNormalMapUv = {0}_normalUv;\n",
-                                    sanitizeShaderId(normalSource.first->id));
-                            }
-                        }
+                        appendGraphNormalBinding(glossy);
                         block += "        graphOcclusion = 1.0f;\n";
                         block += "        graphPrincipledFactors = float4(0.5f,1.5f,0.0f,0.0f);\n";
                         block += "        graphTransmissionMode = float4(0.0f,0.0f,0.0f,0.0f);\n";
