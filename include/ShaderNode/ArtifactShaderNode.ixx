@@ -380,6 +380,13 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    // Combines three scalar inputs into a typed Vector3 output.
+    class CombineXYZNode : public ShaderNodeBase {
+    public:
+        CombineXYZNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
     // Two-dimensional UV scale/offset mapping with stable, editable defaults.
     class MappingNode : public ShaderNodeBase {
     public:
