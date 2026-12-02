@@ -2414,12 +2414,18 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                     lerp(1.0, occlusionSample, saturate(PbrFactors.w)),
                     PbrTextureFlags.z);
     float3 geometricWorldNormal = normalize(In.WorldNormal);
+    // A linked graph Normal enables its tangent-space path on its own; the
+    // graph Normal Map node has already applied its authored strength to XY.
+    float effectiveNormalMapStrength =
+        graphNormalMapEnabled > 0.5f ? 1.0f : PbrFactors.z;
+    float effectiveNormalMapEnabled =
+        max(PbrTextureFlags.y, graphNormalMapEnabled);
     float3 worldNormal = computeNormalMapped(
         In.WorldPosition, In.WorldNormal, normalMapUv, normalSample,
-        PbrFactors.z, PbrTextureFlags.y);
+        effectiveNormalMapStrength, effectiveNormalMapEnabled);
     float3 viewNormal = computeNormalMapped(
         In.ViewPosition, In.Normal, normalMapUv, normalSample,
-        PbrFactors.z, PbrTextureFlags.y);
+        effectiveNormalMapStrength, effectiveNormalMapEnabled);
     float3 dpdx = ddx(In.WorldPosition);
     float3 dpdy = ddy(In.WorldPosition);
     // Keep the shading frame independent from anisotropy map UV and transform;
@@ -4189,6 +4195,9 @@ void MeshRenderer::createPSO()
             samplesReplacement = pImpl_->materialGraphBlock_ +
                 "    normalSample = graphNormalSample;\n"
                 "    occlusionSample = graphOcclusion;\n";
+        } else {
+            samplesReplacement =
+                "    float graphNormalMapEnabled = 0.0f;\n";
         }
         const size_t samplesPos = meshPSFinal.find(kSamplesMarker);
         if (samplesPos != std::string::npos) {
