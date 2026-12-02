@@ -3,6 +3,7 @@ module;
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <QtGui/QMatrix4x4>
 #include <QtGui/QTransform>
@@ -114,7 +115,7 @@ namespace {
 
 constexpr double kTwoPi = 6.283185307179586476925286766559;
 constexpr double kPi = 3.141592653589793238462643383279;
-constexpr int kMaxKeplerIterations = 8;
+constexpr int kMaxKeplerIterations = 40;
 constexpr double kKeplerEpsilon = 1e-9;
 
 double clampFinite(double value, double low, double high) {
@@ -150,35 +151,32 @@ LIBRARY_DLL_API CelestialOrbitState evaluateCelestialOrbit(
   // artist park a layer on the orbit without animating anything.
   const double phaseDegrees = normalizeDegrees(elements.phaseDegrees);
   const double phaseRadians = phaseDegrees * kPi / 180.0;
-  const double meanMotion = period > 0.0 ? kTwoPi / period : 0.0;
-  const double meanAnomaly = phaseRadians + direction * meanMotion * time;
+  const double orbitalPhase = period > 0.0 ? std::fmod(time, period) / period : 0.0;
+  const double meanAnomaly =
+      std::remainder(phaseRadians + direction * kTwoPi * orbitalPhase, kTwoPi);
 
-  // Kepler's equation: M = E - e sin E.  Solve for the eccentric anomaly E
-  // with a bounded Newton iteration, then recover the true anomaly.
+  // E - M = e sin(E), so the root lies within e radians of M.
+  // Bisect the bracket whenever Newton would leave it.
+  double lower = meanAnomaly - eccentricity;
+  double upper = meanAnomaly + eccentricity;
   double eccentricAnomaly = meanAnomaly;
   for (int iteration = 0; iteration < kMaxKeplerIterations; ++iteration) {
-    const double f = eccentricAnomaly -
-                     eccentricity * std::sin(eccentricAnomaly) - meanAnomaly;
-    const double derivative =
-        1.0 - eccentricity * std::cos(eccentricAnomaly);
-    if (std::abs(derivative) < kKeplerEpsilon) break;
-    const double delta = f / derivative;
-    eccentricAnomaly -= delta;
-    if (std::abs(delta) < kKeplerEpsilon) break;
+    const double residual = eccentricAnomaly -
+        eccentricity * std::sin(eccentricAnomaly) - meanAnomaly;
+    const double derivative = 1.0 - eccentricity * std::cos(eccentricAnomaly);
+    const double correction = residual / derivative;
+    if (std::abs(correction) <= kKeplerEpsilon) break;
+    if (residual > 0.0) upper = eccentricAnomaly;
+    else lower = eccentricAnomaly;
+    const double next = eccentricAnomaly - correction;
+    eccentricAnomaly = next > lower && next < upper ? next : (lower + upper) * 0.5;
   }
 
   const double cosE = std::cos(eccentricAnomaly);
   const double sinE = std::sin(eccentricAnomaly);
-  const double trueAnomaly = std::atan2(
-      std::sqrt(std::max(0.0, 1.0 - eccentricity * eccentricity)) * sinE,
-      cosE - eccentricity);
-
-  // Distance to the central body on the ellipse.
-  const double radius = semiMajor * (1.0 - eccentricity * cosE);
-
-  // Position inside the orbital plane, measured from the periapsis direction.
-  const double planeX = radius * std::cos(trueAnomaly);
-  const double planeY = radius * std::sin(trueAnomaly);
+  const double minorAxisRatio = std::sqrt(1.0 - eccentricity * eccentricity);
+  const double planeX = semiMajor * (cosE - eccentricity);
+  const double planeY = semiMajor * minorAxisRatio * sinE;
 
   // Rotate the ellipse inside its own plane (argument of periapsis), tilt the
   // plane (inclination), then rotate the whole orbit around the vertical axis
@@ -209,10 +207,8 @@ LIBRARY_DLL_API CelestialOrbitState evaluateCelestialOrbit(
 
   // Tangent of the ellipse gives the direction of travel.  Differentiating
   // the parametric form keeps the direction correct for any eccentricity.
-  const double derivativeX = -std::sin(trueAnomaly);
-  const double derivativeY =
-      std::sqrt(std::max(0.0, 1.0 - eccentricity * eccentricity)) *
-      std::cos(trueAnomaly);
+  const double derivativeX = -direction * sinE;
+  const double derivativeY = direction * minorAxisRatio * cosE;
   const double tangentX = derivativeX * cosArg - derivativeY * sinArg;
   const double tangentY = derivativeX * sinArg + derivativeY * cosArg;
   const double tiltedTangentY = tangentY * cosInc;
@@ -236,18 +232,13 @@ LIBRARY_DLL_API CelestialOrbitState evaluateCelestialOrbit(
   state.velocityY = static_cast<float>(velocityY);
   state.velocityZ = static_cast<float>(velocityZ);
 
-  // Speed follows from the areal law: r^2 * dtheta/dt is constant, so the
-  // angular rate scales with 1 / r^2.
-  const double referenceRadius = semiMajor * (1.0 - eccentricity);
-  if (referenceRadius > kKeplerEpsilon && radius > kKeplerEpsilon) {
-    const double referenceSpeed = referenceRadius * meanMotion;
-    const double scale =
-        referenceRadius * referenceRadius / (radius * radius);
-    state.speed = static_cast<float>(referenceSpeed * scale);
-  } else {
-    state.speed = 0.0f;
+  // Scale the tangent by dE/dt, obtained by differentiating Kepler's equation.
+  if (period > 0.0) {
+    const double speed = kTwoPi * semiMajor * tangentLength /
+                         (1.0 - eccentricity * cosE) / period;
+    state.speed = static_cast<float>(std::min(
+        speed, static_cast<double>(std::numeric_limits<float>::max())));
   }
-
   return state;
 }
 
@@ -293,10 +284,10 @@ LIBRARY_DLL_API QMatrix4x4 makeCelestialOrbitOrientation(
 
   QMatrix4x4 result;
   result.setToIdentity();
-  // Columns: right = forward x up, up = normal, forward = velocity.
-  double rx = fy * normalZ - fz * normalY;
-  double ry = fz * normalX - fx * normalZ;
-  double rz = fx * normalY - fy * normalX;
+  // Columns: right = up x forward, up = normal, forward = velocity.
+  double rx = normalY * fz - normalZ * fy;
+  double ry = normalZ * fx - normalX * fz;
+  double rz = normalX * fy - normalY * fx;
   const double rightLength = std::sqrt(rx * rx + ry * ry + rz * rz);
   if (rightLength > kKeplerEpsilon) {
     rx /= rightLength;
