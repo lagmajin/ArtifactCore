@@ -27,8 +27,8 @@ GUIエディタ上でユーザーが繋いだノード群から、リアルタ�
 *   選択中3D layerのマテリアルへgraph JSONを適用する。バックグラウンドcompile、Undo契約、save/reload、失敗表示と復旧の実動作は別途検証が必要。
 
 ### [~] フェーズ 4: 実用的なシェーダーノードの拡充 (部分実装)
-*   Value/RGB、Image Texture、Noise/Voronoi、Math、Mix、Color Ramp、color conversion、Principled、Emission、Fresnel、Normal Map、Bumpなどを実装済み。2026-12-03にRGB `SeparateColor`（R/G/B/A scalar outputs）、Vector2 `Mapping`（scale/offset）、`Emission` surface nodeを追加。
-*   Mappingの回転・UV set選択・Image Texture slotごとの自動UV transform、Separate XYZ/HSV、型安全な変換、error/rollback、ノードごとのBlender数値・画像parityは残課題。現出力はRaster fixed-PBR Principled bundleに限られ、一般closureや任意lighting graphではない。
+*   Value/RGB、Image Texture、Noise/Voronoi、Math、Mix、Color Ramp、color conversion、Principled、Emission、Fresnel、Normal Map、Bumpなどを実装済み。2026-12-03にRGB `SeparateColor`（R/G/B/A scalar outputs）、Vector2 `Mapping`（scale/offset/Z rotation）、`Emission` surface nodeを追加。
+*   Mappingは2D Point変換（scale→Z rotation→translation）のみ。3D mapping modes、動的なtransform input sockets、UV set選択・Image Texture slotごとの自動UV transform、Separate XYZ/HSV、型安全な変換、error/rollback、ノードごとのBlender数値・画像parityは残課題。現出力はRaster fixed-PBR Principled bundleに限られ、一般closureや任意lighting graphではない。
 
 ## Blender-like flexibility: required output architecture (partially implemented)
 

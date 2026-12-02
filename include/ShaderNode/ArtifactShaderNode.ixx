@@ -358,6 +358,7 @@ namespace ShaderNode {
     public:
         float scaleX = 1.0f;
         float scaleY = 1.0f;
+        float rotationRadians = 0.0f;
         float offsetX = 0.0f;
         float offsetY = 0.0f;
         MappingNode(const std::string& nodeId);

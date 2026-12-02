@@ -876,6 +876,7 @@ namespace ShaderNode {
         } else if (const auto* v = dynamic_cast<const MappingNode*>(n)) {
             p[QStringLiteral("scaleX")] = static_cast<double>(v->scaleX);
             p[QStringLiteral("scaleY")] = static_cast<double>(v->scaleY);
+            p[QStringLiteral("rotationRadians")] = static_cast<double>(v->rotationRadians);
             p[QStringLiteral("offsetX")] = static_cast<double>(v->offsetX);
             p[QStringLiteral("offsetY")] = static_cast<double>(v->offsetY);
         } else if (const auto* v = dynamic_cast<const MapRangeNode*>(n)) {
@@ -936,6 +937,8 @@ namespace ShaderNode {
         } else if (auto* v = dynamic_cast<MappingNode*>(n)) {
             v->scaleX = static_cast<float>(matFiniteDouble(p, "scaleX", v->scaleX));
             v->scaleY = static_cast<float>(matFiniteDouble(p, "scaleY", v->scaleY));
+            v->rotationRadians = static_cast<float>(
+                matFiniteDouble(p, "rotationRadians", v->rotationRadians));
             v->offsetX = static_cast<float>(matFiniteDouble(p, "offsetX", v->offsetX));
             v->offsetY = static_cast<float>(matFiniteDouble(p, "offsetY", v->offsetY));
         } else if (auto* v = dynamic_cast<MapRangeNode*>(n)) {
@@ -1072,7 +1075,8 @@ namespace ShaderNode {
             if (type == "Mapping") {
                 constexpr double maxFloat =
                     static_cast<double>(std::numeric_limits<float>::max());
-                const char* keys[] = {"scaleX", "scaleY", "offsetX", "offsetY"};
+                const char* keys[] = {"scaleX", "scaleY", "rotationRadians",
+                                      "offsetX", "offsetY"};
                 for (const char* key : keys) {
                     const QJsonValue value = params.value(QLatin1String(key));
                     if (value.isUndefined()) {
@@ -1261,8 +1265,14 @@ namespace ShaderNode {
                     "float2({0},{1})", matFloatLit(n->scaleX), matFloatLit(n->scaleY));
                 const std::string offset = std::format(
                     "float2({0},{1})", matFloatLit(n->offsetX), matFloatLit(n->offsetY));
-                block += std::format("    float2 {0}_Vector = (({1} * {2}) + {3});\n",
-                                     sid, vector, scale, offset);
+                const std::string angle = matFloatLit(n->rotationRadians);
+                const std::string cosine = std::format("cos({0})", angle);
+                const std::string sine = std::format("sin({0})", angle);
+                block += std::format("    float2 {0}_Scaled = ({1} * {2});\n",
+                                     sid, vector, scale);
+                block += std::format(
+                    "    float2 {0}_Vector = float2(({1} * {0}_Scaled.x) - ({2} * {0}_Scaled.y), ({2} * {0}_Scaled.x) + ({1} * {0}_Scaled.y)) + {3};\n",
+                    sid, cosine, sine, offset);
             } else if (dynamic_cast<const GeometryNode*>(node)) {
                 block += std::format("    float3 {0}_Position = In.WorldPosition;\n", sid);
                 block += std::format("    float3 {0}_Normal = normalize(In.WorldNormal);\n", sid);
