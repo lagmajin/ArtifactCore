@@ -366,6 +366,9 @@ namespace ShaderNode {
         id = nodeId;
         name = "Mapping";
         addInput("Vector", PinType::Vector2);
+        addInput("Location", PinType::Vector2);
+        addInput("Rotation", PinType::Float);
+        addInput("Scale", PinType::Vector2);
         addOutput("Vector", PinType::Vector2);
     }
 
@@ -1463,18 +1466,24 @@ namespace ShaderNode {
             } else if (const auto* n = dynamic_cast<const MappingNode*>(node)) {
                 const std::string vector = resolver.valueExpr(
                     node, "Vector", PinType::Vector2, "In.UV");
-                const std::string scale = std::format(
-                    "float2({0},{1})", matFloatLit(n->scaleX), matFloatLit(n->scaleY));
-                const std::string offset = std::format(
+                const std::string location = std::format(
                     "float2({0},{1})", matFloatLit(n->offsetX), matFloatLit(n->offsetY));
-                const std::string angle = matFloatLit(n->rotationRadians);
+                const std::string scaleFallback = std::format(
+                    "float2({0},{1})", matFloatLit(n->scaleX), matFloatLit(n->scaleY));
+                const std::string scale = resolver.valueExpr(
+                    node, "Scale", PinType::Vector2, scaleFallback);
+                const std::string mappedLocation = resolver.valueExpr(
+                    node, "Location", PinType::Vector2, location);
+                const std::string angle = resolver.valueExpr(
+                    node, "Rotation", PinType::Float,
+                    matFloatLit(n->rotationRadians));
                 const std::string cosine = std::format("cos({0})", angle);
                 const std::string sine = std::format("sin({0})", angle);
                 block += std::format("    float2 {0}_Scaled = ({1} * {2});\n",
                                      sid, vector, scale);
                 block += std::format(
                     "    float2 {0}_Vector = float2(({1} * {0}_Scaled.x) - ({2} * {0}_Scaled.y), ({2} * {0}_Scaled.x) + ({1} * {0}_Scaled.y)) + {3};\n",
-                    sid, cosine, sine, offset);
+                    sid, cosine, sine, mappedLocation);
             } else if (dynamic_cast<const GeometryNode*>(node)) {
                 block += std::format("    float3 {0}_Position = In.WorldPosition;\n", sid);
                 block += std::format("    float3 {0}_Normal = normalize(In.WorldNormal);\n", sid);
