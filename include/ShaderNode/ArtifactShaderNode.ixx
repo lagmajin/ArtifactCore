@@ -131,7 +131,7 @@ namespace ShaderNode {
     };
 
     // --- Blender-style material graph (realtime lowering) ---
-    // The MeshRenderer evaluates each flattened Principled/Diffuse/Emission
+    // The MeshRenderer evaluates each flattened Principled/Diffuse/Glossy/Emission
     // closure independently, then combines branch radiance using Mix Shader
     // weights. The graph remains limited to the closure kinds declared here.
     // compileMaterialGraph() emits helperHlsl (global scope) and blockHlsl
@@ -291,6 +291,13 @@ namespace ShaderNode {
     class DiffuseBSDFNode : public ShaderNodeBase {
     public:
         DiffuseBSDFNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
+    // Blender Glossy BSDF, lowered as a colored metallic microfacet closure.
+    class GlossyBSDFNode : public ShaderNodeBase {
+    public:
+        GlossyBSDFNode(const std::string& nodeId);
         std::string generateHLSL() const override;
     };
 

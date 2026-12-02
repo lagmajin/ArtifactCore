@@ -2199,6 +2199,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
     closureWeight = 1.0f;
     sceneLinearOutput = false;
     bool graphDiffuseOnly = false;
+    bool graphGlossyOnly = false;
     float4 graphPrincipledFactors = PrincipledFactors;
     float4 graphClearcoatFactors = ClearcoatFactors;
     float4 graphClearcoatTintFactors = ClearcoatTintFactors;
@@ -2348,10 +2349,11 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
     float4 anisotropyTextureSample = g_AnisotropyTexture.Sample(
         g_BaseColorSampler, anisotropyTextureUv);
     float anisotropyAmount = clamp(graphAnisotropyFactors.x, -1.0, 1.0) *
-        lerp(1.0, saturate(anisotropyTextureSample.b),
-             AnisotropyTextureFactors.x);
+        (graphGlossyOnly ? 1.0 : lerp(
+            1.0, saturate(anisotropyTextureSample.b),
+            AnisotropyTextureFactors.x));
     float2 anisotropyDirection = float2(1.0, 0.0);
-    if (AnisotropyTextureFactors.x > 0.5) {
+    if (!graphGlossyOnly && AnisotropyTextureFactors.x > 0.5) {
         float2 mappedDirection = anisotropyTextureSample.rg * 2.0 - 1.0;
         float mappedDirectionLengthSquared = dot(mappedDirection, mappedDirection);
         if (mappedDirectionLengthSquared > 1.0e-6) {
