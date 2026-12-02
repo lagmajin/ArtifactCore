@@ -1142,14 +1142,21 @@ namespace ShaderNode {
         root[QStringLiteral("version")] = 3;
         root[QStringLiteral("kind")] = QStringLiteral("artifact-material-graph");
         QJsonArray nodeArray;
+        ArtifactCore::NamedVector<const ShaderNodeBase*> orderedNodes{
+            ArtifactCore::ContainerName{"ShaderGraphSerializationNodes"}};
+        orderedNodes.reserve(nodes.size());
         for (const auto& node : nodes) {
-            if (!node) {
+            if (!node || matNodeTypeName(node.get()).empty()) {
                 continue;
             }
-            const std::string type = matNodeTypeName(node.get());
-            if (type.empty()) {
-                continue;
-            }
+            orderedNodes.push_back(node.get());
+        }
+        std::sort(orderedNodes.begin(), orderedNodes.end(),
+                  [](const ShaderNodeBase* left, const ShaderNodeBase* right) {
+                      return left->id < right->id;
+                  });
+        for (const ShaderNodeBase* node : orderedNodes) {
+            const std::string type = matNodeTypeName(node);
             QJsonObject entry;
             entry[QStringLiteral("id")] = QString::fromStdString(node->id);
             entry[QStringLiteral("type")] = QString::fromStdString(type);
@@ -1167,11 +1174,34 @@ namespace ShaderNode {
         }
         root[QStringLiteral("nodes")] = nodeArray;
         QJsonArray linkArray;
+        ArtifactCore::NamedVector<const Link*> orderedLinks{
+            ArtifactCore::ContainerName{"ShaderGraphSerializationLinks"}};
+        orderedLinks.reserve(links.size());
         for (const auto& link : links) {
             if (!link || !link->fromPin || !link->toPin || !link->fromPin->owner ||
                 !link->toPin->owner) {
                 continue;
             }
+            orderedLinks.push_back(link.get());
+        }
+        std::sort(orderedLinks.begin(), orderedLinks.end(),
+                  [](const Link* left, const Link* right) {
+                      const auto& leftFrom = left->fromPin->owner->id;
+                      const auto& rightFrom = right->fromPin->owner->id;
+                      if (leftFrom != rightFrom) {
+                          return leftFrom < rightFrom;
+                      }
+                      if (left->fromPin->name != right->fromPin->name) {
+                          return left->fromPin->name < right->fromPin->name;
+                      }
+                      const auto& leftTo = left->toPin->owner->id;
+                      const auto& rightTo = right->toPin->owner->id;
+                      if (leftTo != rightTo) {
+                          return leftTo < rightTo;
+                      }
+                      return left->toPin->name < right->toPin->name;
+                  });
+        for (const Link* link : orderedLinks) {
             QJsonObject entry;
             entry[QStringLiteral("from")] = QString::fromStdString(link->fromPin->owner->id);
             entry[QStringLiteral("out")] = QString::fromStdString(link->fromPin->name);
