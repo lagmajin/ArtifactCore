@@ -1147,6 +1147,7 @@ namespace ShaderNode {
         const auto fail = [&result](const std::string& msg) {
             result.ok = false;
             result.error = msg;
+            result.closureCount = 1u;
             result.helperHlsl.clear();
             result.blockHlsl =
                 "    // Material graph invalid: " + msg + "\n"
@@ -1221,33 +1222,95 @@ namespace ShaderNode {
         }
 
         MatResolver resolver{this};
-        const PrincipledBSDFNode* onlyPrincipledClosure = nullptr;
-        std::size_t principledClosureCount = 0;
+        struct SurfaceClosure {
+            const ShaderNodeBase* node = nullptr;
+            std::string weightVariable;
+        };
+        std::vector<SurfaceClosure> surfaceClosures;
         for (const ShaderNodeBase* node : order) {
-            if (const auto* principled =
-                    dynamic_cast<const PrincipledBSDFNode*>(node)) {
-                onlyPrincipledClosure = principled;
-                ++principledClosureCount;
+            if (dynamic_cast<const PrincipledBSDFNode*>(node)) {
+                surfaceClosures.push_back({
+                    node, "artGraphWeight_" + sanitizeShaderId(node->id)});
+            } else if (dynamic_cast<const EmissionNode*>(node)) {
+                surfaceClosures.push_back({
+                    node, "artGraphWeight_" + sanitizeShaderId(node->id)});
             }
         }
-        bool hasDefaultMixShaderBranch = false;
+        std::string defaultWeightVariable = "artGraphWeight_Default";
+        for (;;) {
+            const bool collidesWithNode = std::any_of(
+                order.begin(), order.end(), [&](const ShaderNodeBase* node) {
+                    return (dynamic_cast<const PrincipledBSDFNode*>(node) ||
+                            dynamic_cast<const EmissionNode*>(node) ||
+                            dynamic_cast<const MixShaderNode*>(node)) &&
+                           ("artGraphWeight_" + sanitizeShaderId(node->id)) ==
+                               defaultWeightVariable;
+                });
+            if (!collidesWithNode) {
+                break;
+            }
+            defaultWeightVariable.push_back('_');
+        }
+        const auto isSupportedClosure = [](const ShaderNodeBase* node) {
+            return !node ||
+                   dynamic_cast<const PrincipledBSDFNode*>(node) ||
+                   dynamic_cast<const EmissionNode*>(node) ||
+                   dynamic_cast<const MixShaderNode*>(node);
+        };
+        const auto weightVariableFor = [&defaultWeightVariable](
+                                          const ShaderNodeBase* node) {
+            return node ? "artGraphWeight_" + sanitizeShaderId(node->id)
+                        : defaultWeightVariable;
+        };
+        const auto rootSurface = resolver.sourceFor(root, "Surface");
+        bool hasDefaultClosure = !rootSurface.first || !rootSurface.second;
         for (const ShaderNodeBase* node : order) {
-            if (!dynamic_cast<const MixShaderNode*>(node)) {
+            const auto* mix = dynamic_cast<const MixShaderNode*>(node);
+            if (!mix) {
                 continue;
             }
-            const auto a = resolver.sourceFor(node, "A");
-            const auto b = resolver.sourceFor(node, "B");
-            hasDefaultMixShaderBranch = hasDefaultMixShaderBranch ||
-                                        !a.first || !a.second ||
-                                        !b.first || !b.second;
+            for (const char* input : {"A", "B"}) {
+                const auto branch = resolver.sourceFor(mix, input);
+                if (!branch.first || !branch.second) {
+                    hasDefaultClosure = true;
+                } else if (!isSupportedClosure(branch.first)) {
+                    return fail(std::string("unsupported shader closure in Mix Shader: ") +
+                                branch.first->name);
+                }
+            }
         }
-        const bool canPreserveEmissionMix =
-            !hasDefaultMixShaderBranch && principledClosureCount <= 1;
+        if (rootSurface.first && rootSurface.second &&
+            !isSupportedClosure(rootSurface.first)) {
+            return fail(std::string("unsupported shader closure at Material Output: ") +
+                        rootSurface.first->name);
+        }
+        if (!rootSurface.first || !rootSurface.second) {
+            result.error = "warning: Surface unconnected, default Principled closure used";
+        }
+        if (hasDefaultClosure) {
+            surfaceClosures.push_back({nullptr, defaultWeightVariable});
+        }
+        if (surfaceClosures.empty()) {
+            return fail("Material Output Surface has no supported shader closure");
+        }
+        result.closureCount = static_cast<unsigned int>(surfaceClosures.size());
         std::string block = "    // Material graph auto-generated block\n";
         // World-normal override channel (Bump via Displacement). Declared up
         // front so any node can set it; the renderer epilogue applies it.
         block += "    float3 graphWorldNormal = float3(0.0f,0.0f,1.0f);\n";
         block += "    float graphUseWorldNormal = 0.0f;\n";
+        for (const ShaderNodeBase* node : order) {
+            if (dynamic_cast<const PrincipledBSDFNode*>(node) ||
+                dynamic_cast<const EmissionNode*>(node) ||
+                dynamic_cast<const MixShaderNode*>(node)) {
+                block += std::format("    float {0} = 0.0f;\n",
+                                     weightVariableFor(node));
+            }
+        }
+        if (hasDefaultClosure) {
+            block += std::format("    float {0} = 0.0f;\n",
+                                 defaultWeightVariable);
+        }
         for (const ShaderNodeBase* node : order) {
             const std::string sid = sanitizeShaderId(node->id);
             if (const auto* n = dynamic_cast<const ValueNode*>(node)) {
@@ -1704,8 +1767,6 @@ namespace ShaderNode {
                 block += std::format("    float {0}_alpha = saturate({1});\n", sid, alpha);
                 block += std::format("    float3 {0}_normal = {1};\n", sid, normal);
                 block += std::format("    float {0}_occlusion = saturate({1});\n", sid, occ);
-                block += std::format("    float {0}_pbrWeight = 1.0f;\n", sid);
-                block += std::format("    float3 {0}_closureEmission = float3(0.0f,0.0f,0.0f);\n", sid);
             } else if (dynamic_cast<const EmissionNode*>(node)) {
                 const std::string color = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
@@ -1721,98 +1782,97 @@ namespace ShaderNode {
                 block += std::format("    float {0}_alpha = 1.0f;\n", sid);
                 block += std::format("    float3 {0}_normal = normalSample;\n", sid);
                 block += std::format("    float {0}_occlusion = 1.0f;\n", sid);
-                block += std::format("    float {0}_pbrWeight = 0.0f;\n", sid);
                 block += std::format("    float3 {0}_closureEmission = {1};\n", sid, emission);
             } else if (dynamic_cast<const MixShaderNode*>(node)) {
                 const std::string f = resolver.valueExpr(
                     node, "Fac", PinType::Float, "0.5f");
-                const std::string a = resolver.bundlePrefix(node, "A");
-                const std::string b = resolver.bundlePrefix(node, "B");
-                const std::string aBase = a.empty() ? "float4(0.8f,0.8f,0.8f,1.0f)" : a + "_baseColor";
-                const std::string bBase = b.empty() ? "float4(0.8f,0.8f,0.8f,1.0f)" : b + "_baseColor";
-                const std::string aMet = a.empty() ? "0.0f" : a + "_metallic";
-                const std::string bMet = b.empty() ? "0.0f" : b + "_metallic";
-                const std::string aRgh = a.empty() ? "0.5f" : a + "_roughness";
-                const std::string bRgh = b.empty() ? "0.5f" : b + "_roughness";
-                const std::string aEmi = a.empty() ? "float3(0.0f,0.0f,0.0f)" : a + "_emission";
-                const std::string bEmi = b.empty() ? "float3(0.0f,0.0f,0.0f)" : b + "_emission";
-                const std::string aAlp = a.empty() ? "1.0f" : a + "_alpha";
-                const std::string bAlp = b.empty() ? "1.0f" : b + "_alpha";
-                const std::string aNrm = a.empty() ? "normalSample" : a + "_normal";
-                const std::string bNrm = b.empty() ? "normalSample" : b + "_normal";
-                const std::string aOcc = a.empty() ? "occlusionSample" : a + "_occlusion";
-                const std::string bOcc = b.empty() ? "occlusionSample" : b + "_occlusion";
                 block += std::format("    float {0}_fac = saturate({1});\n", sid, f);
-                block += std::format("    float4 {0}_baseColor = lerp({1}, {2}, {0}_fac);\n", sid, aBase, bBase);
-                block += std::format("    float {0}_metallic = lerp({1}, {2}, {0}_fac);\n", sid, aMet, bMet);
-                block += std::format("    float {0}_roughness = lerp({1}, {2}, {0}_fac);\n", sid, aRgh, bRgh);
-                block += std::format("    float3 {0}_emission = lerp({1}, {2}, {0}_fac);\n", sid, aEmi, bEmi);
-                block += std::format("    float {0}_alpha = lerp({1}, {2}, {0}_fac);\n", sid, aAlp, bAlp);
-                block += std::format("    float3 {0}_normal = lerp({1}, {2}, {0}_fac);\n", sid, aNrm, bNrm);
-                block += std::format("    float {0}_occlusion = lerp({1}, {2}, {0}_fac);\n", sid, aOcc, bOcc);
-                const std::string aPbrWeight = a.empty() ? "1.0f" : a + "_pbrWeight";
-                const std::string bPbrWeight = b.empty() ? "1.0f" : b + "_pbrWeight";
-                const std::string aClosureEmission = a.empty()
-                    ? "float3(0.0f,0.0f,0.0f)" : a + "_closureEmission";
-                const std::string bClosureEmission = b.empty()
-                    ? "float3(0.0f,0.0f,0.0f)" : b + "_closureEmission";
-                block += std::format("    float {0}_pbrWeight = lerp({1}, {2}, {0}_fac);\n",
-                                     sid, aPbrWeight, bPbrWeight);
-                block += std::format("    float3 {0}_closureEmission = lerp({1}, {2}, {0}_fac);\n",
-                                     sid, aClosureEmission, bClosureEmission);
             } else if (dynamic_cast<const MaterialOutputNode*>(node)) {
-                const std::string surf = resolver.bundlePrefix(node, "Surface");
-                if (surf.empty()) {
-                    result.error = "warning: Surface unconnected, defaults used";
-                    block += "    float4 graphBaseColor = float4(0.8f,0.8f,0.8f,1.0f);\n";
-                    block += "    float graphMetallic = 0.0f;\n";
-                    block += "    float graphRoughness = 0.5f;\n";
-                    block += "    float3 graphEmission = float3(0.0f,0.0f,0.0f);\n";
-                    block += "    float graphAlpha = 1.0f;\n";
-                    block += "    float3 graphNormalSample = normalSample;\n";
-                    block += "    float graphOcclusion = occlusionSample;\n";
-                    block += "    float graphPbrWeight = 1.0f;\n";
-                    block += "    float3 graphClosureEmission = float3(0.0f,0.0f,0.0f);\n";
-                } else if (canPreserveEmissionMix &&
-                           principledClosureCount == 1) {
-                    const std::string pbr =
-                        sanitizeShaderId(onlyPrincipledClosure->id);
-                    block += std::format("    float4 graphBaseColor = {0}_baseColor;\n", pbr);
-                    block += std::format("    float graphMetallic = {0}_metallic;\n", pbr);
-                    block += std::format("    float graphRoughness = {0}_roughness;\n", pbr);
-                    block += std::format("    float3 graphEmission = {0}_emission;\n", pbr);
-                    block += std::format("    float graphAlpha = {0}_alpha;\n", pbr);
-                    block += std::format("    float3 graphNormalSample = {0}_normal;\n", pbr);
-                    block += std::format("    float graphOcclusion = {0}_occlusion;\n", pbr);
-                    block += std::format("    float graphPbrWeight = {0}_pbrWeight;\n", surf);
-                    block += std::format("    float3 graphClosureEmission = {0}_closureEmission;\n", surf);
-                } else if (canPreserveEmissionMix &&
-                           principledClosureCount == 0) {
-                    block += "    float4 graphBaseColor = float4(0.8f,0.8f,0.8f,1.0f);\n";
-                    block += "    float graphMetallic = 0.0f;\n";
-                    block += "    float graphRoughness = 0.5f;\n";
-                    block += "    float3 graphEmission = float3(0.0f,0.0f,0.0f);\n";
-                    block += "    float graphAlpha = 1.0f;\n";
-                    block += "    float3 graphNormalSample = normalSample;\n";
-                    block += "    float graphOcclusion = occlusionSample;\n";
-                    block += std::format("    float graphPbrWeight = {0}_pbrWeight;\n", surf);
-                    block += std::format("    float3 graphClosureEmission = {0}_closureEmission;\n", surf);
+                const auto surface = resolver.sourceFor(node, "Surface");
+                if (!surface.first || !surface.second) {
+                    block += std::format("    {0} = 1.0f;\n",
+                                         defaultWeightVariable);
                 } else {
-                    // More than one Principled branch still uses the legacy
-                    // parameter interpolation path until each PBR closure can
-                    // be evaluated independently by the renderer.
-                    block += std::format("    float4 graphBaseColor = {0}_baseColor;\n", surf);
-                    block += std::format("    float graphMetallic = {0}_metallic;\n", surf);
-                    block += std::format("    float graphRoughness = {0}_roughness;\n", surf);
-                    block += std::format("    float3 graphEmission = {0}_emission;\n", surf);
-                    block += std::format("    float graphAlpha = {0}_alpha;\n", surf);
-                    block += std::format("    float3 graphNormalSample = {0}_normal;\n", surf);
-                    block += std::format("    float graphOcclusion = {0}_occlusion;\n", surf);
-                    block += "    float graphPbrWeight = 1.0f;\n";
-                    block += "    float3 graphClosureEmission = float3(0.0f,0.0f,0.0f);\n";
-                    if (result.error.empty()) {
-                        result.error = "warning: Surface graph uses legacy PBR parameter mixing; multiple or implicit Principled branches are not closure-evaluated";
+                    block += std::format("    {0} += 1.0f;\n",
+                                         weightVariableFor(surface.first));
+                }
+                for (auto it = order.rbegin(); it != order.rend(); ++it) {
+                    const auto* mix = dynamic_cast<const MixShaderNode*>(*it);
+                    if (!mix) {
+                        continue;
                     }
+                    const std::string mixId = sanitizeShaderId(mix->id);
+                    const std::string parentWeight = weightVariableFor(mix);
+                    for (const char* input : {"A", "B"}) {
+                        const auto branch = resolver.sourceFor(mix, input);
+                        const std::string targetWeight =
+                            branch.first && branch.second
+                                ? weightVariableFor(branch.first)
+                                : defaultWeightVariable;
+                        if (std::string_view(input) == "A") {
+                            block += std::format(
+                                "    {0} += {1} * (1.0f - {2}_fac);\n",
+                                targetWeight, parentWeight, mixId);
+                        } else {
+                            block += std::format(
+                                "    {0} += {1} * {2}_fac;\n",
+                                targetWeight, parentWeight, mixId);
+                        }
+                    }
+                }
+                block += "    float4 graphBaseColor = float4(0.8f,0.8f,0.8f,1.0f);\n";
+                block += "    float graphMetallic = 0.0f;\n";
+                block += "    float graphRoughness = 0.5f;\n";
+                block += "    float3 graphEmission = float3(0.0f,0.0f,0.0f);\n";
+                block += "    float graphAlpha = 1.0f;\n";
+                block += "    float3 graphNormalSample = normalSample;\n";
+                block += "    float graphOcclusion = occlusionSample;\n";
+                block += "    float graphPbrWeight = 1.0f;\n";
+                block += "    float3 graphClosureEmission = float3(0.0f,0.0f,0.0f);\n";
+                for (std::size_t closureIndex = 0;
+                     closureIndex < surfaceClosures.size(); ++closureIndex) {
+                    const SurfaceClosure& closure = surfaceClosures[closureIndex];
+                    block += std::format(
+                        "    if (graphClosureIndex == {0}u) {{\n",
+                        closureIndex);
+                    if (const auto* principled =
+                            dynamic_cast<const PrincipledBSDFNode*>(closure.node)) {
+                        const std::string pbr = sanitizeShaderId(principled->id);
+                        block += std::format("        graphBaseColor = {0}_baseColor;\n", pbr);
+                        block += std::format("        graphMetallic = {0}_metallic;\n", pbr);
+                        block += std::format("        graphRoughness = {0}_roughness;\n", pbr);
+                        block += std::format("        graphEmission = {0}_emission;\n", pbr);
+                        block += std::format("        graphAlpha = {0}_alpha;\n", pbr);
+                        block += std::format("        graphNormalSample = {0}_normal;\n", pbr);
+                        block += std::format("        graphOcclusion = {0}_occlusion;\n", pbr);
+                        block += "        graphPbrWeight = 1.0f;\n";
+                    } else if (const auto* emission =
+                                   dynamic_cast<const EmissionNode*>(closure.node)) {
+                        const std::string emit = sanitizeShaderId(emission->id);
+                        block += "        graphBaseColor = float4(0.0f,0.0f,0.0f,1.0f);\n";
+                        block += "        graphMetallic = 0.0f;\n";
+                        block += "        graphRoughness = 1.0f;\n";
+                        block += "        graphEmission = float3(0.0f,0.0f,0.0f);\n";
+                        block += "        graphAlpha = 1.0f;\n";
+                        block += "        graphNormalSample = normalSample;\n";
+                        block += "        graphOcclusion = 1.0f;\n";
+                        block += "        graphPbrWeight = 0.0f;\n";
+                        block += std::format(
+                            "        graphClosureEmission = {0}_closureEmission;\n",
+                            emit);
+                    } else {
+                        block += "        graphBaseColor = float4(0.8f,0.8f,0.8f,1.0f);\n";
+                        block += "        graphMetallic = 0.0f;\n";
+                        block += "        graphRoughness = 0.5f;\n";
+                        block += "        graphEmission = float3(0.0f,0.0f,0.0f);\n";
+                        block += "        graphAlpha = 1.0f;\n";
+                        block += "        graphNormalSample = normalSample;\n";
+                        block += "        graphOcclusion = occlusionSample;\n";
+                        block += "        graphPbrWeight = 1.0f;\n";
+                    }
+                    block += std::format("        closureWeight = {0};\n",
+                                         closure.weightVariable);
+                    block += "    }\n";
                 }
                 // Blender Displacement: world-space normal from a Bump node.
                 // Unconnected (or non-vector) links leave the flag at 0.

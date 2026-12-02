@@ -130,16 +130,15 @@ namespace ShaderNode {
     };
 
     // --- Blender-style material graph (realtime lowering) ---
-    // The current MeshRenderer integration supports one Principled PBR
-    // branch plus weighted Emission branches. Additional Principled branches
-    // still use the legacy parameter-bundle approximation.
-    // compileMaterialGraph() emits two splices: helperHlsl (global scope,
-    // function definitions) and blockHlsl (PSMain body after the texture
-    // samples, where In, g_* textures/samplers and cbuffers are in scope).
-    // blockHlsl MUST define the graphBaseColor/Metallic/Roughness/Emission/
-    // Alpha/Normal/Occlusion values plus graphPbrWeight and
-    // graphClosureEmission. Graph expressions use the existing Raster
-    // MeshRenderer pixel-shader context; this is not arbitrary shader source.
+    // The MeshRenderer evaluates every flattened Principled/Emission closure
+    // independently, then combines the branch radiance using Mix Shader
+    // weights. The graph remains limited to the closure kinds declared here.
+    // compileMaterialGraph() emits helperHlsl (global scope) and blockHlsl
+    // (the per-closure evaluator body after its texture samples). The body
+    // selects graphClosureIndex and sets closureWeight plus the
+    // graphBaseColor/Metallic/Roughness/Emission/Alpha/Normal/Occlusion values.
+    // Graph expressions use the existing Raster MeshRenderer pixel-shader
+    // context; this is not arbitrary shader source.
     std::string sanitizeShaderId(const std::string& id);
 
     class ValueNode : public ShaderNodeBase {
@@ -385,9 +384,11 @@ namespace ShaderNode {
     struct MaterialGraphResult {
         bool ok = false;
         std::string error;
+        // Number of independently evaluated surface closures at Material Output.
+        unsigned int closureCount = 1;
         // Global-scope helpers (functions). Splice before PSMain.
         std::string helperHlsl;
-        // Body statements. Splice inside PSMain after the texture samples.
+        // Body statements. Splice inside the closure evaluator after samples.
         std::string blockHlsl;
         std::string hashHex;
     };

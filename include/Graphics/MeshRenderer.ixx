@@ -215,11 +215,12 @@ public:
     // Per-material IBL intensity scale for indirect lighting.
     void setEnvironmentIntensity(float intensity);
     // Blender-style material graph splices (Artifact.ShaderNode.Core
-    // NodeGraph::compileMaterialGraph output: helpers for global scope,
-    // block for the PSMain body). Rebuilds the PSOs; empty block restores
-    // the fixed PBR path.
+    // NodeGraph::compileMaterialGraph output: helpers for global scope and
+    // body block for each closure evaluation. closureCount controls the
+    // PSMain closure loop. Rebuilds the PSOs; empty block restores fixed PBR.
     void setMaterialGraph(const std::string& helperHlsl,
-                          const std::string& blockHlsl);
+                          const std::string& blockHlsl,
+                          unsigned int closureCount = 1u);
     void setMaterialGraphBlock(const std::string& blockHlsl);
     void clearMaterialGraph();
     bool hasMaterialGraph() const;

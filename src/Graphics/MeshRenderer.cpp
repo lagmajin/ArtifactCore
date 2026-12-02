@@ -2171,7 +2171,11 @@ float sheenVisibility(float roughness, float NdotV, float NdotL) {
 
 // __ARTIFACT_MATERIAL_GRAPH_HELPERS__
 
-float4 PSMain(PSInput In) : SV_Target {
+float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
+                                out float closureWeight,
+                                out bool sceneLinearOutput) {
+    closureWeight = 1.0f;
+    sceneLinearOutput = false;
     float2 meshUv = transformMeshUv(In.UV);
     float2 baseColorMeshUv = transformMeshUv(
         BaseColorTextureUvTransform.w > 0.5 ? In.UV1 : In.UV);
@@ -2478,7 +2482,8 @@ float4 PSMain(PSInput In) : SV_Target {
         float3 emissionColor =
             emissionSample.rgb * emissionTint * emissionStrength;
         // __ARTIFACT_MATERIAL_GRAPH_EMISSION_RESULT__
-        return float4(sceneLinearToMeshOutput(emissionColor), outputAlpha);
+        sceneLinearOutput = true;
+        return float4(emissionColor, outputAlpha);
     }
     if (In.Mode > 4.5 && In.Mode < 6.5) {
         return float4(In.Color.rgb, 1.0);
@@ -3003,7 +3008,8 @@ float4 PSMain(PSInput In) : SV_Target {
             clearcoatWeight, materialSheenTint, sheenRoughness);
         float3 graphLitRadiance = directColor + ambientColor + emissionColor;
         // __ARTIFACT_MATERIAL_GRAPH_LIT_RESULT__
-        return float4(sceneLinearToMeshOutput(graphLitRadiance), outputAlpha);
+        sceneLinearOutput = true;
+        return float4(graphLitRadiance, outputAlpha);
     }
 
     // Preserve the camera-relative studio rig when the composition has no
@@ -3036,7 +3042,20 @@ float4 PSMain(PSInput In) : SV_Target {
                        studioEmission;
     float3 graphStudioRadiance = studioHdr;
     // __ARTIFACT_MATERIAL_GRAPH_STUDIO_RESULT__
-    return float4(sceneLinearToMeshOutput(graphStudioRadiance), outputAlpha);
+    sceneLinearOutput = true;
+    return float4(graphStudioRadiance, outputAlpha);
+}
+
+float4 PSMain(PSInput In) : SV_Target {
+    // __ARTIFACT_MATERIAL_GRAPH_DISPATCH__
+    float closureWeight = 1.0f;
+    bool sceneLinearOutput = false;
+    float4 outputColor = EvaluateMeshGraphClosure(
+        In, 0u, closureWeight, sceneLinearOutput);
+    if (sceneLinearOutput) {
+        outputColor.rgb = sceneLinearToMeshOutput(outputColor.rgb);
+    }
+    return outputColor;
 }
 )";
 
@@ -3209,6 +3228,7 @@ struct MeshRenderer::Impl {
     // Empty block = fixed PBR path. Applied on next createPSO().
     std::string materialGraphHelpers_;
     std::string materialGraphBlock_;
+    unsigned int materialGraphClosureCount_ = 1u;
     // Last graph JSON handed in (layer-owned). Recompiles only on change.
     std::string materialGraphJson_;
     Diligent::RefCntAutoPtr<Diligent::IPipelineState>         pPSO_;
@@ -4163,6 +4183,54 @@ void MeshRenderer::createPSO()
             "// __ARTIFACT_MATERIAL_GRAPH_STUDIO_RESULT__",
             "    graphStudioRadiance = graphStudioRadiance * graphPbrWeight + "
             "graphClosureEmission;\n");
+        constexpr std::string_view kDispatchMarker =
+            "// __ARTIFACT_MATERIAL_GRAPH_DISPATCH__";
+        std::string dispatchReplacement;
+        if (pImpl_->materialGraphClosureCount_ > 1u && hasMaterialGraph) {
+            dispatchReplacement =
+                "    float3 premultipliedColor = float3(0.0f,0.0f,0.0f);\n"
+                "    float outputAlpha = 0.0f;\n"
+                "    bool sceneLinearOutput = false;\n"
+                "    [loop]\n"
+                "    for (uint graphClosureIndex = 0u; graphClosureIndex < " +
+                std::to_string(pImpl_->materialGraphClosureCount_) +
+                "u; ++graphClosureIndex) {\n"
+                "        float closureWeight = 0.0f;\n"
+                "        bool branchSceneLinearOutput = false;\n"
+                "        float4 branchColor = EvaluateMeshGraphClosure(\n"
+                "            In, graphClosureIndex, closureWeight,\n"
+                "            branchSceneLinearOutput);\n"
+                "        float weightedAlpha = saturate(branchColor.a) * closureWeight;\n"
+                "        premultipliedColor += branchColor.rgb * weightedAlpha;\n"
+                "        outputAlpha += weightedAlpha;\n"
+                "        sceneLinearOutput = sceneLinearOutput ||\n"
+                "                            branchSceneLinearOutput;\n"
+                "    }\n"
+                "    float4 outputColor = float4(\n"
+                "        outputAlpha > 1.0e-6f\n"
+                "            ? premultipliedColor / outputAlpha\n"
+                "            : float3(0.0f,0.0f,0.0f),\n"
+                "        outputAlpha);\n"
+                "    if (sceneLinearOutput) {\n"
+                "        outputColor.rgb = sceneLinearToMeshOutput(outputColor.rgb);\n"
+                "    }\n"
+                "    return outputColor;\n";
+        } else {
+            dispatchReplacement =
+                "    float closureWeight = 1.0f;\n"
+                "    bool sceneLinearOutput = false;\n"
+                "    float4 outputColor = EvaluateMeshGraphClosure(\n"
+                "        In, 0u, closureWeight, sceneLinearOutput);\n"
+                "    if (sceneLinearOutput) {\n"
+                "        outputColor.rgb = sceneLinearToMeshOutput(outputColor.rgb);\n"
+                "    }\n"
+                "    return outputColor;\n";
+        }
+        const size_t dispatchPos = meshPSFinal.find(kDispatchMarker);
+        if (dispatchPos != std::string::npos) {
+            meshPSFinal.replace(dispatchPos, kDispatchMarker.size(),
+                                dispatchReplacement);
+        }
     }
     const bool hdrMeshTarget = renderTargetFormat_ == TEX_FORMAT_RGBA16_FLOAT ||
                                renderTargetFormat_ == TEX_FORMAT_RGBA32_FLOAT;
@@ -6773,14 +6841,19 @@ void MeshRenderer::setEnvironmentIntensity(float intensity)
 // Blender-style material graph: stores compileMaterialGraph() splices and
 // rebuilds the PSOs so PSMain evaluates them. Empty block = fixed PBR path.
 void MeshRenderer::setMaterialGraph(const std::string& helperHlsl,
-                                    const std::string& blockHlsl)
+                                    const std::string& blockHlsl,
+                                    unsigned int closureCount)
 {
+    const unsigned int normalizedClosureCount =
+        blockHlsl.empty() ? 1u : std::max(closureCount, 1u);
     if (pImpl_->materialGraphHelpers_ == helperHlsl &&
-        pImpl_->materialGraphBlock_ == blockHlsl) {
+        pImpl_->materialGraphBlock_ == blockHlsl &&
+        pImpl_->materialGraphClosureCount_ == normalizedClosureCount) {
         return;
     }
     pImpl_->materialGraphHelpers_ = helperHlsl;
     pImpl_->materialGraphBlock_ = blockHlsl;
+    pImpl_->materialGraphClosureCount_ = normalizedClosureCount;
     prepared_ = false;
     // Per-format PSO sets below would otherwise restore a stale variant.
     pImpl_->pipelineSets_.clear();
@@ -6800,6 +6873,7 @@ void MeshRenderer::clearMaterialGraph()
     }
     pImpl_->materialGraphHelpers_.clear();
     pImpl_->materialGraphBlock_.clear();
+    pImpl_->materialGraphClosureCount_ = 1u;
     prepared_ = false;
     pImpl_->pipelineSets_.clear();
     createPSO();
@@ -6832,7 +6906,8 @@ bool MeshRenderer::setMaterialGraphJson(const std::string& json)
     const ::Artifact::ShaderNode::MaterialGraphResult compiled =
         graph.compileMaterialGraph();
     pImpl_->materialGraphJson_ = json;
-    setMaterialGraph(compiled.helperHlsl, compiled.blockHlsl);
+    setMaterialGraph(compiled.helperHlsl, compiled.blockHlsl,
+                     compiled.closureCount);
     return true;
 }
 
