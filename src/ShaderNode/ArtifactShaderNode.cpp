@@ -1394,16 +1394,18 @@ namespace ShaderNode {
             return result;
         };
 
-        std::vector<MaterialOutputNode*> outputs;
-        for (auto& n : nodes) {
+        MaterialOutputNode* root = nullptr;
+        for (const auto& n : nodes) {
             if (auto* out = dynamic_cast<MaterialOutputNode*>(n.get())) {
-                outputs.push_back(out);
+                if (root) {
+                    return fail("multiple Material Output nodes require explicit selection");
+                }
+                root = out;
             }
         }
-        if (outputs.empty()) {
+        if (!root) {
             return fail("no Material Output node");
         }
-        MaterialOutputNode* root = outputs.front();
 
         // Depth-first topological order from the output over all links.
         std::vector<ShaderNodeBase*> order;
