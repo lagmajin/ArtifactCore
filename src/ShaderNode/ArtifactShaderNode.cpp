@@ -225,6 +225,29 @@ namespace ShaderNode {
         addInput("BaseColor", PinType::Vector4);
         addInput("Metallic", PinType::Float);
         addInput("Roughness", PinType::Float);
+        addInput("Specular", PinType::Float);
+        addInput("IOR", PinType::Float);
+        addInput("Transmission", PinType::Float);
+        addInput("ThinWall", PinType::Float);
+        addInput("Coat", PinType::Float);
+        addInput("CoatRoughness", PinType::Float);
+        addInput("CoatIOR", PinType::Float);
+        addInput("CoatTint", PinType::Vector4);
+        addInput("CoatNormalStrength", PinType::Float);
+        addInput("Sheen", PinType::Float);
+        addInput("SheenRoughness", PinType::Float);
+        addInput("SheenTint", PinType::Vector4);
+        addInput("Subsurface", PinType::Float);
+        addInput("SubsurfaceColor", PinType::Vector4);
+        addInput("SubsurfaceRadius", PinType::Vector3);
+        addInput("SubsurfaceRoughness", PinType::Float);
+        addInput("SubsurfaceIOR", PinType::Float);
+        addInput("SubsurfaceAnisotropy", PinType::Float);
+        addInput("SpecularTint", PinType::Vector4);
+        addInput("ThinFilmThickness", PinType::Float);
+        addInput("ThinFilmIOR", PinType::Float);
+        addInput("Anisotropy", PinType::Float);
+        addInput("AnisotropyRotation", PinType::Float);
         addInput("EmissionColor", PinType::Vector4);
         addInput("EmissionStrength", PinType::Float);
         addInput("Alpha", PinType::Float);
@@ -1737,7 +1760,6 @@ namespace ShaderNode {
                 }
                 block += std::format("    float4 {0}_Value = {1};\n", sid, expr);
             } else if (const auto* n = dynamic_cast<const PrincipledBSDFNode*>(node)) {
-                (void)n;
                 const std::string base = resolver.valueExpr(
                     node, "BaseColor", PinType::Vector4,
                     "float4(0.8f,0.8f,0.8f,1.0f)");
@@ -1745,6 +1767,61 @@ namespace ShaderNode {
                     node, "Metallic", PinType::Float, "0.0f");
                 const std::string rough = resolver.valueExpr(
                     node, "Roughness", PinType::Float, "0.5f");
+                const std::string specular = resolver.valueExpr(
+                    node, "Specular", PinType::Float, "PrincipledFactors.x");
+                const std::string ior = resolver.valueExpr(
+                    node, "IOR", PinType::Float, "PrincipledFactors.y");
+                const std::string transmission = resolver.valueExpr(
+                    node, "Transmission", PinType::Float, "PrincipledFactors.z");
+                const std::string thinWall = resolver.valueExpr(
+                    node, "ThinWall", PinType::Float, "TransmissionMode.x");
+                const std::string coat = resolver.valueExpr(
+                    node, "Coat", PinType::Float, "ClearcoatFactors.x");
+                const std::string coatRoughness = resolver.valueExpr(
+                    node, "CoatRoughness", PinType::Float, "ClearcoatFactors.y");
+                const std::string coatIor = resolver.valueExpr(
+                    node, "CoatIOR", PinType::Float, "ClearcoatFactors.z");
+                const std::string coatTint = resolver.valueExpr(
+                    node, "CoatTint", PinType::Vector4,
+                    "float4(ClearcoatTintFactors.rgb,1.0f)");
+                const std::string coatNormalStrength = resolver.valueExpr(
+                    node, "CoatNormalStrength", PinType::Float,
+                    "ClearcoatTintFactors.w");
+                const std::string sheen = resolver.valueExpr(
+                    node, "Sheen", PinType::Float, "PrincipledFactors.w");
+                const std::string sheenRoughness = resolver.valueExpr(
+                    node, "SheenRoughness", PinType::Float, "SheenFactors.x");
+                const std::string sheenTint = resolver.valueExpr(
+                    node, "SheenTint", PinType::Vector4,
+                    "float4(SheenFactors.yzw,1.0f)");
+                const std::string subsurface = resolver.valueExpr(
+                    node, "Subsurface", PinType::Float, "SubsurfaceFactors.x");
+                const std::string subsurfaceColor = resolver.valueExpr(
+                    node, "SubsurfaceColor", PinType::Vector4,
+                    "float4(SubsurfaceFactors.yzw,1.0f)");
+                const std::string subsurfaceRadius = resolver.valueExpr(
+                    node, "SubsurfaceRadius", PinType::Vector3,
+                    "SubsurfaceRadius.rgb");
+                const std::string subsurfaceRoughness = resolver.valueExpr(
+                    node, "SubsurfaceRoughness", PinType::Float,
+                    "SubsurfaceScatteringFactors.y");
+                const std::string subsurfaceIor = resolver.valueExpr(
+                    node, "SubsurfaceIOR", PinType::Float, "SubsurfaceRadius.w");
+                const std::string subsurfaceAnisotropy = resolver.valueExpr(
+                    node, "SubsurfaceAnisotropy", PinType::Float,
+                    "SubsurfaceScatteringFactors.x");
+                const std::string specularTint = resolver.valueExpr(
+                    node, "SpecularTint", PinType::Vector4,
+                    "float4(SpecularTintFactors.rgb,1.0f)");
+                const std::string thinFilmThickness = resolver.valueExpr(
+                    node, "ThinFilmThickness", PinType::Float, "ThinFilmFactors.x");
+                const std::string thinFilmIor = resolver.valueExpr(
+                    node, "ThinFilmIOR", PinType::Float, "ThinFilmFactors.y");
+                const std::string anisotropy = resolver.valueExpr(
+                    node, "Anisotropy", PinType::Float, "AnisotropyFactors.x");
+                const std::string anisotropyRotation = resolver.valueExpr(
+                    node, "AnisotropyRotation", PinType::Float,
+                    "AnisotropyFactors.y");
                 const std::string emis = resolver.valueExpr(
                     node, "EmissionColor", PinType::Vector4,
                     "float4(0.0f,0.0f,0.0f,1.0f)");
@@ -1762,6 +1839,29 @@ namespace ShaderNode {
                 block += std::format("    float4 {0}_baseColor = {1};\n", sid, base);
                 block += std::format("    float {0}_metallic = saturate({1});\n", sid, metal);
                 block += std::format("    float {0}_roughness = saturate({1});\n", sid, rough);
+                block += std::format("    float {0}_specular = saturate({1});\n", sid, specular);
+                block += std::format("    float {0}_ior = clamp({1}, 1.0f, 3.0f);\n", sid, ior);
+                block += std::format("    float {0}_transmission = saturate({1});\n", sid, transmission);
+                block += std::format("    float {0}_thinWall = saturate({1});\n", sid, thinWall);
+                block += std::format("    float {0}_coat = saturate({1});\n", sid, coat);
+                block += std::format("    float {0}_coatRoughness = saturate({1});\n", sid, coatRoughness);
+                block += std::format("    float {0}_coatIor = clamp({1}, 1.0f, 2.0f);\n", sid, coatIor);
+                block += std::format("    float4 {0}_coatTint = {1};\n", sid, coatTint);
+                block += std::format("    float {0}_coatNormalStrength = saturate({1});\n", sid, coatNormalStrength);
+                block += std::format("    float {0}_sheen = saturate({1});\n", sid, sheen);
+                block += std::format("    float {0}_sheenRoughness = saturate({1});\n", sid, sheenRoughness);
+                block += std::format("    float4 {0}_sheenTint = {1};\n", sid, sheenTint);
+                block += std::format("    float {0}_subsurface = saturate({1});\n", sid, subsurface);
+                block += std::format("    float4 {0}_subsurfaceColor = {1};\n", sid, subsurfaceColor);
+                block += std::format("    float3 {0}_subsurfaceRadius = max({1}, float3(0.0f,0.0f,0.0f));\n", sid, subsurfaceRadius);
+                block += std::format("    float {0}_subsurfaceRoughness = saturate({1});\n", sid, subsurfaceRoughness);
+                block += std::format("    float {0}_subsurfaceIor = clamp({1}, 1.0f, 2.0f);\n", sid, subsurfaceIor);
+                block += std::format("    float {0}_subsurfaceAnisotropy = clamp({1}, -0.9f, 0.9f);\n", sid, subsurfaceAnisotropy);
+                block += std::format("    float4 {0}_specularTint = {1};\n", sid, specularTint);
+                block += std::format("    float {0}_thinFilmThickness = clamp({1}, 0.0f, 1000.0f);\n", sid, thinFilmThickness);
+                block += std::format("    float {0}_thinFilmIor = clamp({1}, 1.0f, 2.5f);\n", sid, thinFilmIor);
+                block += std::format("    float {0}_anisotropy = clamp({1}, -1.0f, 1.0f);\n", sid, anisotropy);
+                block += std::format("    float {0}_anisotropyRotation = {1};\n", sid, anisotropyRotation);
                 block += std::format("    float3 {0}_emission = ({1}).rgb * max({2}, 0.0f);\n",
                                      sid, emis, emisStrength);
                 block += std::format("    float {0}_alpha = saturate({1});\n", sid, alpha);
@@ -1845,6 +1945,42 @@ namespace ShaderNode {
                         block += std::format("        graphAlpha = {0}_alpha;\n", pbr);
                         block += std::format("        graphNormalSample = {0}_normal;\n", pbr);
                         block += std::format("        graphOcclusion = {0}_occlusion;\n", pbr);
+                        block += std::format(
+                            "        graphPrincipledFactors = float4({0}_specular, {0}_ior, {0}_transmission, {0}_sheen);\n",
+                            pbr);
+                        block += std::format(
+                            "        graphTransmissionMode.x = {0}_thinWall;\n",
+                            pbr);
+                        block += std::format(
+                            "        graphClearcoatFactors = float4({0}_coat, {0}_coatRoughness, {0}_coatIor, ClearcoatFactors.w);\n",
+                            pbr);
+                        block += std::format(
+                            "        graphClearcoatTintFactors = float4({0}_coatTint.rgb, {0}_coatNormalStrength);\n",
+                            pbr);
+                        block += std::format(
+                            "        graphSheenFactors = float4({0}_sheenRoughness, {0}_sheenTint.rgb);\n",
+                            pbr);
+                        block += std::format(
+                            "        graphSubsurfaceFactors = float4({0}_subsurface, {0}_subsurfaceColor.rgb);\n",
+                            pbr);
+                        block += std::format(
+                            "        graphSubsurfaceRadius = float4({0}_subsurfaceRadius, {0}_subsurfaceIor);\n",
+                            pbr);
+                        block += std::format(
+                            "        graphSubsurfaceScatteringFactors.y = {0}_subsurfaceRoughness;\n",
+                            pbr);
+                        block += std::format(
+                            "        graphSubsurfaceScatteringFactors.x = {0}_subsurfaceAnisotropy;\n",
+                            pbr);
+                        block += std::format(
+                            "        graphSpecularTintFactors.rgb = {0}_specularTint.rgb;\n",
+                            pbr);
+                        block += std::format(
+                            "        graphThinFilmFactors.xy = float2({0}_thinFilmThickness, {0}_thinFilmIor);\n",
+                            pbr);
+                        block += std::format(
+                            "        graphAnisotropyFactors.xy = float2({0}_anisotropy, {0}_anisotropyRotation);\n",
+                            pbr);
                         block += "        graphPbrWeight = 1.0f;\n";
                     } else if (const auto* emission =
                                    dynamic_cast<const EmissionNode*>(closure.node)) {

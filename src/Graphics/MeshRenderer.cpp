@@ -1903,22 +1903,25 @@ float3 evaluateEmissionLayerEnergy(float3 baseNormal, float3 coatNormal,
                                    float3 viewDirection, float metallic,
                                    float clearcoatWeight,
                                    float3 sheenTint,
-                                   float sheenRoughness) {
+                                   float sheenRoughness,
+                                   float4 principledFactors,
+                                   float4 clearcoatFactors,
+                                   float4 clearcoatTintFactors) {
     float coatWeight = saturate(clearcoatWeight);
-    float sheenWeight = saturate(PrincipledFactors.w) *
-        (1.0 - metallic) * (1.0 - saturate(PrincipledFactors.z));
+    float sheenWeight = saturate(principledFactors.w) *
+        (1.0 - metallic) * (1.0 - saturate(principledFactors.z));
     if (coatWeight <= 0.0 && sheenWeight <= 0.0) {
         return float3(1.0, 1.0, 1.0);
     }
     float3 layerEnergy = float3(1.0, 1.0, 1.0);
     if (coatWeight > 0.0) {
-        float coatIor = max(ClearcoatFactors.z, 1.0);
+        float coatIor = max(clearcoatFactors.z, 1.0);
         float coatIorRatio = (coatIor - 1.0) / (coatIor + 1.0);
         float coatF0 = coatIorRatio * coatIorRatio;
         float coatNdotV = saturate(dot(coatNormal, viewDirection));
         float coatFresnel = coatF0 + (1.0 - coatF0) *
             pow(1.0 - coatNdotV, 5.0);
-        float3 coatTint = srgbToLinear(saturate(ClearcoatTintFactors.rgb));
+        float3 coatTint = srgbToLinear(saturate(clearcoatTintFactors.rgb));
         float coatViewCosInternal = sqrt(saturate(
             1.0 - (1.0 - coatNdotV * coatNdotV) / (coatIor * coatIor)));
         float3 coatTintPath = pow(max(coatTint, 1.0e-4),
@@ -2176,6 +2179,17 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                                 out bool sceneLinearOutput) {
     closureWeight = 1.0f;
     sceneLinearOutput = false;
+    float4 graphPrincipledFactors = PrincipledFactors;
+    float4 graphClearcoatFactors = ClearcoatFactors;
+    float4 graphClearcoatTintFactors = ClearcoatTintFactors;
+    float4 graphSheenFactors = SheenFactors;
+    float4 graphSubsurfaceFactors = SubsurfaceFactors;
+    float4 graphSubsurfaceRadius = SubsurfaceRadius;
+    float4 graphSubsurfaceScatteringFactors = SubsurfaceScatteringFactors;
+    float4 graphSpecularTintFactors = SpecularTintFactors;
+    float4 graphThinFilmFactors = ThinFilmFactors;
+    float4 graphAnisotropyFactors = AnisotropyFactors;
+    float4 graphTransmissionMode = TransmissionMode;
     float2 meshUv = transformMeshUv(In.UV);
     float2 baseColorMeshUv = transformMeshUv(
         BaseColorTextureUvTransform.w > 0.5 ? In.UV1 : In.UV);
@@ -2309,11 +2323,11 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
         g_BaseColorSampler, sheenColorTextureUv).rgb;
     float sheenRoughnessTextureSample = g_SheenRoughnessTexture.Sample(
         g_BaseColorSampler, sheenRoughnessTextureUv).r;
-    float sheenRoughness = saturate(SheenFactors.x *
+    float sheenRoughness = saturate(graphSheenFactors.x *
         sheenRoughnessTextureSample);
     float4 anisotropyTextureSample = g_AnisotropyTexture.Sample(
         g_BaseColorSampler, anisotropyTextureUv);
-    float anisotropyAmount = clamp(AnisotropyFactors.x, -1.0, 1.0) *
+    float anisotropyAmount = clamp(graphAnisotropyFactors.x, -1.0, 1.0) *
         lerp(1.0, saturate(anisotropyTextureSample.b),
              AnisotropyTextureFactors.x);
     float2 anisotropyDirection = float2(1.0, 0.0);
@@ -2325,7 +2339,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                 rsqrt(mappedDirectionLengthSquared);
         }
     }
-    float3 materialSheenTint = srgbToLinear(saturate(SheenFactors.yzw)) *
+    float3 materialSheenTint = srgbToLinear(saturate(graphSheenFactors.yzw)) *
         saturate(sheenColorTextureSample);
     float4 normalTextureSample =
         g_NormalTexture.Sample(g_BaseColorSampler, normalMapUv);
@@ -2333,7 +2347,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
     float normalMapAverageLength = saturate(normalTextureSample.a);
     float4 clearcoatNormalTextureSample = normalTextureSample;
     float clearcoatNormalMapAverageLength = normalMapAverageLength;
-    if (ClearcoatFactors.w > 0.5) {
+    if (graphClearcoatFactors.w > 0.5) {
         clearcoatNormalTextureSample =
             g_ClearcoatNormalTexture.Sample(g_BaseColorSampler,
                                             clearcoatNormalUv);
@@ -2372,7 +2386,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
         lerp(packedRoughness, roughnessMapSample, PbrTextureFlags2.y);
     float metallic = saturate(PbrFactors.x * metallicTextureValue);
     float roughness = clamp(PbrFactors.y * roughnessTextureValue, 0.04, 1.0);
-    float clearcoatWeight = saturate(ClearcoatFactors.x * lerp(
+    float clearcoatWeight = saturate(graphClearcoatFactors.x * lerp(
         1.0, clearcoatTextureSample, ClearcoatTextureFactors.x));
     float ao = lerp(1.0,
                     lerp(1.0, occlusionSample, saturate(PbrFactors.w)),
@@ -2423,25 +2437,25 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
     }
     float3 coatNormal = normalize(lerp(
         geometricWorldNormal, worldNormal,
-        saturate(ClearcoatTintFactors.w)));
-    if (ClearcoatFactors.w > 0.5) {
+        saturate(graphClearcoatTintFactors.w)));
+    if (graphClearcoatFactors.w > 0.5) {
         coatNormal = computeNormalMapped(
             In.WorldPosition, In.WorldNormal, clearcoatNormalUv,
             clearcoatNormalTextureSample.xyz,
-            ClearcoatTintFactors.w, ClearcoatTintFactors.w);
+            graphClearcoatTintFactors.w, graphClearcoatTintFactors.w);
     } else {
         clearcoatNormalMapAverageLength = normalMapAverageLength;
     }
-    float clearcoatRoughness = clamp(ClearcoatFactors.y * lerp(
+    float clearcoatRoughness = clamp(graphClearcoatFactors.y * lerp(
         1.0, clearcoatRoughnessTextureSample,
         ClearcoatRoughnessTextureFactors.x), 0.04, 1.0);
-    if ((ClearcoatFactors.w > 0.5 || PbrTextureFlags.y > 0.5) &&
-        ClearcoatTintFactors.w > 0.0) {
+    if ((graphClearcoatFactors.w > 0.5 || PbrTextureFlags.y > 0.5) &&
+        graphClearcoatTintFactors.w > 0.0) {
         float coatNormalVariance =
             max(1.0 - clearcoatNormalMapAverageLength, 0.0) /
             max(clearcoatNormalMapAverageLength, 1e-4);
-        coatNormalVariance *= ClearcoatTintFactors.w *
-                              ClearcoatTintFactors.w;
+        coatNormalVariance *= graphClearcoatTintFactors.w *
+                              graphClearcoatTintFactors.w;
         float coatAlpha = clearcoatRoughness * clearcoatRoughness;
         float filteredCoatAlphaSquared = saturate(
             coatAlpha * coatAlpha + min(2.0 * coatNormalVariance, 0.2));
@@ -2449,7 +2463,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
     }
     float anisotropyRotationSin;
     float anisotropyRotationCos;
-    sincos(AnisotropyFactors.y, anisotropyRotationSin,
+    sincos(graphAnisotropyFactors.y, anisotropyRotationSin,
           anisotropyRotationCos);
     float2 rotatedAnisotropyDirection = float2(
         anisotropyDirection.x * anisotropyRotationCos -
@@ -2537,32 +2551,32 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
         // the baseline illumination and leave every unlit-facing surface
         // nearly black.
         float3 ambientColor = solidBase.rgb * (0.24 * ao);
-        float dielectricF0 = pow((max(PrincipledFactors.y, 1.0) - 1.0) /
-                                 (max(PrincipledFactors.y, 1.0) + 1.0), 2.0) *
-                             (saturate(PrincipledFactors.x) / 0.5);
-        float transmissionWeight = saturate(PrincipledFactors.z) *
+        float dielectricF0 = pow((max(graphPrincipledFactors.y, 1.0) - 1.0) /
+                                 (max(graphPrincipledFactors.y, 1.0) + 1.0), 2.0) *
+                             (saturate(graphPrincipledFactors.x) / 0.5);
+        float transmissionWeight = saturate(graphPrincipledFactors.z) *
             (1.0 - metallic);
-        bool thinWallEnabled = TransmissionMode.x > 0.5 &&
+        bool thinWallEnabled = graphTransmissionMode.x > 0.5 &&
                                transmissionWeight > 1e-4;
         float3 dielectricSpecularF0 = dielectricF0 *
-            srgbToLinear(saturate(SpecularTintFactors.rgb));
+            srgbToLinear(saturate(graphSpecularTintFactors.rgb));
         if (thinWallEnabled) {
             dielectricSpecularF0 = 2.0 * dielectricSpecularF0 /
                                    (1.0 + dielectricSpecularF0);
         }
         float3 F0 = lerp(dielectricSpecularF0, solidBase.rgb, metallic);
-        const float specularScale = saturate(PrincipledFactors.x) / 0.5;
-        if (ThinFilmFactors.x > 0.0) {
+        const float specularScale = saturate(graphPrincipledFactors.x) / 0.5;
+        if (graphThinFilmFactors.x > 0.0) {
             float3 filmF0 = thinFilmReflectance(
-                1.0, ThinFilmFactors.y, PrincipledFactors.y,
-                ThinFilmFactors.x) * specularScale *
-                srgbToLinear(saturate(SpecularTintFactors.rgb));
+                1.0, graphThinFilmFactors.y, graphPrincipledFactors.y,
+                graphThinFilmFactors.x) * specularScale *
+                srgbToLinear(saturate(graphSpecularTintFactors.rgb));
             if (thinWallEnabled) {
                 filmF0 = 2.0 * filmF0 / (1.0 + filmF0);
             }
             F0 = lerp(filmF0, solidBase.rgb, metallic);
         }
-        float transmissionIor = max(PrincipledFactors.y, 1.0);
+        float transmissionIor = max(graphPrincipledFactors.y, 1.0);
         float transmissionF0 = pow((transmissionIor - 1.0) /
                                    (transmissionIor + 1.0), 2.0);
         float transmissionFresnel = transmissionF0 +
@@ -2570,11 +2584,11 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                 1.0 - saturate(dot(worldNormal, viewDirection)), 5.0);
         float3 transmissionFresnelColor = float3(
             transmissionFresnel, transmissionFresnel, transmissionFresnel);
-        if (ThinFilmFactors.x > 0.0) {
+        if (graphThinFilmFactors.x > 0.0) {
             transmissionFresnelColor = thinFilmReflectance(
-                saturate(dot(worldNormal, viewDirection)), ThinFilmFactors.y,
-                transmissionIor, ThinFilmFactors.x) * specularScale *
-                srgbToLinear(saturate(SpecularTintFactors.rgb));
+                saturate(dot(worldNormal, viewDirection)), graphThinFilmFactors.y,
+                transmissionIor, graphThinFilmFactors.x) * specularScale *
+                srgbToLinear(saturate(graphSpecularTintFactors.rgb));
         }
         if (thinWallEnabled) {
             transmissionFresnelColor = 2.0 * transmissionFresnelColor /
@@ -2589,16 +2603,16 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
             transmissionFresnelColor = float3(1.0, 1.0, 1.0);
         }
         if (EnvironmentSettings.x > 0.5) {
-            float sheenWeight = saturate(PrincipledFactors.w) *
-                (1.0 - metallic) * (1.0 - saturate(PrincipledFactors.z));
+            float sheenWeight = saturate(graphPrincipledFactors.w) *
+                (1.0 - metallic) * (1.0 - saturate(graphPrincipledFactors.z));
             float3 sheenTint = materialSheenTint;
             float sheenNdotV = saturate(dot(worldNormal, viewDirection));
             float3 environmentF0 = F0;
-            if (ThinFilmFactors.x > 0.0) {
+            if (graphThinFilmFactors.x > 0.0) {
                 float3 filmViewFresnel = thinFilmReflectance(
-                    sheenNdotV, ThinFilmFactors.y, PrincipledFactors.y,
-                    ThinFilmFactors.x) * specularScale *
-                    srgbToLinear(saturate(SpecularTintFactors.rgb));
+                    sheenNdotV, graphThinFilmFactors.y, graphPrincipledFactors.y,
+                    graphThinFilmFactors.x) * specularScale *
+                    srgbToLinear(saturate(graphSpecularTintFactors.rgb));
                 environmentF0 = lerp(filmViewFresnel, solidBase.rgb, metallic);
             }
             float sheenViewAlbedo = sampleSheenDirectionalAlbedo(
@@ -2613,14 +2627,14 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                 sheenNdotV, roughness);
             diffuseDirectionalAlbedo = lerp(
                 diffuseDirectionalAlbedo, 1.0,
-                saturate(SubsurfaceFactors.x));
+                saturate(graphSubsurfaceFactors.x));
             float3 diffuseColor = lerp(
                 solidBase.rgb,
-                srgbToLinear(saturate(SubsurfaceFactors.yzw)) *
-                    max(SubsurfaceRadius.rgb, 0.0),
-                saturate(SubsurfaceFactors.x));
-            float subsurfaceIorRatio = (max(SubsurfaceRadius.w, 1.0) - 1.0) /
-                                       (max(SubsurfaceRadius.w, 1.0) + 1.0);
+                srgbToLinear(saturate(graphSubsurfaceFactors.yzw)) *
+                    max(graphSubsurfaceRadius.rgb, 0.0),
+                saturate(graphSubsurfaceFactors.x));
+            float subsurfaceIorRatio = (max(graphSubsurfaceRadius.w, 1.0) - 1.0) /
+                                       (max(graphSubsurfaceRadius.w, 1.0) + 1.0);
             float subsurfaceF0 = subsurfaceIorRatio * subsurfaceIorRatio;
             float3 subsurfaceViewFresnel = subsurfaceF0 +
                 (1.0 - subsurfaceF0) * pow(1.0 - sheenNdotV, 5.0);
@@ -2628,7 +2642,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                 (1.0 - subsurfaceViewFresnel) * (1.0 - metallic) *
                 (1.0 - transmissionWeight);
             diffuseEnergy = lerp(diffuseEnergy, subsurfaceDiffuseEnergy,
-                                 saturate(SubsurfaceFactors.x));
+                                 saturate(graphSubsurfaceFactors.x));
             float3 indirectDiffuse = diffuseIrradiance *
                 (diffuseDirectionalAlbedo * diffuseColor * diffuseEnergy *
                  ao * sheenBaseEnergy);
@@ -2647,12 +2661,12 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
             float coatWeight = clearcoatWeight;
             float3 coatEnvironmentEnergy = float3(1.0, 1.0, 1.0);
             if (coatWeight > 0.0) {
-                float coatIor = max(ClearcoatFactors.z, 1.0);
+                float coatIor = max(graphClearcoatFactors.z, 1.0);
                 float coatIorRatio = (coatIor - 1.0) / (coatIor + 1.0);
                 float coatF0Value = coatIorRatio * coatIorRatio;
                 float coatNdotV = saturate(dot(coatNormal, viewDirection));
                 float3 coatTint = srgbToLinear(
-                    saturate(ClearcoatTintFactors.rgb));
+                    saturate(graphClearcoatTintFactors.rgb));
                 float coatViewCosInternal = sqrt(saturate()" R"(
                     1.0 - (1.0 - coatNdotV * coatNdotV) /
                         (coatIor * coatIor)));
@@ -2675,7 +2689,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
             }
             float3 transmittedEnvironment = sampleEnvironmentTransmission(
                 worldNormal, viewDirection, roughness,
-                max(PrincipledFactors.y, 1.0), thinWallEnabled,
+                max(graphPrincipledFactors.y, 1.0), thinWallEnabled,
                 solidBase.rgb) * transmissionWeight;
             transmittedEnvironment *= 1.0 - saturate(transmissionFresnelColor);
             indirectSpecular *= specularOcclusion(
@@ -2770,7 +2784,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                     float3 transmissionCoatEnergy = float3(1.0, 1.0, 1.0);
                     float coatWeight = clearcoatWeight;
                     if (coatWeight > 0.0) {
-                        float coatIor = max(ClearcoatFactors.z, 1.0);
+                        float coatIor = max(graphClearcoatFactors.z, 1.0);
                         float coatIorRatio = (coatIor - 1.0) /
                                              (coatIor + 1.0);
                         float coatF0 = coatIorRatio * coatIorRatio;
@@ -2779,7 +2793,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                         float coatFresnel = coatF0 + (1.0 - coatF0) *
                             pow(1.0 - coatNdotV, 5.0);
                         float3 coatTint = srgbToLinear(
-                            saturate(ClearcoatTintFactors.rgb));
+                            saturate(graphClearcoatTintFactors.rgb));
                         float coatViewCosInternal = sqrt(saturate(
                             1.0 - (1.0 - coatNdotV * coatNdotV) /
                                 (coatIor * coatIor)));
@@ -2817,11 +2831,11 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                 dot(lightDirection, worldTangent),
                 dot(lightDirection, worldBitangent), alphaT, alphaB);
             float3 fresnel = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
-            if (ThinFilmFactors.x > 0.0) {
+            if (graphThinFilmFactors.x > 0.0) {
                 float3 filmFresnel = thinFilmReflectance(
-                    VdotH, ThinFilmFactors.y, PrincipledFactors.y,
-                    ThinFilmFactors.x) * specularScale *
-                    srgbToLinear(saturate(SpecularTintFactors.rgb));
+                    VdotH, graphThinFilmFactors.y, graphPrincipledFactors.y,
+                    graphThinFilmFactors.x) * specularScale *
+                    srgbToLinear(saturate(graphSpecularTintFactors.rgb));
                 fresnel = lerp(filmFresnel, solidBase.rgb, metallic);
             }
             float3 specular = distribution * visibility * fresnel;
@@ -2830,7 +2844,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                     NdotV, NdotL, roughness, F0);
             }
             float coatWeight = clearcoatWeight;
-            float coatIor = max(ClearcoatFactors.z, 1.0);
+            float coatIor = max(graphClearcoatFactors.z, 1.0);
             float coatIorRatio = (coatIor - 1.0) / (coatIor + 1.0);
             float coatF0 = coatIorRatio * coatIorRatio;
             float coatNdotV = max(saturate(dot(coatNormal, viewDirection)),
@@ -2841,7 +2855,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
             float coatNdotH = max(saturate(dot(coatNormal, coatHalfVector)),
                                   1.0e-4);
             float3 coatTint = srgbToLinear(
-                saturate(ClearcoatTintFactors.rgb));
+                saturate(graphClearcoatTintFactors.rgb));
             float coatViewCosInternal = sqrt(saturate(
                 1.0 - (1.0 - coatNdotV * coatNdotV) /
                     (coatIor * coatIor)));
@@ -2862,10 +2876,10 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
             float diffuseViewScatter = 1.0 + (diffuseF90 - 1.0) *
                 pow(1.0 - NdotV, 5.0);
             float3 burleyDiffuse = solidBase.rgb * (1.0 - fresnel) *
-                (1.0 - metallic) * (1.0 - saturate(PrincipledFactors.z)) *
+                (1.0 - metallic) * (1.0 - saturate(graphPrincipledFactors.z)) *
                 (diffuseLightScatter * diffuseViewScatter / 3.14159265) *
                 coatEnergy;
-            float diffuseSigma = saturate(SubsurfaceScatteringFactors.y);
+            float diffuseSigma = saturate(graphSubsurfaceScatteringFactors.y);
             if (diffuseSigma > 1.0e-5) {
                 // Preserve the Burley base lobe while applying the Oren-Nayar
                 // single-scatter response and albedo-dependent energy return.
@@ -2921,7 +2935,7 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                 burleyDiffuse *=
                     diffuseOren * 3.14159265;
             }
-            float subsurfaceWeight = saturate(SubsurfaceFactors.x);
+            float subsurfaceWeight = saturate(graphSubsurfaceFactors.x);
             float subsurfaceFss90 = roughness * VdotH * VdotH;
             float subsurfaceFss =
                 lerp(1.0, subsurfaceFss90, 1.0 - NdotL) *
@@ -2930,14 +2944,14 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                 (subsurfaceFss * (rcp(max(NdotL + NdotV, 1.0e-4)) - 0.5) +
                  0.5);
             float3 subsurfaceColor = srgbToLinear(
-                saturate(SubsurfaceFactors.yzw));
-            float subsurfaceIorRatio = (max(SubsurfaceRadius.w, 1.0) - 1.0) /
-                                       (max(SubsurfaceRadius.w, 1.0) + 1.0);
+                saturate(graphSubsurfaceFactors.yzw));
+            float subsurfaceIorRatio = (max(graphSubsurfaceRadius.w, 1.0) - 1.0) /
+                                       (max(graphSubsurfaceRadius.w, 1.0) + 1.0);
             float subsurfaceF0 = subsurfaceIorRatio * subsurfaceIorRatio;
             float3 subsurfaceFresnel = subsurfaceF0 +
                 (1.0 - subsurfaceF0) * pow(1.0 - VdotH, 5.0);
             float subsurfaceAnisotropy = clamp(
-                SubsurfaceScatteringFactors.x, -0.9, 0.9);
+                graphSubsurfaceScatteringFactors.x, -0.9, 0.9);
             float subsurfaceCosTheta = clamp(
                 dot(-lightDirection, viewDirection) /
                     max(length(lightDirection), 1.0e-4),
@@ -2955,14 +2969,14 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                 max(subsurfaceNeutralPhase, 1.0e-3);
             float3 subsurfaceDiffuse = subsurfaceColor *
                 (1.0 - subsurfaceFresnel) *
-                (1.0 - metallic) * (1.0 - saturate(PrincipledFactors.z)) *
+                (1.0 - metallic) * (1.0 - saturate(graphPrincipledFactors.z)) *
                 (subsurfaceScatter * subsurfacePhaseScale / 3.14159265) *
                 coatEnergy *
-                max(SubsurfaceRadius.rgb, 0.0);
+                max(graphSubsurfaceRadius.rgb, 0.0);
             float3 diffuse = lerp(burleyDiffuse, subsurfaceDiffuse,
                                   subsurfaceWeight);
-            float sheenWeight = saturate(PrincipledFactors.w) *
-                (1.0 - metallic) * (1.0 - saturate(PrincipledFactors.z));
+            float sheenWeight = saturate(graphPrincipledFactors.w) *
+                (1.0 - metallic) * (1.0 - saturate(graphPrincipledFactors.z));
             float3 sheenTint = materialSheenTint;
             float sheenLobe = sheenWeight *
                 sheenDistribution(sheenRoughness, NdotH) *
@@ -3005,7 +3019,9 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                                emissionStrength;
         emissionColor *= evaluateEmissionLayerEnergy(
             worldNormal, coatNormal, viewDirection, metallic,
-            clearcoatWeight, materialSheenTint, sheenRoughness);
+            clearcoatWeight, materialSheenTint, sheenRoughness,
+            graphPrincipledFactors, graphClearcoatFactors,
+            graphClearcoatTintFactors);
         float3 graphLitRadiance = directColor + ambientColor + emissionColor;
         // __ARTIFACT_MATERIAL_GRAPH_LIT_RESULT__
         sceneLinearOutput = true;
@@ -3031,10 +3047,12 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
     float3 studioViewDirection = normalize(-In.ViewPosition);
     float3 studioCoatNormal = normalize(lerp(
         normalize(In.Normal), viewNormal,
-        saturate(ClearcoatTintFactors.w)));
+        saturate(graphClearcoatTintFactors.w)));
     studioEmission *= evaluateEmissionLayerEnergy(
         viewNormal, studioCoatNormal, studioViewDirection, metallic,
-        clearcoatWeight, materialSheenTint, sheenRoughness);
+        clearcoatWeight, materialSheenTint, sheenRoughness,
+        graphPrincipledFactors, graphClearcoatFactors,
+        graphClearcoatTintFactors);
     float3 studioHdr = (solidBase.rgb * studioLight * cavity +
                         rimColor * rim * 0.10 +
                         lerp(float3(1.0, 1.0, 1.0), solidBase.rgb,
