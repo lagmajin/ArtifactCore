@@ -2420,11 +2420,13 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
         graphNormalMapEnabled > 0.5f ? 1.0f : PbrFactors.z;
     float effectiveNormalMapEnabled =
         max(PbrTextureFlags.y, graphNormalMapEnabled);
+    float2 effectiveNormalMapUv = graphNormalMapEnabled > 0.5f
+        ? graphNormalMapUv : normalMapUv;
     float3 worldNormal = computeNormalMapped(
-        In.WorldPosition, In.WorldNormal, normalMapUv, normalSample,
+        In.WorldPosition, In.WorldNormal, effectiveNormalMapUv, normalSample,
         effectiveNormalMapStrength, effectiveNormalMapEnabled);
     float3 viewNormal = computeNormalMapped(
-        In.ViewPosition, In.Normal, normalMapUv, normalSample,
+        In.ViewPosition, In.Normal, effectiveNormalMapUv, normalSample,
         effectiveNormalMapStrength, effectiveNormalMapEnabled);
     float3 dpdx = ddx(In.WorldPosition);
     float3 dpdy = ddy(In.WorldPosition);
@@ -4190,14 +4192,16 @@ void MeshRenderer::createPSO()
         }
         constexpr std::string_view kSamplesMarker =
             "// __ARTIFACT_MATERIAL_GRAPH_SAMPLES__";
-        std::string samplesReplacement;
+        // Renderer-owned defaults also cover legacy/manual graph blocks that
+        // do not emit these Normal Map control locals themselves.
+        std::string samplesReplacement =
+            "    float graphNormalMapEnabled = 0.0f;\n"
+            "    float2 graphNormalMapUv = normalMapUv;\n";
         if (!pImpl_->materialGraphBlock_.empty()) {
-            samplesReplacement = pImpl_->materialGraphBlock_ +
+            samplesReplacement += pImpl_->materialGraphBlock_;
+            samplesReplacement +=
                 "    normalSample = graphNormalSample;\n"
                 "    occlusionSample = graphOcclusion;\n";
-        } else {
-            samplesReplacement =
-                "    float graphNormalMapEnabled = 0.0f;\n";
         }
         const size_t samplesPos = meshPSFinal.find(kSamplesMarker);
         if (samplesPos != std::string::npos) {

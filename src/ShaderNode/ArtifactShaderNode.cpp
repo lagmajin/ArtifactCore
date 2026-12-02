@@ -325,6 +325,7 @@ namespace ShaderNode {
         name = "Normal Map";
         addInput("Strength", PinType::Float);
         addInput("Color", PinType::Vector4);
+        addInput("UV", PinType::Vector2);
         addOutput("Normal", PinType::Vector3);
     }
 
@@ -1560,7 +1561,6 @@ namespace ShaderNode {
                 "    float3 graphEmission = float3(0.0f,0.0f,0.0f);\n"
                 "    float graphAlpha = 1.0f;\n"
                 "    float3 graphNormalSample = normalSample;\n"
-                "    float graphNormalMapEnabled = 0.0f;\n"
                 "    float graphOcclusion = occlusionSample;\n"
                 "    float graphPbrWeight = 1.0f;\n"
                 "    float3 graphClosureEmission = float3(0.0f,0.0f,0.0f);\n"
@@ -1812,6 +1812,10 @@ namespace ShaderNode {
                 const std::string color = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
                     "float4(0.5f,0.5f,1.0f,1.0f)");
+                const std::string uv = resolver.valueExpr(
+                    node, "UV", PinType::Vector2, "normalMapUv");
+                block += std::format(
+                    "    float2 {0}_normalUv = {1};\n", sid, uv);
                 block += std::format("    float3 {0}_nm = ({1}).rgb * 2.0f - 1.0f;\n", sid, color);
                 block += std::format("    {0}_nm.xy *= {1};\n", sid, strength);
                 block += std::format("    float3 {0}_Normal = {0}_nm * 0.5f + 0.5f;\n", sid);
@@ -2409,7 +2413,6 @@ namespace ShaderNode {
                 block += "    float3 graphEmission = float3(0.0f,0.0f,0.0f);\n";
                 block += "    float graphAlpha = 1.0f;\n";
                 block += "    float3 graphNormalSample = normalSample;\n";
-                block += "    float graphNormalMapEnabled = 0.0f;\n";
                 block += "    float graphOcclusion = occlusionSample;\n";
                 block += "    float graphPbrWeight = 1.0f;\n";
                 block += "    float3 graphClosureEmission = float3(0.0f,0.0f,0.0f);\n";
@@ -2428,8 +2431,16 @@ namespace ShaderNode {
                         block += std::format("        graphEmission = {0}_emission;\n", pbr);
                         block += std::format("        graphAlpha = {0}_alpha;\n", pbr);
                         block += std::format("        graphNormalSample = {0}_normal;\n", pbr);
-                        if (resolver.sourceFor(principled, "Normal").first) {
+                        const auto normalSource =
+                            resolver.sourceFor(principled, "Normal");
+                        if (normalSource.first) {
                             block += "        graphNormalMapEnabled = 1.0f;\n";
+                            if (dynamic_cast<const NormalMapNode*>(
+                                    normalSource.first)) {
+                                block += std::format(
+                                    "        graphNormalMapUv = {0}_normalUv;\n",
+                                    sanitizeShaderId(normalSource.first->id));
+                            }
                         }
                         block += std::format("        graphOcclusion = {0}_occlusion;\n", pbr);
                         block += std::format(
@@ -2481,8 +2492,16 @@ namespace ShaderNode {
                         block += "        graphAlpha = 1.0f;\n";
                         block += std::format(
                             "        graphNormalSample = {0}_Normal;\n", diffuseId);
-                        if (resolver.sourceFor(diffuse, "Normal").first) {
+                        const auto normalSource =
+                            resolver.sourceFor(diffuse, "Normal");
+                        if (normalSource.first) {
                             block += "        graphNormalMapEnabled = 1.0f;\n";
+                            if (dynamic_cast<const NormalMapNode*>(
+                                    normalSource.first)) {
+                                block += std::format(
+                                    "        graphNormalMapUv = {0}_normalUv;\n",
+                                    sanitizeShaderId(normalSource.first->id));
+                            }
                         }
                         block += "        graphOcclusion = 1.0f;\n";
                         block += "        graphPrincipledFactors = float4(0.0f,1.0f,0.0f,0.0f);\n";
@@ -2513,8 +2532,16 @@ namespace ShaderNode {
                         block += "        graphAlpha = 1.0f;\n";
                         block += std::format(
                             "        graphNormalSample = {0}_Normal;\n", glossyId);
-                        if (resolver.sourceFor(glossy, "Normal").first) {
+                        const auto normalSource =
+                            resolver.sourceFor(glossy, "Normal");
+                        if (normalSource.first) {
                             block += "        graphNormalMapEnabled = 1.0f;\n";
+                            if (dynamic_cast<const NormalMapNode*>(
+                                    normalSource.first)) {
+                                block += std::format(
+                                    "        graphNormalMapUv = {0}_normalUv;\n",
+                                    sanitizeShaderId(normalSource.first->id));
+                            }
                         }
                         block += "        graphOcclusion = 1.0f;\n";
                         block += "        graphPrincipledFactors = float4(0.5f,1.5f,0.0f,0.0f);\n";
