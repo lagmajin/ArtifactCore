@@ -2425,7 +2425,19 @@ namespace ShaderNode {
                     [&block, &resolver](const ShaderNodeBase* bsdf) {
                         const auto normalSource =
                             resolver.sourceFor(bsdf, "Normal");
-                        if (!normalSource.first) {
+                        if (!normalSource.first || !normalSource.second) {
+                            return;
+                        }
+                        if (dynamic_cast<const BumpNode*>(
+                                normalSource.first)) {
+                            const std::string bumpNormal =
+                                sanitizeShaderId(normalSource.first->id) +
+                                "_" + normalSource.second->name;
+                            block += std::format(
+                                "        graphWorldNormal = normalize({0});\n",
+                                bumpNormal);
+                            block +=
+                                "        graphUseWorldNormal = 1.0f;\n";
                             return;
                         }
                         block +=

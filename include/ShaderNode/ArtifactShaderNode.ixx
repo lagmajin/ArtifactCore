@@ -329,8 +329,8 @@ namespace ShaderNode {
     };
 
     // Blender Bump: height derivatives perturb the WORLD normal (Mikkelsen
-    // unparametrized-surface form). Output is world space: link it to
-    // Material Output Displacement, NOT to Principled Normal.
+    // unparametrized-surface form). Output is world space and can feed a BSDF
+    // Normal input or Material Output Displacement.
     class BumpNode : public ShaderNodeBase {
     public:
         BumpNode(const std::string& nodeId);

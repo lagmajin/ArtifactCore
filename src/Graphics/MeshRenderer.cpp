@@ -4225,6 +4225,12 @@ void MeshRenderer::createPSO()
                 "    if (graphUseWorldNormal > 0.5f) {\n"
                 "        worldNormal = normalize(graphWorldNormal);\n"
                 "        viewNormal = normalize(mul(graphWorldNormal, (float3x3)ViewMatrix));\n"
+                "        float3 graphWorldOverrideTangent = worldTangent - worldNormal * dot(worldTangent, worldNormal);\n"
+                "        if (dot(graphWorldOverrideTangent, graphWorldOverrideTangent) <= 1.0e-12f) {\n"
+                "            graphWorldOverrideTangent = cross(abs(worldNormal.y) < 0.9f ? float3(0.0f,1.0f,0.0f) : float3(1.0f,0.0f,0.0f), worldNormal);\n"
+                "        }\n"
+                "        worldTangent = normalize(graphWorldOverrideTangent);\n"
+                "        worldBitangent = normalize(cross(worldNormal, worldTangent)) * handedness;\n"
                 "    }\n";
         }
         const size_t bodyPos = meshPSFinal.find(kMarker);
