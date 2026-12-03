@@ -1801,41 +1801,6 @@ namespace ShaderNode {
         return false;
     }
 
-    bool matHasRegisteredParameterSchema(const MaterialGraphValueNode& node) {
-        // These constant nodes have closed schemas first; other registered
-        // operations retain generic parameter leaves until their schema lands.
-        if (node.operation == "Value") {
-            return node.parameters.size() == 1u &&
-                   node.parameters[0].path == "/value" &&
-                   node.parameters[0].kind ==
-                       MaterialGraphValueParameterKind::Number;
-        }
-        if (node.operation != "RGB") {
-            return true;
-        }
-        if (node.parameters.size() != 4u) {
-            return false;
-        }
-
-        std::array<bool, 4u> found{};
-        for (const MaterialGraphValueParameter& parameter : node.parameters) {
-            if (parameter.kind != MaterialGraphValueParameterKind::Number) {
-                return false;
-            }
-            std::size_t channelIndex = found.size();
-            if (parameter.path == "/r") channelIndex = 0u;
-            else if (parameter.path == "/g") channelIndex = 1u;
-            else if (parameter.path == "/b") channelIndex = 2u;
-            else if (parameter.path == "/a") channelIndex = 3u;
-            if (channelIndex >= found.size() || found[channelIndex]) {
-                return false;
-            }
-            found[channelIndex] = true;
-        }
-        return std::all_of(found.begin(), found.end(),
-                           [](bool present) { return present; });
-    }
-
     std::unique_ptr<ShaderNodeBase> matCreateNode(const std::string& type,
                                                   const std::string& id,
                                                   const QJsonObject& params) {
@@ -5274,7 +5239,8 @@ namespace ShaderNode {
             return true;
         };
         const auto parseParameters = [&](const QJsonValue& value,
-                                         auto& destination) {
+                                         auto& destination,
+                                         QJsonObject& decodedObject) {
             if (!value.isArray()) {
                 return fail("typed node parameters must be an array");
             }
@@ -5429,6 +5395,111 @@ namespace ShaderNode {
                     return fail("typed node array parameter indices are not contiguous");
                 }
             }
+
+            const auto decodePointerSegment = [](std::string_view segment) {
+                std::string decoded;
+                decoded.reserve(segment.size());
+                for (std::size_t index = 0u; index < segment.size(); ++index) {
+                    if (segment[index] == '~') {
+                        const char escaped = segment[++index];
+                        decoded.push_back(escaped == '0' ? '~' : '/');
+                    } else {
+                        decoded.push_back(segment[index]);
+                    }
+                }
+                return QString::fromStdString(decoded);
+            };
+            const auto directChildSegment = [](
+                const std::string& parentPath,
+                const std::string& childPath,
+                std::string_view& segment) {
+                if (childPath.size() <= parentPath.size() ||
+                    childPath.compare(0u, parentPath.size(), parentPath) != 0 ||
+                    childPath[parentPath.size()] != '/') {
+                    return false;
+                }
+                segment = std::string_view(
+                    childPath.data() + parentPath.size() + 1u,
+                    childPath.size() - parentPath.size() - 1u);
+                return segment.find('/') == std::string_view::npos;
+            };
+            const auto buildParameterValue = [&](auto&& self,
+                                                 const std::string& path,
+                                                 std::size_t depth,
+                                                 QJsonValue& output) -> bool {
+                if (depth > 64u) {
+                    return fail("typed node parameter tree exceeds its depth limit");
+                }
+                const auto parameterEntry = uniquePaths.find(path);
+                if (parameterEntry == uniquePaths.end()) {
+                    return fail("typed node parameter tree references a missing path");
+                }
+                const MaterialGraphValueParameter& parameter =
+                    destination[parameterEntry->second];
+                switch (parameter.kind) {
+                    case MaterialGraphValueParameterKind::Null:
+                        output = QJsonValue(QJsonValue::Null);
+                        return true;
+                    case MaterialGraphValueParameterKind::Boolean:
+                        output = QJsonValue(parameter.booleanValue);
+                        return true;
+                    case MaterialGraphValueParameterKind::Number:
+                        output = QJsonValue(parameter.numberValue);
+                        return true;
+                    case MaterialGraphValueParameterKind::String:
+                        output = QString::fromStdString(parameter.stringValue);
+                        return true;
+                    case MaterialGraphValueParameterKind::Object: {
+                        QJsonObject object;
+                        for (const MaterialGraphValueParameter& child : destination) {
+                            std::string_view segment;
+                            if (!directChildSegment(path, child.path, segment)) {
+                                continue;
+                            }
+                            QJsonValue childValue;
+                            if (!self(self, child.path, depth + 1u, childValue)) {
+                                return false;
+                            }
+                            object.insert(decodePointerSegment(segment),
+                                          childValue);
+                        }
+                        output = object;
+                        return true;
+                    }
+                    case MaterialGraphValueParameterKind::Array: {
+                        QJsonArray array;
+                        const auto children = arrayChildren.find(path);
+                        const std::size_t childCount =
+                            children == arrayChildren.end()
+                                ? 0u : children->second.count;
+                        for (std::size_t index = 0u; index < childCount; ++index) {
+                            const std::string childPath = path + "/" +
+                                std::to_string(index);
+                            QJsonValue childValue;
+                            if (!self(self, childPath, depth + 1u, childValue)) {
+                                return false;
+                            }
+                            array.append(childValue);
+                        }
+                        output = array;
+                        return true;
+                    }
+                }
+                return fail("typed node parameter kind cannot be reconstructed");
+            };
+            for (const MaterialGraphValueParameter& parameter : destination) {
+                if (parameter.path.find('/', 1u) != std::string::npos) {
+                    continue;
+                }
+                const std::string_view rootKey(parameter.path.data() + 1u,
+                                               parameter.path.size() - 1u);
+                QJsonValue rootValue;
+                if (!buildParameterValue(buildParameterValue, parameter.path,
+                                         1u, rootValue)) {
+                    return false;
+                }
+                decodedObject.insert(decodePointerSegment(rootKey), rootValue);
+            }
             return true;
         };
         const auto parseInput = [&](const QJsonValue& value,
@@ -5529,6 +5600,104 @@ namespace ShaderNode {
                 input.operand.sourceNodeIndex = sourceNodeIndex;
             }
             return true;
+        };
+
+        const auto createSchemaNode = [&](const std::string& operation,
+                                          const std::string& nodeId,
+                                          const QJsonObject& parameters,
+                                          std::unique_ptr<ShaderNodeBase>& node) {
+            node = matCreateNode(operation, nodeId, parameters);
+            if (!node) {
+                return fail("typed program operation has no registered Core node schema");
+            }
+            matReadParams(node.get(), parameters);
+            std::string socketDefaultError;
+            if (!matReadSocketDefaults(node.get(), parameters,
+                                       socketDefaultError)) {
+                return fail("typed program socket defaults do not match the Core node schema");
+            }
+            QJsonObject canonicalParameters;
+            matWriteParams(node.get(), canonicalParameters);
+            if (canonicalParameters != parameters) {
+                return fail("typed program parameters do not match the Core node schema");
+            }
+            return true;
+        };
+        const auto validateSchemaInputs = [&](const ShaderNodeBase& schemaNode,
+                                              std::size_t encodedInputCount,
+                                              auto&& encodedInputAt) {
+            std::size_t encodedIndex = 0u;
+            for (const auto& pin : schemaNode.inputs) {
+                if (!pin || !pin->isInput) {
+                    return fail("registered node schema contains an invalid input pin");
+                }
+                if (pin->type == PinType::Shader) {
+                    continue;
+                }
+                if (encodedIndex >= encodedInputCount) {
+                    return fail("typed program omits a registered operation input socket");
+                }
+                const auto& encodedInput = encodedInputAt(encodedIndex);
+                if (encodedInput.socketId != pin->name ||
+                    encodedInput.valueType != pin->type ||
+                    encodedInput.operand.hasDefaultValue != pin->hasDefaultValue ||
+                    encodedInput.operand.usesNodeSemanticDefault ==
+                        pin->hasDefaultValue) {
+                    return fail("typed operation input differs from its registered socket schema");
+                }
+                if (pin->hasDefaultValue) {
+                    for (std::size_t lane = 0u; lane < 4u; ++lane) {
+                        if (encodedInput.operand.defaultValue[lane] !=
+                            pin->defaultValue[lane]) {
+                            return fail("typed operation input default differs from its registered socket schema");
+                        }
+                    }
+                }
+                ++encodedIndex;
+            }
+            if (encodedIndex != encodedInputCount) {
+                return fail("typed program declares an unregistered operation input socket");
+            }
+            return true;
+        };
+        const auto validateSchemaOutputs = [&](const ShaderNodeBase& schemaNode,
+                                               const auto& encodedOutputs) {
+            std::size_t encodedIndex = 0u;
+            for (const auto& pin : schemaNode.outputs) {
+                if (!pin || pin->isInput) {
+                    return fail("registered node schema contains an invalid output pin");
+                }
+                if (pin->type == PinType::Shader) {
+                    continue;
+                }
+                if (encodedIndex >= encodedOutputs.size()) {
+                    return fail("typed program omits a registered operation output socket");
+                }
+                const auto& encodedOutput = encodedOutputs[encodedIndex];
+                if (encodedOutput.socketId != pin->name ||
+                    encodedOutput.valueType != pin->type) {
+                    return fail("typed operation output differs from its registered socket schema");
+                }
+                ++encodedIndex;
+            }
+            if (encodedIndex != encodedOutputs.size()) {
+                return fail("typed program declares an unregistered operation output socket");
+            }
+            return true;
+        };
+        const auto surfaceOperationFor = [](MaterialGraphSurfaceNodeKind kind)
+            -> std::string_view {
+            switch (kind) {
+                case MaterialGraphSurfaceNodeKind::Principled: return "Principled";
+                case MaterialGraphSurfaceNodeKind::Diffuse: return "DiffuseBSDF";
+                case MaterialGraphSurfaceNodeKind::Glossy: return "GlossyBSDF";
+                case MaterialGraphSurfaceNodeKind::Glass: return "GlassBSDF";
+                case MaterialGraphSurfaceNodeKind::Holdout: return "Holdout";
+                case MaterialGraphSurfaceNodeKind::Emission: return "Emission";
+                case MaterialGraphSurfaceNodeKind::Mix: return "MixShader";
+                case MaterialGraphSurfaceNodeKind::DefaultPrincipled: break;
+            }
+            return {};
         };
 
         const QJsonValue valueProgramValue =
@@ -5642,12 +5811,21 @@ namespace ShaderNode {
                 }
                 node.outputs.append(std::move(output));
             }
+            QJsonObject nodeParameters;
             if (!parseParameters(nodeObject.value(QStringLiteral("parameters")),
-                                 node.parameters)) {
+                                 node.parameters, nodeParameters)) {
                 return result;
             }
-            if (!matHasRegisteredParameterSchema(node)) {
-                fail("typed value program parameters do not match the registered operation schema");
+            std::unique_ptr<ShaderNodeBase> schemaNode;
+            if (!createSchemaNode(node.operation, node.nodeId, nodeParameters,
+                                  schemaNode) ||
+                !validateSchemaInputs(
+                    *schemaNode, node.inputs.size(),
+                    [&node](std::size_t index)
+                        -> const MaterialGraphValueInput& {
+                        return node.inputs[index];
+                    }) ||
+                !validateSchemaOutputs(*schemaNode, node.outputs)) {
                 return result;
             }
             result.valueProgram.nodes.append(std::move(node));
@@ -5806,8 +5984,9 @@ namespace ShaderNode {
                     return result;
                 }
             }
+            QJsonObject nodeParameters;
             if (!parseParameters(nodeObject.value(QStringLiteral("parameters")),
-                                 node.parameters)) {
+                                 node.parameters, nodeParameters)) {
                 return result;
             }
             const QJsonValue inputsValue =
@@ -5870,6 +6049,48 @@ namespace ShaderNode {
                     QStringLiteral("zero")) {
                 fail("Holdout surface node must declare zero coverage");
                 return result;
+            }
+            if (node.kind != MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
+                const std::string_view operation =
+                    surfaceOperationFor(node.kind);
+                std::unique_ptr<ShaderNodeBase> schemaNode;
+                if (operation.empty() ||
+                    !createSchemaNode(std::string(operation), node.nodeId,
+                                      nodeParameters, schemaNode)) {
+                    return result;
+                }
+                if (schemaNode->outputs.size() != 1u ||
+                    !schemaNode->outputs[0] ||
+                    schemaNode->outputs[0]->isInput ||
+                    schemaNode->outputs[0]->type != PinType::Shader) {
+                    fail("surface operation must declare exactly one Shader output");
+                    return result;
+                }
+                if (node.kind == MaterialGraphSurfaceNodeKind::Mix) {
+                    if (!node.hasFactor || !node.valueInputs.isEmpty() ||
+                        !validateSchemaInputs(
+                            *schemaNode, 1u,
+                            [&node](std::size_t)
+                                -> const MaterialGraphSurfaceInput& {
+                                return node.factor;
+                            })) {
+                        if (result.error.empty()) {
+                            fail("Mix surface inputs differ from the registered operation schema");
+                        }
+                        return result;
+                    }
+                } else if (node.hasFactor ||
+                           !validateSchemaInputs(
+                               *schemaNode, node.valueInputs.size(),
+                               [&node](std::size_t index)
+                                   -> const MaterialGraphSurfaceInput& {
+                                   return node.valueInputs[index];
+                               })) {
+                    if (result.error.empty()) {
+                        fail("surface inputs differ from the registered operation schema");
+                    }
+                    return result;
+                }
             }
             result.surfaceProgram.nodes.append(std::move(node));
         }
