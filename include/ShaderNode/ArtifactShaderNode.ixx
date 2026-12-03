@@ -334,6 +334,13 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    // Blender Holdout: zero-input closure producing zero alpha.
+    class HoldoutNode : public ShaderNodeBase {
+    public:
+        HoldoutNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
     class EmissionNode : public ShaderNodeBase {
     public:
         EmissionNode(const std::string& nodeId);
@@ -592,6 +599,9 @@ namespace ShaderNode {
     struct MaterialGraphResult {
         bool ok = false;
         std::string error;
+        // True when a reachable closure requires source-over blending even if
+        // the owning material's base alpha mode is opaque.
+        bool requiresTransparentPass = false;
         // Number of independently evaluated surface closures at Material Output.
         unsigned int closureCount = 1;
         // Global-scope helpers (functions). Splice before PSMain.

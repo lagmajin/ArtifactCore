@@ -3294,6 +3294,7 @@ struct MeshRenderer::Impl {
     std::string materialGraphHelpers_;
     std::string materialGraphBlock_;
     unsigned int materialGraphClosureCount_ = 1u;
+    bool materialGraphRequiresTransparentPass_ = false;
     unsigned int materialGraphTextureCount_ = 0u;
     std::array<bool, Artifact::ShaderNode::MaxMaterialGraphTextureResources>
         materialGraphTextureSrgb_{};
@@ -3335,6 +3336,7 @@ struct MeshRenderer::Impl {
     };
     std::map<Diligent::TEXTURE_FORMAT, PipelineSet> pipelineSets_;
     bool transparentPass_ = false;
+    bool requestedTransparentPass_ = false;
     bool missingPipelineWarningIssued_ = false;
     
     // Mesh geometry buffers
@@ -6378,10 +6380,13 @@ Diligent::ITextureView* MeshRenderer::brdfLutView() const
 
 void MeshRenderer::setTransparentPass(bool transparent)
 {
-    if (pImpl_->transparentPass_ == transparent) {
+    pImpl_->requestedTransparentPass_ = transparent;
+    const bool effectiveTransparentPass =
+        transparent || pImpl_->materialGraphRequiresTransparentPass_;
+    if (pImpl_->transparentPass_ == effectiveTransparentPass) {
         return;
     }
-    pImpl_->transparentPass_ = transparent;
+    pImpl_->transparentPass_ = effectiveTransparentPass;
     prepared_ = false;
 }
 
@@ -6967,6 +6972,11 @@ void MeshRenderer::setMaterialGraph(const std::string& helperHlsl,
         pImpl_->materialGraphJsonRejected_ = false;
         return;
     }
+    pImpl_->materialGraphRequiresTransparentPass_ = false;
+    if (pImpl_->transparentPass_ != pImpl_->requestedTransparentPass_) {
+        pImpl_->transparentPass_ = pImpl_->requestedTransparentPass_;
+        prepared_ = false;
+    }
     pImpl_->materialGraphTextureCount_ = 0u;
     for (unsigned int index = 0;
          index < Artifact::ShaderNode::MaxMaterialGraphTextureResources;
@@ -6994,6 +7004,11 @@ void MeshRenderer::clearMaterialGraph()
 {
     pImpl_->materialGraphJson_.clear();
     pImpl_->materialGraphJsonRejected_ = false;
+    pImpl_->materialGraphRequiresTransparentPass_ = false;
+    if (pImpl_->transparentPass_ != pImpl_->requestedTransparentPass_) {
+        pImpl_->transparentPass_ = pImpl_->requestedTransparentPass_;
+        prepared_ = false;
+    }
     if (pImpl_->materialGraphHelpers_.empty() &&
         pImpl_->materialGraphBlock_.empty() &&
         pImpl_->materialGraphTextureCount_ == 0u) {
@@ -7029,7 +7044,8 @@ bool MeshRenderer::setMaterialGraphJson(const std::string& json)
         if (pImpl_->materialGraphJson_.empty() &&
             pImpl_->materialGraphHelpers_.empty() &&
             pImpl_->materialGraphBlock_.empty() &&
-            pImpl_->materialGraphTextureCount_ == 0u) {
+            pImpl_->materialGraphTextureCount_ == 0u &&
+            !pImpl_->materialGraphRequiresTransparentPass_) {
             pImpl_->materialGraphJsonRejected_ = false;
             return true;
         }
@@ -7094,6 +7110,15 @@ bool MeshRenderer::setMaterialGraphJson(const std::string& json)
     }
     pImpl_->materialGraphJson_ = json;
     pImpl_->materialGraphJsonRejected_ = false;
+    pImpl_->materialGraphRequiresTransparentPass_ =
+        compiled.requiresTransparentPass;
+    const bool effectiveTransparentPass =
+        pImpl_->requestedTransparentPass_ ||
+        pImpl_->materialGraphRequiresTransparentPass_;
+    if (pImpl_->transparentPass_ != effectiveTransparentPass) {
+        pImpl_->transparentPass_ = effectiveTransparentPass;
+        prepared_ = false;
+    }
     prepared_ = false;
     const unsigned int normalizedClosureCount =
         compiled.blockHlsl.empty() ? 1u : std::max(compiled.closureCount, 1u);
