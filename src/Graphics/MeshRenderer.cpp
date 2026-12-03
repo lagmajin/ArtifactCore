@@ -3305,6 +3305,7 @@ struct MeshRenderer::Impl {
         materialGraphTextureSRVs_;
     // Last graph JSON handed in (layer-owned). Recompiles only on change.
     std::string materialGraphJson_;
+    bool materialGraphJsonRejected_ = false;
     Diligent::RefCntAutoPtr<Diligent::IPipelineState>         pPSO_;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> pSRB_;
     Diligent::RefCntAutoPtr<Diligent::IPipelineState>         pTransparentPSO_;
@@ -6962,6 +6963,8 @@ void MeshRenderer::setMaterialGraph(const std::string& helperHlsl,
     if (pImpl_->materialGraphHelpers_ == helperHlsl &&
         pImpl_->materialGraphBlock_ == blockHlsl &&
         pImpl_->materialGraphClosureCount_ == normalizedClosureCount) {
+        pImpl_->materialGraphJson_.clear();
+        pImpl_->materialGraphJsonRejected_ = false;
         return;
     }
     pImpl_->materialGraphTextureCount_ = 0u;
@@ -6975,6 +6978,7 @@ void MeshRenderer::setMaterialGraph(const std::string& helperHlsl,
     pImpl_->materialGraphBlock_ = blockHlsl;
     pImpl_->materialGraphClosureCount_ = normalizedClosureCount;
     pImpl_->materialGraphJson_.clear();
+    pImpl_->materialGraphJsonRejected_ = false;
     prepared_ = false;
     // Per-format PSO sets below would otherwise restore a stale variant.
     pImpl_->pipelineSets_.clear();
@@ -6988,6 +6992,8 @@ void MeshRenderer::setMaterialGraphBlock(const std::string& blockHlsl)
 
 void MeshRenderer::clearMaterialGraph()
 {
+    pImpl_->materialGraphJson_.clear();
+    pImpl_->materialGraphJsonRejected_ = false;
     if (pImpl_->materialGraphHelpers_.empty() &&
         pImpl_->materialGraphBlock_.empty() &&
         pImpl_->materialGraphTextureCount_ == 0u) {
@@ -6996,7 +7002,6 @@ void MeshRenderer::clearMaterialGraph()
     pImpl_->materialGraphHelpers_.clear();
     pImpl_->materialGraphBlock_.clear();
     pImpl_->materialGraphClosureCount_ = 1u;
-    pImpl_->materialGraphJson_.clear();
     pImpl_->materialGraphTextureCount_ = 0u;
     for (unsigned int index = 0;
          index < Artifact::ShaderNode::MaxMaterialGraphTextureResources;
@@ -7016,26 +7021,42 @@ bool MeshRenderer::hasMaterialGraph() const
 }
 
 // Layer-owned graph JSON. Parses + compiles only when the payload changes;
-// per-frame calls with identical JSON are a string compare. Invalid JSON
-// keeps the previous material. Magenta fallback compiles like Apply does.
+// per-frame calls with identical JSON are a string compare. Invalid JSON or
+// failed graph lowering keeps the previous material and is cached as rejected.
 bool MeshRenderer::setMaterialGraphJson(const std::string& json)
 {
-    if (pImpl_->materialGraphJson_ == json) {
-        return !pImpl_->materialGraphBlock_.empty() || json.empty();
-    }
     if (json.empty()) {
+        if (pImpl_->materialGraphJson_.empty() &&
+            pImpl_->materialGraphHelpers_.empty() &&
+            pImpl_->materialGraphBlock_.empty() &&
+            pImpl_->materialGraphTextureCount_ == 0u) {
+            pImpl_->materialGraphJsonRejected_ = false;
+            return true;
+        }
         pImpl_->materialGraphJson_.clear();
+        pImpl_->materialGraphJsonRejected_ = false;
         clearMaterialGraph();
         return true;
+    }
+    if (pImpl_->materialGraphJson_ == json) {
+        return !pImpl_->materialGraphJsonRejected_ &&
+               !pImpl_->materialGraphBlock_.empty();
     }
     ::Artifact::ShaderNode::NodeGraph graph;
     const ::Artifact::ShaderNode::MaterialGraphLoadResult loaded =
         graph.fromJson(json);
     if (!loaded.ok) {
+        pImpl_->materialGraphJson_ = json;
+        pImpl_->materialGraphJsonRejected_ = true;
         return false;
     }
     const ::Artifact::ShaderNode::MaterialGraphResult compiled =
         graph.compileMaterialGraph();
+    if (!compiled.ok) {
+        pImpl_->materialGraphJson_ = json;
+        pImpl_->materialGraphJsonRejected_ = true;
+        return false;
+    }
     pImpl_->materialGraphTextureCount_ = compiled.textureResourceCount;
     for (unsigned int index = 0;
          index < Artifact::ShaderNode::MaxMaterialGraphTextureResources;
@@ -7072,6 +7093,7 @@ bool MeshRenderer::setMaterialGraphJson(const std::string& json)
         }
     }
     pImpl_->materialGraphJson_ = json;
+    pImpl_->materialGraphJsonRejected_ = false;
     prepared_ = false;
     const unsigned int normalizedClosureCount =
         compiled.blockHlsl.empty() ? 1u : std::max(compiled.closureCount, 1u);
