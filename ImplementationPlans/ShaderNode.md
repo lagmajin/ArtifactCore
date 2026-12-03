@@ -28,7 +28,7 @@ GUIエディタ上でユーザーが繋いだノード群から、リアルタ�
 
 ### [~] フェーズ 4: 実用的なシェーダーノードの拡充 (部分実装)
 *   Value/RGB、Image Texture、Noise/Voronoi、Checker/Gradient Texture、Math、Mix、Color Ramp、color conversion、Principled、Diffuse BSDF、Glossy BSDF、Emission、Fresnel、Normal Map、Bumpなどを実装済み。2026-12-03にRGB `SeparateColor`（R/G/B/A scalar outputs）、Vector3 `Separate XYZ`（X/Y/Z scalar outputs）と `Combine XYZ`（3 scalar inputs）、Vector2 `Mapping`（scale/offset/Z rotation）、`Emission`、`Diffuse BSDF`、`Glossy BSDF`のsurface closure、7種の`Gradient Texture`を追加。
-*   Mappingは2D Point変換（scale→Z rotation→translation）のみ。3D mapping modes、動的なtransform input sockets、UV set選択・Image Texture slotごとの自動UV transform、Separate XYZ/HSV、型安全な変換、error/rollback、ノードごとのBlender数値・画像parityは残課題。出力は固定MeshRenderer lighting evaluatorに対応するPrincipled/Diffuse/Glossy/Emission closureに限られ、一般closureや任意lighting graphではない。
+*   Mapping 3D（Point/Texture/Vector/Normal、XYZ Euler rotation、Locationの動的表示）を追加。既存Vector2 `Mapping`の保存形式と挙動は維持する。UV set選択・Image Texture slotごとの自動UV transform、より広いtyped conversionとclosure IR、error/rollback、ノードごとのBlender数値・画像parityは残課題。出力は固定MeshRenderer lighting evaluatorに対応するPrincipled/Diffuse/Glossy/Emission closureに限られ、一般closureや任意lighting graphではない。
 
 ## Blender-like flexibility: required output architecture (partially implemented)
 

@@ -547,6 +547,23 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    // Blender-style 3D mapping modes. Location is only exposed in Point and
+    // Texture modes; its default is retained while the socket is hidden.
+    class Mapping3DNode : public ShaderNodeBase {
+    public:
+        enum class Type : int { Point = 0, Texture = 1, Vector = 2, Normal = 3 };
+        Type mappingType = Type::Point;
+        std::array<float, 3> locationDefault{0.0f, 0.0f, 0.0f};
+
+        explicit Mapping3DNode(const std::string& nodeId,
+                               Type type = Type::Point);
+        std::string generateHLSL() const override;
+
+    private:
+        friend class NodeGraph;
+        void configurePins();
+    };
+
     // Blender Map Range (float mode; vector/color modes deferred).
     class MapRangeNode : public ShaderNodeBase {
     public:
@@ -612,6 +629,8 @@ namespace ShaderNode {
         // removing links to sockets that the new operation does not expose.
         bool setVectorMathOperation(VectorMathNode* node,
                                     VectorMathNode::Op operation);
+        // Changes a 3D Mapping mode, keeping compatible named inputs and links.
+        bool setMapping3DType(Mapping3DNode* node, Mapping3DNode::Type type);
         // Changes Separate Color output semantics while preserving positional
         // output links whose types remain compatible.
         bool setSeparateColorMode(SeparateColorNode* node,

@@ -802,6 +802,39 @@ namespace ShaderNode {
         addOutput("Vector", PinType::Vector2);
     }
 
+    Mapping3DNode::Mapping3DNode(const std::string& nodeId, Type type)
+        : mappingType(type) {
+        id = nodeId;
+        name = "Mapping 3D";
+        configurePins();
+    }
+
+    void Mapping3DNode::configurePins() {
+        inputs.clear();
+        outputs.clear();
+        addInput("Vector", PinType::Vector3);
+        if (mappingType == Type::Point || mappingType == Type::Texture) {
+            addInput("Location", PinType::Vector3);
+            for (size_t lane = 0; lane < 3u; ++lane) {
+                inputs.back()->defaultValue[lane] = locationDefault[lane];
+            }
+            inputs.back()->hasDefaultValue = true;
+        }
+        addInput("Rotation", PinType::Vector3);
+        addInput("Scale", PinType::Vector3);
+        for (size_t lane = 0; lane < 3u; ++lane) {
+            inputs[inputs.size() - 2u]->defaultValue[lane] = 0.0f;
+            inputs.back()->defaultValue[lane] = 1.0f;
+        }
+        inputs[inputs.size() - 2u]->hasDefaultValue = true;
+        inputs.back()->hasDefaultValue = true;
+        addOutput("Vector", PinType::Vector3);
+    }
+
+    std::string Mapping3DNode::generateHLSL() const {
+        return std::format("// Mapping 3D node {} (material-graph only)\n", id);
+    }
+
     MapRangeNode::MapRangeNode(const std::string& nodeId) {
         id = nodeId;
         name = "Map Range";
@@ -1061,6 +1094,120 @@ namespace ShaderNode {
 
         node->operation_ = operation;
         node->configurePins();
+        return true;
+    }
+
+    bool NodeGraph::setMapping3DType(Mapping3DNode* node,
+                                     Mapping3DNode::Type type) {
+        if (!node) {
+            return false;
+        }
+        const int typeIndex = static_cast<int>(type);
+        if (typeIndex < static_cast<int>(Mapping3DNode::Type::Point) ||
+            typeIndex > static_cast<int>(Mapping3DNode::Type::Normal)) {
+            return false;
+        }
+        const bool owned = std::any_of(
+            nodes.begin(), nodes.end(), [node](const auto& candidate) {
+                return candidate.get() == node;
+            });
+        if (!owned) {
+            return false;
+        }
+        if (node->mappingType == type) {
+            return true;
+        }
+
+        for (const auto& input : node->inputs) {
+            if (input && input->name == "Location" &&
+                input->type == PinType::Vector3 && input->hasDefaultValue) {
+                for (size_t lane = 0; lane < 3u; ++lane) {
+                    node->locationDefault[lane] = input->defaultValue[lane];
+                }
+                break;
+            }
+        }
+
+        Mapping3DNode newLayout(node->id, type);
+        newLayout.locationDefault = node->locationDefault;
+        for (const auto& newInput : newLayout.inputs) {
+            if (!newInput) {
+                continue;
+            }
+            for (const auto& oldInput : node->inputs) {
+                if (!oldInput || oldInput->name != newInput->name ||
+                    oldInput->type != newInput->type) {
+                    continue;
+                }
+                for (size_t lane = 0; lane < 4u; ++lane) {
+                    newInput->defaultValue[lane] = oldInput->defaultValue[lane];
+                }
+                newInput->hasDefaultValue = oldInput->hasDefaultValue;
+                break;
+            }
+        }
+        for (const auto& input : newLayout.inputs) {
+            if (input && input->name == "Location") {
+                for (size_t lane = 0; lane < 3u; ++lane) {
+                    input->defaultValue[lane] = node->locationDefault[lane];
+                }
+                input->hasDefaultValue = true;
+                break;
+            }
+        }
+
+        const auto findReplacement = [](const auto& sockets,
+                                        const Pin* existing) -> Pin* {
+            if (!existing) {
+                return nullptr;
+            }
+            for (const auto& socket : sockets) {
+                if (socket && socket->name == existing->name &&
+                    socket->type == existing->type) {
+                    return socket.get();
+                }
+            }
+            return nullptr;
+        };
+        for (auto it = links.begin(); it != links.end();) {
+            Link* link = it->get();
+            if (!link) {
+                it = links.erase(it);
+                continue;
+            }
+            Pin* replacementFrom = link->fromPin;
+            Pin* replacementTo = link->toPin;
+            bool compatible = true;
+            if (link->fromPin && link->fromPin->owner == node) {
+                replacementFrom = findReplacement(newLayout.outputs, link->fromPin);
+                compatible = replacementFrom != nullptr;
+            }
+            if (compatible && link->toPin && link->toPin->owner == node) {
+                replacementTo = findReplacement(newLayout.inputs, link->toPin);
+                compatible = replacementTo != nullptr;
+            }
+            if (!compatible) {
+                it = links.erase(it);
+                continue;
+            }
+            link->fromPin = replacementFrom;
+            link->toPin = replacementTo;
+            ++it;
+        }
+
+        node->mappingType = type;
+        node->inputs = std::move(newLayout.inputs);
+        node->outputs = std::move(newLayout.outputs);
+        for (const auto& input : node->inputs) {
+            if (input) {
+                input->owner = node;
+            }
+        }
+        for (const auto& output : node->outputs) {
+            if (output) {
+                output->owner = node;
+            }
+        }
         return true;
     }
 
@@ -1607,6 +1754,7 @@ namespace ShaderNode {
         if (dynamic_cast<const Vector3DistanceNode*>(n)) return "Vector3Distance";
         if (dynamic_cast<const Vector3LengthNode*>(n)) return "Vector3Length";
         if (dynamic_cast<const Vector3NormalizeNode*>(n)) return "Vector3Normalize";
+        if (dynamic_cast<const Mapping3DNode*>(n)) return "Mapping3D";
         if (dynamic_cast<const MappingNode*>(n)) return "Mapping";
         if (dynamic_cast<const MapRangeNode*>(n)) return "MapRange";
         if (dynamic_cast<const ClampNode*>(n)) return "Clamp";
@@ -1684,6 +1832,13 @@ namespace ShaderNode {
         if (type == "Vector3Distance") return std::make_unique<Vector3DistanceNode>(id);
         if (type == "Vector3Length") return std::make_unique<Vector3LengthNode>(id);
         if (type == "Vector3Normalize") return std::make_unique<Vector3NormalizeNode>(id);
+        if (type == "Mapping3D") {
+            const int mappingType = params.value(QStringLiteral("mappingType")).toInt(0);
+            const int clampedType = mappingType >= 0 && mappingType <= 3
+                ? mappingType : 0;
+            return std::make_unique<Mapping3DNode>(
+                id, static_cast<Mapping3DNode::Type>(clampedType));
+        }
         if (type == "Mapping") return std::make_unique<MappingNode>(id);
         if (type == "MapRange") return std::make_unique<MapRangeNode>(id);
         if (type == "Clamp") return std::make_unique<ClampNode>(id);
@@ -1735,6 +1890,23 @@ namespace ShaderNode {
             p[QStringLiteral("srgb")] = v->srgb;
         } else if (const auto* v = dynamic_cast<const GradientTextureNode*>(n)) {
             p[QStringLiteral("gradientType")] = static_cast<int>(v->gradientType);
+        } else if (const auto* v = dynamic_cast<const Mapping3DNode*>(n)) {
+            p[QStringLiteral("mappingType")] = static_cast<int>(v->mappingType);
+            QJsonArray locationDefault;
+            std::array<float, 3> savedLocation = v->locationDefault;
+            for (const auto& input : v->inputs) {
+                if (input && input->name == "Location" &&
+                    input->type == PinType::Vector3 && input->hasDefaultValue) {
+                    for (size_t lane = 0; lane < 3u; ++lane) {
+                        savedLocation[lane] = input->defaultValue[lane];
+                    }
+                    break;
+                }
+            }
+            for (const float component : savedLocation) {
+                locationDefault.push_back(static_cast<double>(component));
+            }
+            p[QStringLiteral("locationDefault")] = locationDefault;
         } else if (dynamic_cast<const SeparateColorNode*>(n)) {
             const auto* colorNode = static_cast<const SeparateColorNode*>(n);
             const QString mode = colorNode->mode == SeparateColorNode::Mode::HSV
@@ -1845,6 +2017,26 @@ namespace ShaderNode {
             const int gradientType = std::clamp(
                 p.value(QStringLiteral("gradientType")).toInt(0), 0, 6);
             v->gradientType = static_cast<GradientTextureNode::Type>(gradientType);
+        } else if (auto* v = dynamic_cast<Mapping3DNode*>(n)) {
+            const QJsonArray locationDefault =
+                p.value(QStringLiteral("locationDefault")).toArray();
+            if (locationDefault.size() == 3) {
+                for (qsizetype lane = 0; lane < 3; ++lane) {
+                    v->locationDefault[static_cast<size_t>(lane)] =
+                        static_cast<float>(locationDefault.at(lane).toDouble());
+                }
+            }
+            for (const auto& input : v->inputs) {
+                if (!input || input->name != "Location" ||
+                    input->type != PinType::Vector3) {
+                    continue;
+                }
+                for (size_t lane = 0; lane < 3u; ++lane) {
+                    input->defaultValue[lane] = v->locationDefault[lane];
+                }
+                input->hasDefaultValue = true;
+                break;
+            }
         } else if (auto* v = dynamic_cast<MappingNode*>(n)) {
             v->scaleX = static_cast<float>(matFiniteDouble(p, "scaleX", v->scaleX));
             v->scaleY = static_cast<float>(matFiniteDouble(p, "scaleY", v->scaleY));
@@ -2140,6 +2332,28 @@ namespace ShaderNode {
             }
             if (type == "Gradient" && !validateEnum("gradientType", 0, 6)) {
                 return result;
+            }
+            if (type == "Mapping3D" && !validateEnum("mappingType", 0, 3)) {
+                return result;
+            }
+            if (type == "Mapping3D") {
+                const QJsonValue locationValue =
+                    params.value(QStringLiteral("locationDefault"));
+                if (!locationValue.isUndefined()) {
+                    if (!locationValue.isArray() ||
+                        locationValue.toArray().size() != 3) {
+                        result.error = "Mapping3D locationDefault must contain 3 numbers";
+                        return result;
+                    }
+                    const QJsonArray components = locationValue.toArray();
+                    for (qsizetype lane = 0; lane < 3; ++lane) {
+                        if (!validateFloatValue(
+                                components.at(lane),
+                                "locationDefault[" + std::to_string(lane) + "]")) {
+                            return result;
+                        }
+                    }
+                }
             }
             if (type == "NormalMap" &&
                 (!validateEnum("space", 0, 2) ||
@@ -2619,6 +2833,88 @@ namespace ShaderNode {
                 block += std::format(
                     "    float2 {0}_Vector = float2(({1} * {0}_Scaled.x) - ({2} * {0}_Scaled.y), ({2} * {0}_Scaled.x) + ({1} * {0}_Scaled.y)) + {3};\n",
                     sid, cosine, sine, mappedLocation);
+            } else if (const auto* n = dynamic_cast<const Mapping3DNode*>(node)) {
+                const std::string vector = resolver.valueExpr(
+                    node, "Vector", PinType::Vector3,
+                    "float3(In.UV, 0.0f)");
+                const std::string rotation = resolver.valueExpr(
+                    node, "Rotation", PinType::Vector3,
+                    "float3(0.0f, 0.0f, 0.0f)");
+                const std::string scale = resolver.valueExpr(
+                    node, "Scale", PinType::Vector3,
+                    "float3(1.0f, 1.0f, 1.0f)");
+                block += std::format("    float3 {0}_VectorInput = ({1});\n",
+                                     sid, vector);
+                block += std::format("    float3 {0}_Rotation = ({1});\n",
+                                     sid, rotation);
+                block += std::format("    float3 {0}_Scale = ({1});\n",
+                                     sid, scale);
+                block += std::format("    float3 {0}_Cos = cos({0}_Rotation);\n", sid);
+                block += std::format("    float3 {0}_Sin = sin({0}_Rotation);\n", sid);
+
+                if (n->mappingType == Mapping3DNode::Type::Texture) {
+                    const std::string location = resolver.valueExpr(
+                        node, "Location", PinType::Vector3,
+                        std::format("float3({0}, {1}, {2})",
+                                    matFloatLit(n->locationDefault[0]),
+                                    matFloatLit(n->locationDefault[1]),
+                                    matFloatLit(n->locationDefault[2])));
+                    block += std::format(
+                        "    float3 {0}_Shifted = {1}_VectorInput - ({2});\n",
+                        sid, sid, location);
+                    block += std::format(
+                        "    float3 {0}_InverseZ = float3({0}_Cos.z * {0}_Shifted.x + {0}_Sin.z * {0}_Shifted.y, -{0}_Sin.z * {0}_Shifted.x + {0}_Cos.z * {0}_Shifted.y, {0}_Shifted.z);\n",
+                        sid);
+                    block += std::format(
+                        "    float3 {0}_InverseY = float3({0}_Cos.y * {0}_InverseZ.x - {0}_Sin.y * {0}_InverseZ.z, {0}_InverseZ.y, {0}_Sin.y * {0}_InverseZ.x + {0}_Cos.y * {0}_InverseZ.z);\n",
+                        sid);
+                    block += std::format(
+                        "    float3 {0}_InverseX = float3({0}_InverseY.x, {0}_Cos.x * {0}_InverseY.y + {0}_Sin.x * {0}_InverseY.z, -{0}_Sin.x * {0}_InverseY.y + {0}_Cos.x * {0}_InverseY.z);\n",
+                        sid);
+                    block += std::format(
+                        "    float3 {0}_Vector = float3({0}_Scale.x == 0.0f ? 0.0f : {0}_InverseX.x / {0}_Scale.x, {0}_Scale.y == 0.0f ? 0.0f : {0}_InverseX.y / {0}_Scale.y, {0}_Scale.z == 0.0f ? 0.0f : {0}_InverseX.z / {0}_Scale.z);\n",
+                        sid);
+                } else {
+                    if (n->mappingType == Mapping3DNode::Type::Normal) {
+                        block += std::format(
+                            "    float3 {0}_Scaled = float3({0}_Scale.x == 0.0f ? 0.0f : {0}_VectorInput.x / {0}_Scale.x, {0}_Scale.y == 0.0f ? 0.0f : {0}_VectorInput.y / {0}_Scale.y, {0}_Scale.z == 0.0f ? 0.0f : {0}_VectorInput.z / {0}_Scale.z);\n",
+                            sid);
+                    } else {
+                        block += std::format(
+                            "    float3 {0}_Scaled = {0}_VectorInput * {0}_Scale;\n",
+                            sid);
+                    }
+                    block += std::format(
+                        "    float3 {0}_RotatedX = float3({0}_Scaled.x, {0}_Cos.x * {0}_Scaled.y - {0}_Sin.x * {0}_Scaled.z, {0}_Sin.x * {0}_Scaled.y + {0}_Cos.x * {0}_Scaled.z);\n",
+                        sid);
+                    block += std::format(
+                        "    float3 {0}_RotatedY = float3({0}_Cos.y * {0}_RotatedX.x + {0}_Sin.y * {0}_RotatedX.z, {0}_RotatedX.y, -{0}_Sin.y * {0}_RotatedX.x + {0}_Cos.y * {0}_RotatedX.z);\n",
+                        sid);
+                    block += std::format(
+                        "    float3 {0}_RotatedZ = float3({0}_Cos.z * {0}_RotatedY.x - {0}_Sin.z * {0}_RotatedY.y, {0}_Sin.z * {0}_RotatedY.x + {0}_Cos.z * {0}_RotatedY.y, {0}_RotatedY.z);\n",
+                        sid);
+                    if (n->mappingType == Mapping3DNode::Type::Point) {
+                        const std::string location = resolver.valueExpr(
+                            node, "Location", PinType::Vector3,
+                            std::format("float3({0}, {1}, {2})",
+                                        matFloatLit(n->locationDefault[0]),
+                                        matFloatLit(n->locationDefault[1]),
+                                        matFloatLit(n->locationDefault[2])));
+                        block += std::format(
+                            "    float3 {0}_Vector = {0}_RotatedZ + ({1});\n",
+                            sid, location);
+                    } else if (n->mappingType == Mapping3DNode::Type::Normal) {
+                        block += std::format(
+                            "    float {0}_LengthSquared = dot({0}_RotatedZ, {0}_RotatedZ);\n",
+                            sid);
+                        block += std::format(
+                            "    float3 {0}_Vector = {0}_LengthSquared > 1e-20f ? {0}_RotatedZ * rsqrt({0}_LengthSquared) : float3(0.0f, 0.0f, 0.0f);\n",
+                            sid);
+                    } else {
+                        block += std::format(
+                            "    float3 {0}_Vector = {0}_RotatedZ;\n", sid);
+                    }
+                }
             } else if (dynamic_cast<const GeometryNode*>(node)) {
                 block += std::format("    float3 {0}_Position = In.WorldPosition;\n", sid);
                 block += std::format("    float3 {0}_Normal = normalize(In.WorldNormal);\n", sid);
