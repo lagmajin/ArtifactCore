@@ -3940,8 +3940,106 @@ namespace ShaderNode {
             block += std::format("    float {0} = 0.0f;\n",
                                  defaultWeightVariable);
         }
+        const auto typedValueNodeFor =
+            [&result, &valueNodeIndices](const ShaderNodeBase* graphNode)
+                -> const MaterialGraphValueNode* {
+            const auto index = valueNodeIndices.find(graphNode);
+            if (index == valueNodeIndices.end() ||
+                index->second >= result.valueProgram.nodes.size()) {
+                return nullptr;
+            }
+            return &result.valueProgram.nodes[index->second];
+        };
+        const auto typedValueInputExpr = [&result](
+            const MaterialGraphValueNode& valueNode,
+            const std::string& socketId, PinType targetType,
+            const std::string& fallback) -> std::pair<bool, std::string> {
+            const auto input = std::find_if(
+                valueNode.inputs.begin(), valueNode.inputs.end(),
+                [&socketId](const MaterialGraphValueInput& candidate) {
+                    return candidate.socketId == socketId;
+                });
+            if (input == valueNode.inputs.end() ||
+                input->valueType != targetType) {
+                return {false, {}};
+            }
+
+            const MaterialGraphValueOperand& operand = input->operand;
+            if (operand.connected) {
+                if (!operand.hasSourceNodeIndex ||
+                    operand.sourceNodeIndex >= result.valueProgram.nodes.size()) {
+                    return {false, {}};
+                }
+                const MaterialGraphValueNode& sourceNode =
+                    result.valueProgram.nodes[operand.sourceNodeIndex];
+                if (sourceNode.nodeId != operand.sourceNodeId) {
+                    return {false, {}};
+                }
+                const auto output = std::find_if(
+                    sourceNode.outputs.begin(), sourceNode.outputs.end(),
+                    [&operand](const MaterialGraphValueOutput& candidate) {
+                        return candidate.socketId == operand.sourceOutput;
+                    });
+                if (output == sourceNode.outputs.end() ||
+                    output->valueType != operand.sourceType) {
+                    return {false, {}};
+                }
+                const std::string sourceExpression =
+                    sanitizeShaderId(sourceNode.nodeId) + "_" +
+                    operand.sourceOutput;
+                return {true, matConvert(sourceExpression,
+                                         operand.sourceType, targetType,
+                                         fallback)};
+            }
+
+            if (!operand.hasDefaultValue) {
+                return operand.usesNodeSemanticDefault
+                           ? std::pair<bool, std::string>{true, fallback}
+                           : std::pair<bool, std::string>{false, {}};
+            }
+
+            std::string defaultExpression;
+            switch (input->valueType) {
+                case PinType::Float:
+                    defaultExpression =
+                        matFloatLit(operand.defaultValue[0]);
+                    break;
+                case PinType::Vector2:
+                    defaultExpression = std::format(
+                        "float2({0}, {1})",
+                        matFloatLit(operand.defaultValue[0]),
+                        matFloatLit(operand.defaultValue[1]));
+                    break;
+                case PinType::Vector3:
+                    defaultExpression = std::format(
+                        "float3({0}, {1}, {2})",
+                        matFloatLit(operand.defaultValue[0]),
+                        matFloatLit(operand.defaultValue[1]),
+                        matFloatLit(operand.defaultValue[2]));
+                    break;
+                case PinType::Vector4:
+                    defaultExpression = matFloat4Lit(
+                        operand.defaultValue[0], operand.defaultValue[1],
+                        operand.defaultValue[2], operand.defaultValue[3]);
+                    break;
+                case PinType::Texture2D:
+                case PinType::Shader:
+                    return {false, {}};
+            }
+            return {true, matConvert(defaultExpression, input->valueType,
+                                     targetType, fallback)};
+        };
         for (const ShaderNodeBase* node : order) {
-            const std::string sid = sanitizeShaderId(node->id);
+            const MaterialGraphValueNode* typedNode =
+                typedValueNodeFor(node);
+            const std::string sid =
+                typedNode && typedNode->operation == "Mapping3D"
+                    ? sanitizeShaderId(typedNode->nodeId)
+                    : sanitizeShaderId(node->id);
+            if (dynamic_cast<const Mapping3DNode*>(node) &&
+                (!typedNode || typedNode->operation != "Mapping3D")) {
+                return fail("Mapping 3D source node is missing typed IR");
+            }
             if (const auto* n = dynamic_cast<const ValueNode*>(node)) {
                 block += std::format("    float {0}_Value = {1};\n", sid,
                                      matFloatLit(n->value));
@@ -3973,16 +4071,56 @@ namespace ShaderNode {
                 block += std::format(
                     "    float2 {0}_Vector = float2(({1} * {0}_Scaled.x) - ({2} * {0}_Scaled.y), ({2} * {0}_Scaled.x) + ({1} * {0}_Scaled.y)) + {3};\n",
                     sid, cosine, sine, mappedLocation);
-            } else if (const auto* n = dynamic_cast<const Mapping3DNode*>(node)) {
-                const std::string vector = resolver.valueExpr(
-                    node, "Vector", PinType::Vector3,
+            } else if (typedNode && typedNode->operation == "Mapping3D") {
+                const auto* operationDescriptor =
+                    findMaterialGraphValueOperationDescriptor(
+                        typedNode->operation,
+                        typedNode->operationSchemaVersion);
+                if (!operationDescriptor || !operationDescriptor->semanticId ||
+                    typedNode->operationSchemaVersion != 1u ||
+                    typedNode->operationSemanticId !=
+                        operationDescriptor->semanticId ||
+                    typedNode->operationSemanticId !=
+                        "artifact.value.vector3.mapping") {
+                    return fail("unsupported typed Mapping 3D operation contract");
+                }
+
+                const auto mappingTypeParameter = std::find_if(
+                    typedNode->parameters.begin(), typedNode->parameters.end(),
+                    [](const MaterialGraphValueParameter& parameter) {
+                        return parameter.path == "/mappingType";
+                    });
+                if (mappingTypeParameter == typedNode->parameters.end() ||
+                    mappingTypeParameter->kind !=
+                        MaterialGraphValueParameterKind::Number ||
+                    !std::isfinite(mappingTypeParameter->numberValue) ||
+                    mappingTypeParameter->numberValue < 0.0 ||
+                    mappingTypeParameter->numberValue > 3.0) {
+                    return fail("typed Mapping 3D mode parameter is invalid");
+                }
+                const int mappingType = static_cast<int>(
+                    mappingTypeParameter->numberValue);
+                if (static_cast<double>(mappingType) !=
+                    mappingTypeParameter->numberValue) {
+                    return fail("typed Mapping 3D mode parameter is not integral");
+                }
+
+                const auto vectorInput = typedValueInputExpr(
+                    *typedNode, "Vector", PinType::Vector3,
                     "float3(In.UV, 0.0f)");
-                const std::string rotation = resolver.valueExpr(
-                    node, "Rotation", PinType::Vector3,
+                const auto rotationInput = typedValueInputExpr(
+                    *typedNode, "Rotation", PinType::Vector3,
                     "float3(0.0f, 0.0f, 0.0f)");
-                const std::string scale = resolver.valueExpr(
-                    node, "Scale", PinType::Vector3,
+                const auto scaleInput = typedValueInputExpr(
+                    *typedNode, "Scale", PinType::Vector3,
                     "float3(1.0f, 1.0f, 1.0f)");
+                if (!vectorInput.first || !rotationInput.first ||
+                    !scaleInput.first) {
+                    return fail("typed Mapping 3D value input is invalid");
+                }
+                const std::string& vector = vectorInput.second;
+                const std::string& rotation = rotationInput.second;
+                const std::string& scale = scaleInput.second;
                 block += std::format("    float3 {0}_VectorInput = ({1});\n",
                                      sid, vector);
                 block += std::format("    float3 {0}_Rotation = ({1});\n",
@@ -3992,16 +4130,16 @@ namespace ShaderNode {
                 block += std::format("    float3 {0}_Cos = cos({0}_Rotation);\n", sid);
                 block += std::format("    float3 {0}_Sin = sin({0}_Rotation);\n", sid);
 
-                if (n->mappingType == Mapping3DNode::Type::Texture) {
-                    const std::string location = resolver.valueExpr(
-                        node, "Location", PinType::Vector3,
-                        std::format("float3({0}, {1}, {2})",
-                                    matFloatLit(n->locationDefault[0]),
-                                    matFloatLit(n->locationDefault[1]),
-                                    matFloatLit(n->locationDefault[2])));
+                if (mappingType == 1) {
+                    const auto locationInput = typedValueInputExpr(
+                        *typedNode, "Location", PinType::Vector3,
+                        "float3(0.0f, 0.0f, 0.0f)");
+                    if (!locationInput.first) {
+                        return fail("typed Mapping 3D Location input is invalid");
+                    }
                     block += std::format(
                         "    float3 {0}_Shifted = {1}_VectorInput - ({2});\n",
-                        sid, sid, location);
+                        sid, sid, locationInput.second);
                     block += std::format(
                         "    float3 {0}_InverseZ = float3({0}_Cos.z * {0}_Shifted.x + {0}_Sin.z * {0}_Shifted.y, -{0}_Sin.z * {0}_Shifted.x + {0}_Cos.z * {0}_Shifted.y, {0}_Shifted.z);\n",
                         sid);
@@ -4015,7 +4153,7 @@ namespace ShaderNode {
                         "    float3 {0}_Vector = float3({0}_Scale.x == 0.0f ? 0.0f : {0}_InverseX.x / {0}_Scale.x, {0}_Scale.y == 0.0f ? 0.0f : {0}_InverseX.y / {0}_Scale.y, {0}_Scale.z == 0.0f ? 0.0f : {0}_InverseX.z / {0}_Scale.z);\n",
                         sid);
                 } else {
-                    if (n->mappingType == Mapping3DNode::Type::Normal) {
+                    if (mappingType == 3) {
                         block += std::format(
                             "    float3 {0}_Scaled = float3({0}_Scale.x == 0.0f ? 0.0f : {0}_VectorInput.x / {0}_Scale.x, {0}_Scale.y == 0.0f ? 0.0f : {0}_VectorInput.y / {0}_Scale.y, {0}_Scale.z == 0.0f ? 0.0f : {0}_VectorInput.z / {0}_Scale.z);\n",
                             sid);
@@ -4033,17 +4171,17 @@ namespace ShaderNode {
                     block += std::format(
                         "    float3 {0}_RotatedZ = float3({0}_Cos.z * {0}_RotatedY.x - {0}_Sin.z * {0}_RotatedY.y, {0}_Sin.z * {0}_RotatedY.x + {0}_Cos.z * {0}_RotatedY.y, {0}_RotatedY.z);\n",
                         sid);
-                    if (n->mappingType == Mapping3DNode::Type::Point) {
-                        const std::string location = resolver.valueExpr(
-                            node, "Location", PinType::Vector3,
-                            std::format("float3({0}, {1}, {2})",
-                                        matFloatLit(n->locationDefault[0]),
-                                        matFloatLit(n->locationDefault[1]),
-                                        matFloatLit(n->locationDefault[2])));
+                    if (mappingType == 0) {
+                        const auto locationInput = typedValueInputExpr(
+                            *typedNode, "Location", PinType::Vector3,
+                            "float3(0.0f, 0.0f, 0.0f)");
+                        if (!locationInput.first) {
+                            return fail("typed Mapping 3D Location input is invalid");
+                        }
                         block += std::format(
                             "    float3 {0}_Vector = {0}_RotatedZ + ({1});\n",
-                            sid, location);
-                    } else if (n->mappingType == Mapping3DNode::Type::Normal) {
+                            sid, locationInput.second);
+                    } else if (mappingType == 3) {
                         block += std::format(
                             "    float {0}_LengthSquared = dot({0}_RotatedZ, {0}_RotatedZ);\n",
                             sid);
