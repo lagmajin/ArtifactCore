@@ -187,6 +187,7 @@ namespace ShaderNode {
         name = "Texture Coordinate";
         addOutput("UV", PinType::Vector2);
         addOutput("UV1", PinType::Vector2);
+        addOutput("UV3", PinType::Vector3);
     }
 
     GeometryNode::GeometryNode(const std::string& nodeId) {
@@ -246,6 +247,30 @@ namespace ShaderNode {
         addInput("Scale", PinType::Float);
         addOutput("Distance", PinType::Float);
         addOutput("Color", PinType::Vector4);
+    }
+
+    CheckerTextureNode::CheckerTextureNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Checker Texture";
+        addInput("Vector", PinType::Vector3);
+        addInput("Color1", PinType::Vector4);
+        addInput("Color2", PinType::Vector4);
+        addInput("Scale", PinType::Float);
+        addOutput("Color", PinType::Vector4);
+        addOutput("Fac", PinType::Float);
+
+        inputs[1]->defaultValue[0] = 0.8f;
+        inputs[1]->defaultValue[1] = 0.8f;
+        inputs[1]->defaultValue[2] = 0.8f;
+        inputs[1]->defaultValue[3] = 1.0f;
+        inputs[1]->hasDefaultValue = true;
+        inputs[2]->defaultValue[0] = 0.2f;
+        inputs[2]->defaultValue[1] = 0.2f;
+        inputs[2]->defaultValue[2] = 0.2f;
+        inputs[2]->defaultValue[3] = 1.0f;
+        inputs[2]->hasDefaultValue = true;
+        inputs[3]->defaultValue[0] = 5.0f;
+        inputs[3]->hasDefaultValue = true;
     }
 
     MixRGBNode::MixRGBNode(const std::string& nodeId, Blend b) {
@@ -834,6 +859,10 @@ namespace ShaderNode {
 
     std::string VoronoiTextureNode::generateHLSL() const {
         return std::format("// Voronoi Texture node {} (material-graph only)\n", id);
+    }
+
+    std::string CheckerTextureNode::generateHLSL() const {
+        return std::format("// Checker Texture node {} (material-graph only)\n", id);
     }
 
     std::string MixRGBNode::generateHLSL() const {
@@ -1534,6 +1563,7 @@ namespace ShaderNode {
         if (dynamic_cast<const ImageTextureNode*>(n)) return "ImageTexture";
         if (dynamic_cast<const NoiseTextureNode*>(n)) return "Noise";
         if (dynamic_cast<const VoronoiTextureNode*>(n)) return "Voronoi";
+        if (dynamic_cast<const CheckerTextureNode*>(n)) return "Checker";
         if (dynamic_cast<const MathNode*>(n)) return "Math";
         if (dynamic_cast<const MixRGBNode*>(n)) return "MixRGB";
         if (dynamic_cast<const ColorRampNode*>(n)) return "ColorRamp";
@@ -1583,6 +1613,7 @@ namespace ShaderNode {
         if (type == "ImageTexture") return std::make_unique<ImageTextureNode>(id);
         if (type == "Noise") return std::make_unique<NoiseTextureNode>(id);
         if (type == "Voronoi") return std::make_unique<VoronoiTextureNode>(id);
+        if (type == "Checker") return std::make_unique<CheckerTextureNode>(id);
         if (type == "Math") return std::make_unique<MathNode>(id);
         if (type == "MixRGB") return std::make_unique<MixRGBNode>(id);
         if (type == "ColorRamp") return std::make_unique<ColorRampNode>(id);
@@ -2543,6 +2574,7 @@ namespace ShaderNode {
             } else if (dynamic_cast<const TexCoordNode*>(node)) {
                 block += std::format("    float2 {0}_UV = In.UV;\n", sid);
                 block += std::format("    float2 {0}_UV1 = In.UV1;\n", sid);
+                block += std::format("    float3 {0}_UV3 = float3(In.UV, 0.0f);\n", sid);
             } else if (const auto* n = dynamic_cast<const MappingNode*>(node)) {
                 const std::string vector = resolver.valueExpr(
                     node, "Vector", PinType::Vector2, "In.UV");
@@ -3259,6 +3291,30 @@ namespace ShaderNode {
                 block += std::format("    float3 {0}_cell = float3(0.0f, 0.0f, 0.0f);\n", sid);
                 block += std::format("    artMatGraph_voronoi({0}_p, {0}_Distance, {0}_cell);\n", sid);
                 block += std::format("    float4 {0}_Color = float4({0}_cell, 1.0f);\n", sid);
+            } else if (dynamic_cast<const CheckerTextureNode*>(node)) {
+                const std::string vec = resolver.valueExpr(
+                    node, "Vector", PinType::Vector3, "float3(In.UV, 0.0f)");
+                const std::string color1 = resolver.valueExpr(
+                    node, "Color1", PinType::Vector4,
+                    "float4(0.8f,0.8f,0.8f,1.0f)");
+                const std::string color2 = resolver.valueExpr(
+                    node, "Color2", PinType::Vector4,
+                    "float4(0.2f,0.2f,0.2f,1.0f)");
+                const std::string scale = resolver.valueExpr(
+                    node, "Scale", PinType::Float, "5.0f");
+                block += std::format(
+                    "    float3 {0}_p = (({1}) * ({2}) + 0.000001f) * 0.999999f;\n",
+                    sid, vec, scale);
+                block += std::format(
+                    "    float3 {0}_cell = abs(floor({0}_p));\n", sid);
+                block += std::format(
+                    "    float3 {0}_parity = fmod({0}_cell, 2.0f);\n", sid);
+                block += std::format(
+                    "    float {0}_Fac = fmod({0}_parity.x + {0}_parity.y + {0}_parity.z, 2.0f) == 1.0f ? 1.0f : 0.0f;\n",
+                    sid);
+                block += std::format(
+                    "    float4 {0}_Color = {0}_Fac == 1.0f ? ({1}) : ({2});\n",
+                    sid, color1, color2);
             } else if (const auto* n = dynamic_cast<const MixRGBNode*>(node)) {
                 const std::string f = resolver.valueExpr(
                     node, "Fac", PinType::Float, "0.5f");

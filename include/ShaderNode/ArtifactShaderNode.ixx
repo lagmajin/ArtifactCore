@@ -231,6 +231,14 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    // Blender-style 3D checker; the host coordinate adapter may supply UV0
+    // padded with zero when Vector is unconnected.
+    class CheckerTextureNode : public ShaderNodeBase {
+    public:
+        CheckerTextureNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
     // Blender Mix (legacy MixRGB): result = lerp(C1, blend(C1,C2), Fac).
     class MixRGBNode : public ShaderNodeBase {
     public:
