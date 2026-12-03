@@ -320,8 +320,8 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
-    // Blender Normal Map: tangent-space sample in, perturbed sample out.
-    // Feeds Principled Normal (same encoding as texture normalSample).
+    // Blender Normal Map: tangent-space Color input and world-space Normal
+    // output. The direct BSDF adapter retains tangent encoding for UV override.
     class NormalMapNode : public ShaderNodeBase {
     public:
         NormalMapNode(const std::string& nodeId);

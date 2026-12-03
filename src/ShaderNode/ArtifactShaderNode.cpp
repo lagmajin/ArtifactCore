@@ -1726,8 +1726,8 @@ namespace ShaderNode {
         }
         result.closureCount = static_cast<unsigned int>(surfaceClosures.size());
         std::string block = "    // Material graph auto-generated block\n";
-        // World-normal override channel (Bump via Displacement). Declared up
-        // front so any node can set it; the renderer epilogue applies it.
+        // World-normal override channel. Declared up front so any node can
+        // set it; the renderer epilogue applies it.
         block += "    float3 graphWorldNormal = float3(0.0f,0.0f,1.0f);\n";
         block += "    float graphUseWorldNormal = 0.0f;\n";
         for (const ShaderNodeBase* node : order) {
@@ -1823,7 +1823,12 @@ namespace ShaderNode {
                     "    float2 {0}_normalUv = {1};\n", sid, uv);
                 block += std::format("    float3 {0}_nm = ({1}).rgb * 2.0f - 1.0f;\n", sid, color);
                 block += std::format("    {0}_nm.xy *= {1};\n", sid, strength);
-                block += std::format("    float3 {0}_Normal = {0}_nm * 0.5f + 0.5f;\n", sid);
+                block += std::format(
+                    "    float3 {0}_TangentEncoded = {0}_nm * 0.5f + 0.5f;\n",
+                    sid);
+                block += std::format(
+                    "    float3 {0}_Normal = computeNormalMapped(In.WorldPosition, In.WorldNormal, {0}_normalUv, {0}_TangentEncoded, 1.0f, 1.0f);\n",
+                    sid);
             } else if (dynamic_cast<const BumpNode*>(node)) {
                 const std::string strength = resolver.valueExpr(
                     node, "Strength", PinType::Float, "1.0f");
@@ -2421,15 +2426,90 @@ namespace ShaderNode {
                 block += "    float graphOcclusion = occlusionSample;\n";
                 block += "    float graphPbrWeight = 1.0f;\n";
                 block += "    float3 graphClosureEmission = float3(0.0f,0.0f,0.0f);\n";
+                // PinType records vector width, not coordinate space. Preserve
+                // proven world-space sources through a Separate/Combine round-trip.
+                enum class GraphVectorSpace {
+                    Unknown,
+                    World
+                };
+                const auto graphVectorSpaceForOutput =
+                    [&resolver](const auto& self, const Pin* outputPin)
+                    -> GraphVectorSpace {
+                    if (!outputPin || !outputPin->owner ||
+                        outputPin->type != PinType::Vector3) {
+                        return GraphVectorSpace::Unknown;
+                    }
+                    const ShaderNodeBase* sourceNode = outputPin->owner;
+                    if (dynamic_cast<const GeometryNode*>(sourceNode) ||
+                        dynamic_cast<const BumpNode*>(sourceNode) ||
+                        dynamic_cast<const NormalMapNode*>(sourceNode)) {
+                        return GraphVectorSpace::World;
+                    }
+                    if (dynamic_cast<const CombineXYZNode*>(sourceNode) &&
+                        outputPin->name == "Vector") {
+                        for (const char* component : {"X", "Y", "Z"}) {
+                            const auto scalarSource =
+                                resolver.sourceFor(sourceNode, component);
+                            const auto* separate =
+                                dynamic_cast<const SeparateXYZNode*>(
+                                    scalarSource.first);
+                            if (!separate || !scalarSource.second) {
+                                return GraphVectorSpace::Unknown;
+                            }
+                            const auto vectorSource =
+                                resolver.sourceFor(separate, "Vector");
+                            if (!vectorSource.second ||
+                                self(self, vectorSource.second) !=
+                                    GraphVectorSpace::World) {
+                                return GraphVectorSpace::Unknown;
+                            }
+                        }
+                        return GraphVectorSpace::World;
+                    }
+                    return GraphVectorSpace::Unknown;
+                };
                 const auto appendGraphNormalBinding =
-                    [&block, &resolver](const ShaderNodeBase* bsdf) {
+                    [&block, &resolver,
+                     &graphVectorSpaceForOutput](const ShaderNodeBase* bsdf) {
                         const auto normalSource =
                             resolver.sourceFor(bsdf, "Normal");
                         if (!normalSource.first || !normalSource.second) {
                             return;
                         }
-                        if (!dynamic_cast<const NormalMapNode*>(
+                        if (dynamic_cast<const NormalMapNode*>(
                                 normalSource.first)) {
+                            const std::string normalMapId =
+                                sanitizeShaderId(normalSource.first->id);
+                            block += std::format(
+                                "        graphNormalSample = {0}_TangentEncoded;\n",
+                                normalMapId);
+                            block +=
+                                "        graphNormalMapEnabled = 1.0f;\n";
+                            const auto normalUvSource =
+                                resolver.sourceFor(bsdf, "Normal UV");
+                            if (normalUvSource.first &&
+                                normalUvSource.second) {
+                                block += std::format(
+                                    "        graphNormalMapUv = {0};\n",
+                                    resolver.valueExpr(
+                                        bsdf, "Normal UV", PinType::Vector2,
+                                        "normalMapUv"));
+                            } else {
+                                block += std::format(
+                                    "        graphNormalMapUv = {0}_normalUv;\n",
+                                    normalMapId);
+                            }
+                            return;
+                        }
+                        const auto normalUvSource =
+                            resolver.sourceFor(bsdf, "Normal UV");
+                        const bool hasKnownWorldSpace =
+                            graphVectorSpaceForOutput(
+                                graphVectorSpaceForOutput,
+                                normalSource.second) == GraphVectorSpace::World;
+                        if (hasKnownWorldSpace ||
+                            !normalUvSource.first ||
+                            !normalUvSource.second) {
                             const std::string worldNormal =
                                 sanitizeShaderId(normalSource.first->id) +
                                 "_" + normalSource.second->name;
@@ -2442,20 +2522,11 @@ namespace ShaderNode {
                         }
                         block +=
                             "        graphNormalMapEnabled = 1.0f;\n";
-                        const auto normalUvSource =
-                            resolver.sourceFor(bsdf, "Normal UV");
-                        if (normalUvSource.first) {
-                            block += std::format(
-                                "        graphNormalMapUv = {0};\n",
-                                resolver.valueExpr(
-                                    bsdf, "Normal UV", PinType::Vector2,
-                                    "normalMapUv"));
-                        } else if (dynamic_cast<const NormalMapNode*>(
-                                       normalSource.first)) {
-                            block += std::format(
-                                "        graphNormalMapUv = {0}_normalUv;\n",
-                                sanitizeShaderId(normalSource.first->id));
-                        }
+                        block += std::format(
+                            "        graphNormalMapUv = {0};\n",
+                            resolver.valueExpr(
+                                bsdf, "Normal UV", PinType::Vector2,
+                                "normalMapUv"));
                     };
                 for (std::size_t closureIndex = 0;
                      closureIndex < surfaceClosures.size(); ++closureIndex) {
