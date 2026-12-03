@@ -468,6 +468,38 @@ namespace ShaderNode {
         addOutput("A", PinType::Float);
     }
 
+    CombineColorNode::CombineColorNode(const std::string& nodeId, Mode mode)
+        : mode(mode) {
+        id = nodeId;
+        name = "Combine Color";
+        addOutput("Color", PinType::Vector4);
+        configureInputs();
+    }
+
+    void CombineColorNode::configureInputs() {
+        inputs.clear();
+        switch (mode) {
+            case Mode::RGB:
+                addInput("R", PinType::Float);
+                addInput("G", PinType::Float);
+                addInput("B", PinType::Float);
+                break;
+            case Mode::HSV:
+                addInput("H", PinType::Float);
+                addInput("S", PinType::Float);
+                addInput("V", PinType::Float);
+                break;
+            case Mode::HSL:
+                addInput("H", PinType::Float);
+                addInput("S", PinType::Float);
+                addInput("L", PinType::Float);
+                break;
+        }
+        addInput("Alpha", PinType::Float);
+        inputs.back()->defaultValue[0] = 1.0f;
+        inputs.back()->hasDefaultValue = true;
+    }
+
     SeparateXYZNode::SeparateXYZNode(const std::string& nodeId) {
         id = nodeId;
         name = "Separate XYZ";
@@ -872,6 +904,10 @@ namespace ShaderNode {
         return std::format("// Separate Color node {} (material-graph only)\n", id);
     }
 
+    std::string CombineColorNode::generateHLSL() const {
+        return std::format("// Combine Color node {} (material-graph only)\n", id);
+    }
+
     std::string SeparateXYZNode::generateHLSL() const {
         return std::format("// Separate XYZ node {} (material-graph only)\n", id);
     }
@@ -1037,6 +1073,74 @@ namespace ShaderNode {
         for (const auto& output : node->outputs) {
             if (output) {
                 output->owner = node;
+            }
+        }
+        return true;
+    }
+
+    bool NodeGraph::setCombineColorMode(CombineColorNode* node,
+                                        CombineColorNode::Mode mode) {
+        if (!node) {
+            return false;
+        }
+        const int modeIndex = static_cast<int>(mode);
+        if (modeIndex < static_cast<int>(CombineColorNode::Mode::RGB) ||
+            modeIndex > static_cast<int>(CombineColorNode::Mode::HSL)) {
+            return false;
+        }
+        const bool owned = std::any_of(
+            nodes.begin(), nodes.end(), [node](const auto& candidate) {
+                return candidate.get() == node;
+            });
+        if (!owned) {
+            return false;
+        }
+        if (node->mode == mode) {
+            return true;
+        }
+
+        CombineColorNode newLayout(node->id, mode);
+        for (std::size_t index = 0;
+             index < node->inputs.size() && index < newLayout.inputs.size();
+             ++index) {
+            if (!node->inputs[index] || !newLayout.inputs[index]) {
+                continue;
+            }
+            for (std::size_t lane = 0; lane < 4u; ++lane) {
+                newLayout.inputs[index]->defaultValue[lane] =
+                    node->inputs[index]->defaultValue[lane];
+            }
+            newLayout.inputs[index]->hasDefaultValue =
+                node->inputs[index]->hasDefaultValue;
+        }
+        for (auto it = links.begin(); it != links.end();) {
+            Link* link = it->get();
+            if (!link || !link->toPin || link->toPin->owner != node) {
+                ++it;
+                continue;
+            }
+            std::size_t inputIndex = node->inputs.size();
+            for (std::size_t index = 0; index < node->inputs.size(); ++index) {
+                if (node->inputs[index].get() == link->toPin) {
+                    inputIndex = index;
+                    break;
+                }
+            }
+            if (inputIndex < newLayout.inputs.size() &&
+                newLayout.inputs[inputIndex] &&
+                newLayout.inputs[inputIndex]->type == link->toPin->type) {
+                link->toPin = newLayout.inputs[inputIndex].get();
+                ++it;
+            } else {
+                it = links.erase(it);
+            }
+        }
+
+        node->mode = mode;
+        node->inputs = std::move(newLayout.inputs);
+        for (const auto& input : node->inputs) {
+            if (input) {
+                input->owner = node;
             }
         }
         return true;
@@ -1409,6 +1513,14 @@ namespace ShaderNode {
         out += "        float3 p = abs(frac(c.xxx + K.xyz) * 6.0f - K.www);\n";
         out += "        return c.z * lerp(K.xxx, saturate(p - K.xxx), c.y);\n";
         out += "    }\n";
+        out += "    float3 artMatGraph_hsl2rgb(float3 c)\n";
+        out += "    {\n";
+        out += "        float hue = frac(c.x);\n";
+        out += "        float saturation = saturate(c.y);\n";
+        out += "        float lightness = saturate(c.z);\n";
+        out += "        float3 p = saturate(abs(frac(hue + float3(0.0f, 2.0f / 3.0f, 1.0f / 3.0f)) * 6.0f - 3.0f) - 1.0f);\n";
+        out += "        return lightness + saturation * (p - 0.5f) * (1.0f - abs(2.0f * lightness - 1.0f));\n";
+        out += "    }\n";
     }
 
     } // namespace
@@ -1442,6 +1554,7 @@ namespace ShaderNode {
         if (dynamic_cast<const HueSatValNode*>(n)) return "HueSatVal";
         if (dynamic_cast<const LuminanceNode*>(n)) return "Luminance";
         if (dynamic_cast<const SeparateColorNode*>(n)) return "SeparateColor";
+        if (dynamic_cast<const CombineColorNode*>(n)) return "CombineColor";
         if (dynamic_cast<const SeparateXYZNode*>(n)) return "SeparateXYZ";
         if (dynamic_cast<const CombineXYZNode*>(n)) return "CombineXYZ";
         if (dynamic_cast<const VectorMathNode*>(n)) return "VectorMath";
@@ -1497,6 +1610,15 @@ namespace ShaderNode {
                     ? SeparateColorNode::Mode::HSL
                     : SeparateColorNode::Mode::RGB;
             return std::make_unique<SeparateColorNode>(id, nodeMode);
+        }
+        if (type == "CombineColor") {
+            const QString mode = params.value(QStringLiteral("mode")).toString();
+            const auto nodeMode = mode == QStringLiteral("HSV")
+                ? CombineColorNode::Mode::HSV
+                : mode == QStringLiteral("HSL")
+                    ? CombineColorNode::Mode::HSL
+                    : CombineColorNode::Mode::RGB;
+            return std::make_unique<CombineColorNode>(id, nodeMode);
         }
         if (type == "SeparateXYZ") return std::make_unique<SeparateXYZNode>(id);
         if (type == "CombineXYZ") return std::make_unique<CombineXYZNode>(id);
@@ -1571,6 +1693,14 @@ namespace ShaderNode {
             const QString mode = colorNode->mode == SeparateColorNode::Mode::HSV
                 ? QStringLiteral("HSV")
                 : colorNode->mode == SeparateColorNode::Mode::HSL
+                    ? QStringLiteral("HSL")
+                    : QStringLiteral("RGB");
+            p[QStringLiteral("mode")] = mode;
+        } else if (const auto* colorNode =
+                       dynamic_cast<const CombineColorNode*>(n)) {
+            const QString mode = colorNode->mode == CombineColorNode::Mode::HSV
+                ? QStringLiteral("HSV")
+                : colorNode->mode == CombineColorNode::Mode::HSL
                     ? QStringLiteral("HSL")
                     : QStringLiteral("RGB");
             p[QStringLiteral("mode")] = mode;
@@ -2016,6 +2146,17 @@ namespace ShaderNode {
                       mode.toString() != QStringLiteral("HSV") &&
                       mode.toString() != QStringLiteral("HSL")))) {
                     result.error = "unsupported SeparateColor mode";
+                    return result;
+                }
+            }
+            if (type == "CombineColor") {
+                const QJsonValue mode = params.value(QStringLiteral("mode"));
+                if (!mode.isUndefined() &&
+                    (!mode.isString() ||
+                     (mode.toString() != QStringLiteral("RGB") &&
+                      mode.toString() != QStringLiteral("HSV") &&
+                      mode.toString() != QStringLiteral("HSL")))) {
+                    result.error = "unsupported CombineColor mode";
                     return result;
                 }
             }
@@ -2602,6 +2743,33 @@ namespace ShaderNode {
                     block += std::format("    float {0}_L = {0}_hsl.z;\n", sid);
                 }
                 block += std::format("    float {0}_A = ({1}).a;\n", sid, c);
+            } else if (const auto* combineColor =
+                           dynamic_cast<const CombineColorNode*>(node)) {
+                const auto channel = [&](const char* name,
+                                         const char* fallback) {
+                    return resolver.valueExpr(node, name, PinType::Float,
+                                              fallback);
+                };
+                const std::string alpha = channel("Alpha", "1.0f");
+                std::string color;
+                if (combineColor->mode == CombineColorNode::Mode::RGB) {
+                    color = std::format(
+                        "float4({0}, {1}, {2}, {3})",
+                        channel("R", "0.0f"), channel("G", "0.0f"),
+                        channel("B", "0.0f"), alpha);
+                } else if (combineColor->mode == CombineColorNode::Mode::HSV) {
+                    color = std::format(
+                        "float4(artMatGraph_hsv2rgb(float3(frac({0}), saturate({1}), {2})), {3})",
+                        channel("H", "0.0f"), channel("S", "0.0f"),
+                        channel("V", "0.0f"), alpha);
+                } else {
+                    color = std::format(
+                        "float4(artMatGraph_hsl2rgb(float3(frac({0}), {1}, {2})), {3})",
+                        channel("H", "0.0f"), channel("S", "0.0f"),
+                        channel("L", "0.5f"), alpha);
+                }
+                block += std::format("    float4 {0}_Color = {1};\n",
+                                     sid, color);
             } else if (dynamic_cast<const SeparateXYZNode*>(node)) {
                 const std::string vector = resolver.valueExpr(
                     node, "Vector", PinType::Vector3,

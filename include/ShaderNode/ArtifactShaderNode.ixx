@@ -393,6 +393,19 @@ namespace ShaderNode {
         void configureOutputs();
     };
 
+    // Combines RGB, HSV, or HSL scalar channels into an RGBA color.
+    class CombineColorNode : public ShaderNodeBase {
+    public:
+        enum class Mode { RGB, HSV, HSL };
+        Mode mode = Mode::RGB;
+        CombineColorNode(const std::string& nodeId, Mode mode = Mode::RGB);
+        std::string generateHLSL() const override;
+
+    private:
+        friend class NodeGraph;
+        void configureInputs();
+    };
+
     // Exposes Vector3 components as typed scalar outputs.
     class SeparateXYZNode : public ShaderNodeBase {
     public:
@@ -577,6 +590,10 @@ namespace ShaderNode {
         // output links whose types remain compatible.
         bool setSeparateColorMode(SeparateColorNode* node,
                                   SeparateColorNode::Mode mode);
+        // Changes Combine Color input semantics while preserving positional
+        // input links and their saved default values.
+        bool setCombineColorMode(CombineColorNode* node,
+                                 CombineColorNode::Mode mode);
         // Removes the exact link. No-op when absent.
         bool unlink(Pin* from, Pin* to);
         // Removes whatever feeds the given input pin. No-op when free.
