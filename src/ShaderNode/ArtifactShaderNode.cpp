@@ -438,13 +438,33 @@ namespace ShaderNode {
         addOutput("Val", PinType::Float);
     }
 
-    SeparateColorNode::SeparateColorNode(const std::string& nodeId) {
+    SeparateColorNode::SeparateColorNode(const std::string& nodeId, Mode mode)
+        : mode(mode) {
         id = nodeId;
         name = "Separate Color";
         addInput("Color", PinType::Vector4);
-        addOutput("R", PinType::Float);
-        addOutput("G", PinType::Float);
-        addOutput("B", PinType::Float);
+        configureOutputs();
+    }
+
+    void SeparateColorNode::configureOutputs() {
+        outputs.clear();
+        switch (mode) {
+            case Mode::RGB:
+                addOutput("R", PinType::Float);
+                addOutput("G", PinType::Float);
+                addOutput("B", PinType::Float);
+                break;
+            case Mode::HSV:
+                addOutput("H", PinType::Float);
+                addOutput("S", PinType::Float);
+                addOutput("V", PinType::Float);
+                break;
+            case Mode::HSL:
+                addOutput("H", PinType::Float);
+                addOutput("S", PinType::Float);
+                addOutput("L", PinType::Float);
+                break;
+        }
         addOutput("A", PinType::Float);
     }
 
@@ -967,6 +987,61 @@ namespace ShaderNode {
         return true;
     }
 
+    bool NodeGraph::setSeparateColorMode(SeparateColorNode* node,
+                                         SeparateColorNode::Mode mode) {
+        if (!node) {
+            return false;
+        }
+        const int modeIndex = static_cast<int>(mode);
+        if (modeIndex < static_cast<int>(SeparateColorNode::Mode::RGB) ||
+            modeIndex > static_cast<int>(SeparateColorNode::Mode::HSL)) {
+            return false;
+        }
+        const bool owned = std::any_of(
+            nodes.begin(), nodes.end(), [node](const auto& candidate) {
+                return candidate.get() == node;
+            });
+        if (!owned) {
+            return false;
+        }
+        if (node->mode == mode) {
+            return true;
+        }
+
+        SeparateColorNode newLayout(node->id, mode);
+        for (auto it = links.begin(); it != links.end();) {
+            Link* link = it->get();
+            if (!link || !link->fromPin || link->fromPin->owner != node) {
+                ++it;
+                continue;
+            }
+            std::size_t outputIndex = node->outputs.size();
+            for (std::size_t index = 0; index < node->outputs.size(); ++index) {
+                if (node->outputs[index].get() == link->fromPin) {
+                    outputIndex = index;
+                    break;
+                }
+            }
+            if (outputIndex < newLayout.outputs.size() &&
+                newLayout.outputs[outputIndex] &&
+                newLayout.outputs[outputIndex]->type == link->fromPin->type) {
+                link->fromPin = newLayout.outputs[outputIndex].get();
+                ++it;
+            } else {
+                it = links.erase(it);
+            }
+        }
+
+        node->mode = mode;
+        node->outputs = std::move(newLayout.outputs);
+        for (const auto& output : node->outputs) {
+            if (output) {
+                output->owner = node;
+            }
+        }
+        return true;
+    }
+
     void NodeGraph::link(Pin* from, Pin* to) {
         if (!from || !to || from->isInput || !to->isInput ||
             from->type != to->type || !from->owner || !to->owner) {
@@ -1312,6 +1387,22 @@ namespace ShaderNode {
         out += "        float e = 1e-10f;\n";
         out += "        return float3(abs(q.z + (q.w - q.y) / (6.0f * d + e)), d / (q.x + e), q.x);\n";
         out += "    }\n";
+        out += "    float3 artMatGraph_rgb2hsl(float3 c)\n";
+        out += "    {\n";
+        out += "        float cMax = max(c.r, max(c.g, c.b));\n";
+        out += "        float cMin = min(c.r, min(c.g, c.b));\n";
+        out += "        float chroma = cMax - cMin;\n";
+        out += "        float lightness = (cMax + cMin) * 0.5f;\n";
+        out += "        float hue = 0.0f;\n";
+        out += "        if (chroma > 1e-10f) {\n";
+        out += "            if (cMax == c.r) { hue = (c.g - c.b) / chroma + (c.g < c.b ? 6.0f : 0.0f); }\n";
+        out += "            else if (cMax == c.g) { hue = (c.b - c.r) / chroma + 2.0f; }\n";
+        out += "            else { hue = (c.r - c.g) / chroma + 4.0f; }\n";
+        out += "            hue /= 6.0f;\n";
+        out += "        }\n";
+        out += "        float saturation = chroma / max(1.0f - abs(2.0f * lightness - 1.0f), 1e-10f);\n";
+        out += "        return float3(hue, saturation, lightness);\n";
+        out += "    }\n";
         out += "    float3 artMatGraph_hsv2rgb(float3 c)\n";
         out += "    {\n";
         out += "        float4 K = float4(1.0f, 2.0f / 3.0f, 1.0f / 3.0f, 3.0f);\n";
@@ -1398,7 +1489,15 @@ namespace ShaderNode {
         if (type == "Gamma") return std::make_unique<GammaNode>(id);
         if (type == "HueSatVal") return std::make_unique<HueSatValNode>(id);
         if (type == "Luminance") return std::make_unique<LuminanceNode>(id);
-        if (type == "SeparateColor") return std::make_unique<SeparateColorNode>(id);
+        if (type == "SeparateColor") {
+            const QString mode = params.value(QStringLiteral("mode")).toString();
+            const auto nodeMode = mode == QStringLiteral("HSV")
+                ? SeparateColorNode::Mode::HSV
+                : mode == QStringLiteral("HSL")
+                    ? SeparateColorNode::Mode::HSL
+                    : SeparateColorNode::Mode::RGB;
+            return std::make_unique<SeparateColorNode>(id, nodeMode);
+        }
         if (type == "SeparateXYZ") return std::make_unique<SeparateXYZNode>(id);
         if (type == "CombineXYZ") return std::make_unique<CombineXYZNode>(id);
         if (type == "VectorMath") {
@@ -1468,7 +1567,13 @@ namespace ShaderNode {
             p[QStringLiteral("assetId")] = QString::fromStdString(v->assetId);
             p[QStringLiteral("srgb")] = v->srgb;
         } else if (dynamic_cast<const SeparateColorNode*>(n)) {
-            p[QStringLiteral("mode")] = QStringLiteral("RGB");
+            const auto* colorNode = static_cast<const SeparateColorNode*>(n);
+            const QString mode = colorNode->mode == SeparateColorNode::Mode::HSV
+                ? QStringLiteral("HSV")
+                : colorNode->mode == SeparateColorNode::Mode::HSL
+                    ? QStringLiteral("HSL")
+                    : QStringLiteral("RGB");
+            p[QStringLiteral("mode")] = mode;
         } else if (const auto* v = dynamic_cast<const MappingNode*>(n)) {
             p[QStringLiteral("scaleX")] = static_cast<double>(v->scaleX);
             p[QStringLiteral("scaleY")] = static_cast<double>(v->scaleY);
@@ -1906,7 +2011,10 @@ namespace ShaderNode {
             if (type == "SeparateColor") {
                 const QJsonValue mode = params.value(QStringLiteral("mode"));
                 if (!mode.isUndefined() &&
-                    (!mode.isString() || mode.toString() != QStringLiteral("RGB"))) {
+                    (!mode.isString() ||
+                     (mode.toString() != QStringLiteral("RGB") &&
+                      mode.toString() != QStringLiteral("HSV") &&
+                      mode.toString() != QStringLiteral("HSL")))) {
                     result.error = "unsupported SeparateColor mode";
                     return result;
                 }
@@ -2469,12 +2577,30 @@ namespace ShaderNode {
                 block += std::format("    float {0}_Val = dot(({1}).rgb, float3(0.2126f, 0.7152f, 0.0722f));\n",
                                      sid, c);
             } else if (dynamic_cast<const SeparateColorNode*>(node)) {
+                const auto* separateColor =
+                    static_cast<const SeparateColorNode*>(node);
                 const std::string c = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
                     "float4(0.0f,0.0f,0.0f,1.0f)");
-                block += std::format("    float {0}_R = ({1}).r;\n", sid, c);
-                block += std::format("    float {0}_G = ({1}).g;\n", sid, c);
-                block += std::format("    float {0}_B = ({1}).b;\n", sid, c);
+                if (separateColor->mode == SeparateColorNode::Mode::RGB) {
+                    block += std::format("    float {0}_R = ({1}).r;\n", sid, c);
+                    block += std::format("    float {0}_G = ({1}).g;\n", sid, c);
+                    block += std::format("    float {0}_B = ({1}).b;\n", sid, c);
+                } else if (separateColor->mode == SeparateColorNode::Mode::HSV) {
+                    block += std::format(
+                        "    float3 {0}_hsv = artMatGraph_rgb2hsv(({1}).rgb);\n",
+                        sid, c);
+                    block += std::format("    float {0}_H = {0}_hsv.x;\n", sid);
+                    block += std::format("    float {0}_S = {0}_hsv.y;\n", sid);
+                    block += std::format("    float {0}_V = {0}_hsv.z;\n", sid);
+                } else {
+                    block += std::format(
+                        "    float3 {0}_hsl = artMatGraph_rgb2hsl(({1}).rgb);\n",
+                        sid, c);
+                    block += std::format("    float {0}_H = {0}_hsl.x;\n", sid);
+                    block += std::format("    float {0}_S = {0}_hsl.y;\n", sid);
+                    block += std::format("    float {0}_L = {0}_hsl.z;\n", sid);
+                }
                 block += std::format("    float {0}_A = ({1}).a;\n", sid, c);
             } else if (dynamic_cast<const SeparateXYZNode*>(node)) {
                 const std::string vector = resolver.valueExpr(

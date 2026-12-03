@@ -383,8 +383,14 @@ namespace ShaderNode {
     // do not rely on implicit Vector4-to-Float casts.
     class SeparateColorNode : public ShaderNodeBase {
     public:
-        SeparateColorNode(const std::string& nodeId);
+        enum class Mode { RGB, HSV, HSL };
+        Mode mode = Mode::RGB;
+        SeparateColorNode(const std::string& nodeId, Mode mode = Mode::RGB);
         std::string generateHLSL() const override;
+
+    private:
+        friend class NodeGraph;
+        void configureOutputs();
     };
 
     // Exposes Vector3 components as typed scalar outputs.
@@ -567,6 +573,10 @@ namespace ShaderNode {
         // removing links to sockets that the new operation does not expose.
         bool setVectorMathOperation(VectorMathNode* node,
                                     VectorMathNode::Op operation);
+        // Changes Separate Color output semantics while preserving positional
+        // output links whose types remain compatible.
+        bool setSeparateColorMode(SeparateColorNode* node,
+                                  SeparateColorNode::Mode mode);
         // Removes the exact link. No-op when absent.
         bool unlink(Pin* from, Pin* to);
         // Removes whatever feeds the given input pin. No-op when free.
