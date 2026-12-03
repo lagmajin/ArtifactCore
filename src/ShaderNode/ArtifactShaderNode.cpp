@@ -2224,8 +2224,14 @@ namespace ShaderNode {
                         std::isfinite(s.b) ? s.b : 0.0f,
                         std::isfinite(s.a) ? s.a : 1.0f});
                 }
-                std::sort(ramp.begin(), ramp.end(),
-                          [](const RampStop& l, const RampStop& r) { return l.p < r.p; });
+                // Preserve authored order for coincident stops. This makes the
+                // exact-boundary winner stable across standard-library sort
+                // implementations and matches the graph's documented tie rule.
+                std::stable_sort(
+                    ramp.begin(), ramp.end(),
+                    [](const RampStop& l, const RampStop& r) {
+                        return l.p < r.p;
+                    });
                 if (ramp.empty()) {
                     block += std::format("    float4 {0}_Color = float4(0.0f,0.0f,0.0f,1.0f);\n", sid);
                     block += std::format("    float {0}_Alpha = 1.0f;\n", sid);
@@ -2242,9 +2248,15 @@ namespace ShaderNode {
                     for (size_t si = 1; si < ramp.size(); ++si) {
                         const auto& p0 = ramp[si - 1];
                         const auto& p1 = ramp[si];
-                        const float span = std::max(p1.p - p0.p, 1e-5f);
+                        const float span = p1.p - p0.p;
                         std::string t;
                         if (n->interp == ColorRampNode::Interp::Constant) {
+                            t = std::format("step({0}, {1}_t)", matFloatLit(p1.p), sid);
+                        } else if (span <= 0.0f) {
+                            // A coincident stop is a discontinuity, not a
+                            // narrow ramp. At the exact position step selects
+                            // this stop; stable ordering lets later authored
+                            // stops at that position win in sequence.
                             t = std::format("step({0}, {1}_t)", matFloatLit(p1.p), sid);
                         } else {
                             t = std::format("saturate(({0}_t - {1}) / {2})",
