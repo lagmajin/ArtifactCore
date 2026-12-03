@@ -695,19 +695,41 @@ namespace ShaderNode {
         std::string stringValue;
     };
 
+    // Backend-neutral value operation identity. The registry descriptor has
+    // static lifetime; schemaVersion versions the operation's meaning and
+    // parameter contract independently from the enclosing program schema.
+    struct MaterialGraphValueOperationDescriptor {
+        const char* operationId = nullptr;
+        const char* semanticId = nullptr;
+        unsigned int schemaVersion = 1u;
+    };
+
+    const MaterialGraphValueOperationDescriptor*
+    findMaterialGraphValueOperationDescriptor(
+        const std::string& operationId, unsigned int schemaVersion);
+    // Returns the highest registered schema version for this operation ID.
+    const MaterialGraphValueOperationDescriptor*
+    findCurrentMaterialGraphValueOperationDescriptor(
+        const std::string& operationId);
+
     // Topologically ordered value operation. `operation` uses the stable node
-    // type identifier also stored in the canonical source graph.
+    // type identifier also stored in the canonical source graph. The semantic
+    // ID and operation schema version make backend dispatch explicit.
     struct MaterialGraphValueNode {
         std::string nodeId;
         std::string operation;
+        std::string operationSemanticId;
+        unsigned int operationSchemaVersion = 1u;
         ArtifactCore::ArtifactArray<MaterialGraphValueInput> inputs;
         ArtifactCore::ArtifactArray<MaterialGraphValueOutput> outputs;
         ArtifactCore::ArtifactArray<MaterialGraphValueParameter> parameters;
     };
 
+    inline constexpr unsigned int MaterialGraphProgramSchemaVersion = 3u;
+
     struct MaterialGraphValueProgram {
-        // Version 2 adds semantic and coordinate-space socket contracts.
-        unsigned int schemaVersion = 2u;
+        // Version 3 adds a versioned backend-neutral value operation registry.
+        unsigned int schemaVersion = MaterialGraphProgramSchemaVersion;
         ArtifactCore::ArtifactArray<MaterialGraphValueNode> nodes;
     };
 
@@ -756,7 +778,7 @@ namespace ShaderNode {
     };
 
     struct MaterialGraphSurfaceProgram {
-        unsigned int schemaVersion = 2u;
+        unsigned int schemaVersion = MaterialGraphProgramSchemaVersion;
         ArtifactCore::ArtifactArray<MaterialGraphSurfaceNode> nodes;
         MaterialGraphSurfaceOutput output;
     };

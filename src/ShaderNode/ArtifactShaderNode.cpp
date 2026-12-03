@@ -31,6 +31,77 @@ namespace Artifact {
 namespace ShaderNode {
 
     namespace {
+    constexpr MaterialGraphValueOperationDescriptor
+        kMaterialGraphValueOperations[] = {
+            {"Value", "artifact.value.constant.scalar", 1u},
+            {"RGB", "artifact.value.constant.color", 1u},
+            {"TexCoord", "artifact.value.geometry.texture_coordinates", 1u},
+            {"ImageTexture", "artifact.value.texture.image_2d", 1u},
+            {"Noise", "artifact.value.texture.noise", 1u},
+            {"Voronoi", "artifact.value.texture.voronoi", 1u},
+            {"Checker", "artifact.value.texture.checker", 1u},
+            {"Gradient", "artifact.value.texture.gradient", 1u},
+            {"Math", "artifact.value.math.scalar", 1u},
+            {"MixRGB", "artifact.value.color.mix", 1u},
+            {"ColorRamp", "artifact.value.color.ramp", 1u},
+            {"Geometry", "artifact.value.geometry.attributes", 1u},
+            {"Fresnel", "artifact.value.lighting.fresnel", 1u},
+            {"LayerWeight", "artifact.value.lighting.layer_weight", 1u},
+            {"Blackbody", "artifact.value.color.blackbody", 1u},
+            {"NormalMap", "artifact.value.normal.map", 1u},
+            {"Bump", "artifact.value.normal.bump", 1u},
+            {"Invert", "artifact.value.color.invert", 1u},
+            {"Gamma", "artifact.value.color.gamma", 1u},
+            {"HueSatVal", "artifact.value.color.hue_sat_value", 1u},
+            {"Luminance", "artifact.value.color.luminance", 1u},
+            {"SeparateColor", "artifact.value.color.separate", 1u},
+            {"CombineColor", "artifact.value.color.combine", 1u},
+            {"SeparateXYZ", "artifact.value.vector3.separate_xyz", 1u},
+            {"CombineXYZ", "artifact.value.vector3.combine_xyz", 1u},
+            {"VectorMath", "artifact.value.vector3.math", 1u},
+            {"Vector3Scale", "artifact.value.vector3.scale", 1u},
+            {"Vector3Dot", "artifact.value.vector3.dot", 1u},
+            {"Vector3Cross", "artifact.value.vector3.cross", 1u},
+            {"Vector3Distance", "artifact.value.vector3.distance", 1u},
+            {"Vector3Length", "artifact.value.vector3.length", 1u},
+            {"Vector3Normalize", "artifact.value.vector3.normalize", 1u},
+            {"Mapping3D", "artifact.value.vector3.mapping", 1u},
+            {"Mapping", "artifact.value.vector2.mapping", 1u},
+            {"MapRange", "artifact.value.math.map_range", 1u},
+            {"Clamp", "artifact.value.math.clamp", 1u},
+            {"LegacyColor", "artifact.value.legacy.color", 1u},
+            {"LegacyAdd", "artifact.value.legacy.scalar_add", 1u},
+        };
+    }
+
+    const MaterialGraphValueOperationDescriptor*
+    findMaterialGraphValueOperationDescriptor(
+        const std::string& operationId, unsigned int schemaVersion) {
+        for (const auto& descriptor : kMaterialGraphValueOperations) {
+            if (descriptor.operationId &&
+                operationId == descriptor.operationId &&
+                schemaVersion == descriptor.schemaVersion) {
+                return &descriptor;
+            }
+        }
+        return nullptr;
+    }
+
+    const MaterialGraphValueOperationDescriptor*
+    findCurrentMaterialGraphValueOperationDescriptor(
+        const std::string& operationId) {
+        const MaterialGraphValueOperationDescriptor* current = nullptr;
+        for (const auto& descriptor : kMaterialGraphValueOperations) {
+            if (descriptor.operationId &&
+                operationId == descriptor.operationId &&
+                (!current || descriptor.schemaVersion > current->schemaVersion)) {
+                current = &descriptor;
+            }
+        }
+        return current;
+    }
+
+    namespace {
     std::string matFloatLit(float v);
     }
 
@@ -2048,27 +2119,6 @@ namespace ShaderNode {
         return true;
     }
 
-    bool matIsRegisteredValueOperation(std::string_view operation) {
-        // Keep this list aligned with matNodeTypeName; closures and graph
-        // outputs are represented by the surface/output records instead.
-        static constexpr std::string_view operations[] = {
-            "Value", "RGB", "TexCoord", "ImageTexture", "Noise",
-            "Voronoi", "Checker", "Gradient", "Math", "MixRGB",
-            "ColorRamp", "Geometry", "Fresnel", "LayerWeight", "Blackbody",
-            "NormalMap", "Bump", "Invert", "Gamma", "HueSatVal",
-            "Luminance", "SeparateColor", "CombineColor", "SeparateXYZ",
-            "CombineXYZ", "VectorMath", "Vector3Scale", "Vector3Dot",
-            "Vector3Cross", "Vector3Distance", "Vector3Length",
-            "Vector3Normalize", "Mapping3D", "Mapping", "MapRange", "Clamp",
-            "LegacyColor", "LegacyAdd"};
-        for (const std::string_view registered : operations) {
-            if (registered == operation) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     std::unique_ptr<ShaderNodeBase> matCreateNode(const std::string& type,
                                                   const std::string& id,
                                                   const QJsonObject& params) {
@@ -3102,6 +3152,11 @@ namespace ShaderNode {
             if (operation.empty()) {
                 return fail("material graph value node has no stable operation identifier");
             }
+            const auto* operationDescriptor =
+                findCurrentMaterialGraphValueOperationDescriptor(operation);
+            if (!operationDescriptor) {
+                return fail("material graph value node has no registered operation contract");
+            }
             if (result.valueProgram.nodes.size() >= kNoValueNode) {
                 return fail("value program exceeds its node-index limit");
             }
@@ -3109,6 +3164,8 @@ namespace ShaderNode {
             MaterialGraphValueNode valueNode;
             valueNode.nodeId = node->id;
             valueNode.operation = operation;
+            valueNode.operationSemanticId = operationDescriptor->semanticId;
+            valueNode.operationSchemaVersion = operationDescriptor->schemaVersion;
             valueNode.inputs.reserve(node->inputs.size());
             for (const auto& inputPin : node->inputs) {
                 if (!inputPin) {
@@ -3680,6 +3737,10 @@ namespace ShaderNode {
                 QString::fromStdString(node.nodeId);
             nodeObject[QStringLiteral("operation")] =
                 QString::fromStdString(node.operation);
+            nodeObject[QStringLiteral("operationSemanticId")] =
+                QString::fromStdString(node.operationSemanticId);
+            nodeObject[QStringLiteral("operationSchemaVersion")] =
+                static_cast<int>(node.operationSchemaVersion);
             QJsonArray inputArray;
             for (const auto& input : node.inputs) {
                 inputArray.append(valueInputJson(input));
@@ -3774,7 +3835,8 @@ namespace ShaderNode {
         QJsonObject typedProgramObject;
         typedProgramObject[QStringLiteral("schemaId")] =
             QStringLiteral("artifact.material-program");
-        typedProgramObject[QStringLiteral("schemaVersion")] = 2;
+        typedProgramObject[QStringLiteral("schemaVersion")] =
+            static_cast<int>(MaterialGraphProgramSchemaVersion);
         typedProgramObject[QStringLiteral("valueProgram")] =
             valueProgramObject;
         typedProgramObject[QStringLiteral("surfaceProgram")] =
@@ -5513,7 +5575,9 @@ namespace ShaderNode {
             root.value(QStringLiteral("schemaVersion")));
         if (root.value(QStringLiteral("schemaId")).toString() !=
                 QStringLiteral("artifact.material-program") ||
-            (typedSchemaVersion != 1 && typedSchemaVersion != 2)) {
+            (typedSchemaVersion != 1 && typedSchemaVersion != 2 &&
+             typedSchemaVersion != static_cast<int>(
+                 MaterialGraphProgramSchemaVersion))) {
             fail("unsupported typed material program schema");
             return result;
         }
@@ -6089,9 +6153,45 @@ namespace ShaderNode {
             MaterialGraphValueNode node;
             node.nodeId = nodeIdValue.toString().toStdString();
             node.operation = operationValue.toString().toStdString();
-            if (!matIsRegisteredValueOperation(node.operation)) {
+            const auto* currentOperationDescriptor =
+                findCurrentMaterialGraphValueOperationDescriptor(node.operation);
+            if (!currentOperationDescriptor) {
                 fail("typed value program operation identifier is unknown or is not a value operation");
                 return result;
+            }
+            if (typedSchemaVersion >= 3) {
+                const QJsonValue semanticIdValue = nodeObject.value(
+                    QStringLiteral("operationSemanticId"));
+                const int operationSchemaVersion = parseSchemaVersion(
+                    nodeObject.value(QStringLiteral("operationSchemaVersion")));
+                const auto* operationDescriptor = operationSchemaVersion > 0
+                    ? findMaterialGraphValueOperationDescriptor(
+                          node.operation,
+                          static_cast<unsigned int>(operationSchemaVersion))
+                    : nullptr;
+                if (!semanticIdValue.isString() ||
+                    !operationDescriptor ||
+                    semanticIdValue.toString().toStdString() !=
+                        operationDescriptor->semanticId ||
+                    operationSchemaVersion <= 0) {
+                    fail("typed value operation identity or schema version is unsupported");
+                    return result;
+                }
+                node.operationSemanticId =
+                    semanticIdValue.toString().toStdString();
+                node.operationSchemaVersion =
+                    static_cast<unsigned int>(operationSchemaVersion);
+            } else {
+                const auto* legacyOperationDescriptor =
+                    findMaterialGraphValueOperationDescriptor(node.operation, 1u);
+                if (!legacyOperationDescriptor) {
+                    fail("typed legacy value operation has no version-1 contract");
+                    return result;
+                }
+                node.operationSemanticId =
+                    legacyOperationDescriptor->semanticId;
+                node.operationSchemaVersion =
+                    legacyOperationDescriptor->schemaVersion;
             }
             if (!uniqueNodeIds.tryEmplace(node.nodeId, true).second) {
                 fail("typed material program has duplicate node IDs");
