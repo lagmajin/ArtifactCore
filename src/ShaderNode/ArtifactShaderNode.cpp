@@ -1762,6 +1762,25 @@ namespace ShaderNode {
             traversal.removeLast();
         }
 
+        ArtifactCore::NamedVector<std::pair<std::string, const ShaderNodeBase*>>
+            loweredIdentifiers{ArtifactCore::ContainerName{"ShaderGraphLoweredIdentifiers"}};
+        loweredIdentifiers.reserve(order.size());
+        for (const ShaderNodeBase* node : order) {
+            loweredIdentifiers.push_back({sanitizeShaderId(node->id), node});
+        }
+        std::sort(loweredIdentifiers.begin(), loweredIdentifiers.end(),
+                  [](const auto& left, const auto& right) {
+                      if (left.first != right.first) {
+                          return left.first < right.first;
+                      }
+                      return left.second->id < right.second->id;
+                  });
+        for (std::size_t index = 1; index < loweredIdentifiers.size(); ++index) {
+            if (loweredIdentifiers[index - 1].first == loweredIdentifiers[index].first) {
+                return fail("node identifiers collide after shader sanitization");
+            }
+        }
+
         MatResolver resolver{this, &inputSources};
         struct SurfaceClosure {
             const ShaderNodeBase* node = nullptr;
