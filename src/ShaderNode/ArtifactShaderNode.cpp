@@ -2547,6 +2547,8 @@ namespace ShaderNode {
             result.surfaceProgram = {};
             result.valueProgramJson.clear();
             result.surfaceProgramJson.clear();
+            result.typedProgramJson.clear();
+            result.typedProgramHashHex.clear();
             result.helperHlsl.clear();
             result.textureResourceCount = 0u;
             result.textureResources = {};
@@ -3450,6 +3452,30 @@ namespace ShaderNode {
         result.surfaceProgramJson = std::string(
             surfaceProgramBytes.constData(),
             static_cast<std::size_t>(surfaceProgramBytes.size()));
+
+        QJsonObject typedSurfaceObject = surfaceProgramObject;
+        typedSurfaceObject.remove(QStringLiteral("sourceGraph"));
+        typedSurfaceObject.remove(QStringLiteral("valueProgram"));
+        QJsonObject typedProgramObject;
+        typedProgramObject[QStringLiteral("schemaId")] =
+            QStringLiteral("artifact.material-program");
+        typedProgramObject[QStringLiteral("schemaVersion")] = 1;
+        typedProgramObject[QStringLiteral("valueProgram")] =
+            valueProgramObject;
+        typedProgramObject[QStringLiteral("surfaceProgram")] =
+            typedSurfaceObject;
+        const QByteArray typedProgramBytes =
+            QJsonDocument(typedProgramObject).toJson(QJsonDocument::Compact);
+        result.typedProgramJson = std::string(
+            typedProgramBytes.constData(),
+            static_cast<std::size_t>(typedProgramBytes.size()));
+        std::uint64_t typedProgramHash = 14695981039346656037ULL;
+        for (const unsigned char byte : result.typedProgramJson) {
+            typedProgramHash ^= byte;
+            typedProgramHash *= 1099511628211ULL;
+        }
+        result.typedProgramHashHex =
+            std::format("{:016x}", typedProgramHash);
 
         std::string block = "    // Material graph auto-generated block\n";
         // World-normal override channel. Declared up front so any node can

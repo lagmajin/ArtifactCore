@@ -731,6 +731,10 @@ namespace ShaderNode {
         MaterialGraphSurfaceProgram surfaceProgram;
         std::string valueProgramJson;
         std::string surfaceProgramJson;
+        // Backend-neutral typed payload without editor/source graph data.
+        std::string typedProgramJson;
+        // 64-bit FNV-1a over typedProgramJson; this fingerprints the IR bytes.
+        std::string typedProgramHashHex;
         // Body statements. Splice inside the closure evaluator after samples.
         std::string blockHlsl;
         std::string hashHex;
