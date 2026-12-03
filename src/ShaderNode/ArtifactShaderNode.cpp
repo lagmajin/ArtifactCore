@@ -20,6 +20,7 @@ module Artifact.ShaderNode.Core;
 
 import Core.ArtifactString;
 import Container.NamedVector;
+import Core.ArtifactHashMap;
 
 namespace Artifact {
 namespace ShaderNode {
@@ -776,8 +777,12 @@ namespace ShaderNode {
         return fallback;
     }
 
+    using MaterialGraphInputSources =
+        ArtifactCore::ArtifactHashMap<const Pin*, const Pin*>;
+
     struct MatResolver {
         const NodeGraph* graph = nullptr;
+        const MaterialGraphInputSources* inputSources = nullptr;
         const Pin* inputPinFor(const ShaderNodeBase* node,
                                const std::string& inputName) const {
             for (const auto& input : node->inputs) {
@@ -795,14 +800,24 @@ namespace ShaderNode {
                 if (inPin->name != inputName) {
                     continue;
                 }
-                // links is a public member, so the resolver can scan it
-                // directly without friendship.
-                for (const auto& l : graph->links) {
-                    if (l->toPin == inPin.get()) {
+                if (inputSources) {
+                    const auto source = inputSources->find(inPin.get());
+                    if (source != inputSources->end()) {
                         if (outFromType) {
-                            *outFromType = l->fromPin->type;
+                            *outFromType = source->second->type;
                         }
-                        return {l->fromPin->owner, l->fromPin};
+                        return {source->second->owner, source->second};
+                    }
+                    return {nullptr, nullptr};
+                }
+                // Fallback for callers that do not provide the compile-time
+                // input index.
+                for (const auto& link : graph->links) {
+                    if (link && link->toPin == inPin.get() && link->fromPin) {
+                        if (outFromType) {
+                            *outFromType = link->fromPin->type;
+                        }
+                        return {link->fromPin->owner, link->fromPin};
                     }
                 }
                 return {nullptr, nullptr};
@@ -1620,46 +1635,107 @@ namespace ShaderNode {
             return fail("no Material Output node");
         }
 
-        // Depth-first topological order from the output over all links.
-        std::vector<ShaderNodeBase*> order;
-        std::vector<ShaderNodeBase*> tempStack;
-        std::vector<ShaderNodeBase*> done;
-        bool hasCycle = false;
-        const auto contains = [](const std::vector<ShaderNodeBase*>& v,
-                                 const ShaderNodeBase* n) {
-            for (const auto* e : v) {
-                if (e == n) {
-                    return true;
-                }
+        // Index graph-owned nodes and input links once. Compilation is a cold
+        // path, but walking every link for every node makes deep chains
+        // quadratic and recursive traversal can exhaust the C++ call stack.
+        ArtifactCore::ArtifactHashMap<const ShaderNodeBase*, std::uint8_t>
+            visitState;
+        visitState.reserve(nodes.size());
+        for (const auto& node : nodes) {
+            if (node) {
+                visitState.tryEmplace(node.get(), std::uint8_t{0});
             }
-            return false;
-        };
-        std::function<void(ShaderNodeBase*)> visit =
-            [&](ShaderNodeBase* n) {
-                if (!n || contains(done, n) || hasCycle) {
-                    return;
-                }
-                if (contains(tempStack, n)) {
-                    hasCycle = true;
-                    return;
-                }
-                tempStack.push_back(n);
-                for (const auto& inPin : n->inputs) {
-                    const Pin* src = getConnectedInput(inPin.get());
-                    if (src && src->owner) {
-                        visit(src->owner);
-                    }
-                }
-                tempStack.pop_back();
-                done.push_back(n);
-                order.push_back(n);
-            };
-        visit(root);
-        if (hasCycle) {
-            return fail("cycle detected");
         }
 
-        MatResolver resolver{this};
+        MaterialGraphInputSources inputSources;
+        inputSources.reserve(links.size());
+        const auto ownsPin = [](const auto& pins, const Pin* candidate) {
+            return std::any_of(pins.begin(), pins.end(),
+                               [candidate](const auto& pin) {
+                                 return pin && pin.get() == candidate;
+                               });
+        };
+        for (const auto& link : links) {
+            if (!link || !link->fromPin || !link->toPin ||
+                !link->fromPin->owner || !link->toPin->owner) {
+                return fail("invalid graph link endpoint");
+            }
+            const Pin* source = link->fromPin;
+            const Pin* target = link->toPin;
+            if (source->isInput || !target->isInput) {
+                return fail("invalid graph link direction");
+            }
+            if (source->type != target->type) {
+                return fail("incompatible graph link types");
+            }
+            if (!visitState.contains(source->owner) ||
+                !visitState.contains(target->owner) ||
+                !ownsPin(source->owner->outputs, source) ||
+                !ownsPin(target->owner->inputs, target)) {
+                return fail("graph link references a foreign pin");
+            }
+            if (!inputSources.tryEmplace(target, source).second) {
+                return fail("multiple links target one input");
+            }
+        }
+
+        // Iterative depth-first topological order from the active output.
+        std::vector<ShaderNodeBase*> order;
+        struct VisitFrame {
+            ShaderNodeBase* node = nullptr;
+            std::size_t nextInput = 0u;
+        };
+        const std::size_t reachableUpperBound =
+            std::min(nodes.size(), inputSources.size() + 1u);
+        order.reserve(reachableUpperBound);
+        ArtifactCore::NamedVector<VisitFrame> traversal;
+        traversal.reserve(reachableUpperBound);
+        auto rootState = visitState.find(root);
+        if (rootState == visitState.end()) {
+            return fail("Material Output node is not owned by this graph");
+        }
+        rootState->second = 1u;
+        traversal.push_back(VisitFrame{root, 0u});
+        while (!traversal.isEmpty()) {
+            VisitFrame* frame = traversal.back();
+            if (!frame || !frame->node) {
+                return fail("invalid graph traversal state");
+            }
+            if (frame->nextInput < frame->node->inputs.size()) {
+                const Pin* input =
+                    frame->node->inputs[frame->nextInput++].get();
+                if (!input) {
+                    return fail("null graph input pin");
+                }
+                const auto source = inputSources.find(input);
+                if (source == inputSources.end()) {
+                    continue;
+                }
+                ShaderNodeBase* dependency = source->second->owner;
+                auto dependencyState = visitState.find(dependency);
+                if (dependencyState == visitState.end()) {
+                    return fail("graph link references a foreign node");
+                }
+                if (dependencyState->second == 1u) {
+                    return fail("cycle detected");
+                }
+                if (dependencyState->second == 2u) {
+                    continue;
+                }
+                dependencyState->second = 1u;
+                traversal.push_back(VisitFrame{dependency, 0u});
+                continue;
+            }
+            const auto nodeState = visitState.find(frame->node);
+            if (nodeState == visitState.end()) {
+                return fail("graph node is not owned by this graph");
+            }
+            nodeState->second = 2u;
+            order.push_back(frame->node);
+            traversal.removeLast();
+        }
+
+        MatResolver resolver{this, &inputSources};
         struct SurfaceClosure {
             const ShaderNodeBase* node = nullptr;
             std::string weightVariable;
