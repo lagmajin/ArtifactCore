@@ -239,6 +239,24 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    // Blender Gradient Texture modes over an explicit Vector3 input.
+    class GradientTextureNode : public ShaderNodeBase {
+    public:
+        enum class Type : int {
+            Linear = 0,
+            Quadratic = 1,
+            Easing = 2,
+            Diagonal = 3,
+            Radial = 4,
+            QuadraticSphere = 5,
+            Spherical = 6
+        };
+
+        Type gradientType = Type::Linear;
+        GradientTextureNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
     // Blender Mix (legacy MixRGB): result = lerp(C1, blend(C1,C2), Fac).
     class MixRGBNode : public ShaderNodeBase {
     public:

@@ -273,6 +273,14 @@ namespace ShaderNode {
         inputs[3]->hasDefaultValue = true;
     }
 
+    GradientTextureNode::GradientTextureNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Gradient Texture";
+        addInput("Vector", PinType::Vector3);
+        addOutput("Color", PinType::Vector4);
+        addOutput("Fac", PinType::Float);
+    }
+
     MixRGBNode::MixRGBNode(const std::string& nodeId, Blend b) {
         id = nodeId;
         name = "Mix";
@@ -863,6 +871,10 @@ namespace ShaderNode {
 
     std::string CheckerTextureNode::generateHLSL() const {
         return std::format("// Checker Texture node {} (material-graph only)\n", id);
+    }
+
+    std::string GradientTextureNode::generateHLSL() const {
+        return std::format("// Gradient Texture node {} (material-graph only)\n", id);
     }
 
     std::string MixRGBNode::generateHLSL() const {
@@ -1564,6 +1576,7 @@ namespace ShaderNode {
         if (dynamic_cast<const NoiseTextureNode*>(n)) return "Noise";
         if (dynamic_cast<const VoronoiTextureNode*>(n)) return "Voronoi";
         if (dynamic_cast<const CheckerTextureNode*>(n)) return "Checker";
+        if (dynamic_cast<const GradientTextureNode*>(n)) return "Gradient";
         if (dynamic_cast<const MathNode*>(n)) return "Math";
         if (dynamic_cast<const MixRGBNode*>(n)) return "MixRGB";
         if (dynamic_cast<const ColorRampNode*>(n)) return "ColorRamp";
@@ -1614,6 +1627,7 @@ namespace ShaderNode {
         if (type == "Noise") return std::make_unique<NoiseTextureNode>(id);
         if (type == "Voronoi") return std::make_unique<VoronoiTextureNode>(id);
         if (type == "Checker") return std::make_unique<CheckerTextureNode>(id);
+        if (type == "Gradient") return std::make_unique<GradientTextureNode>(id);
         if (type == "Math") return std::make_unique<MathNode>(id);
         if (type == "MixRGB") return std::make_unique<MixRGBNode>(id);
         if (type == "ColorRamp") return std::make_unique<ColorRampNode>(id);
@@ -1719,6 +1733,8 @@ namespace ShaderNode {
             p[QStringLiteral("slot")] = static_cast<int>(v->slot);
             p[QStringLiteral("assetId")] = QString::fromStdString(v->assetId);
             p[QStringLiteral("srgb")] = v->srgb;
+        } else if (const auto* v = dynamic_cast<const GradientTextureNode*>(n)) {
+            p[QStringLiteral("gradientType")] = static_cast<int>(v->gradientType);
         } else if (dynamic_cast<const SeparateColorNode*>(n)) {
             const auto* colorNode = static_cast<const SeparateColorNode*>(n);
             const QString mode = colorNode->mode == SeparateColorNode::Mode::HSV
@@ -1825,6 +1841,10 @@ namespace ShaderNode {
             v->slot = static_cast<ImageTextureNode::Slot>(slot);
             v->assetId = p.value(QStringLiteral("assetId")).toString().toStdString();
             v->srgb = p.value(QStringLiteral("srgb")).toBool(true);
+        } else if (auto* v = dynamic_cast<GradientTextureNode*>(n)) {
+            const int gradientType = std::clamp(
+                p.value(QStringLiteral("gradientType")).toInt(0), 0, 6);
+            v->gradientType = static_cast<GradientTextureNode::Type>(gradientType);
         } else if (auto* v = dynamic_cast<MappingNode*>(n)) {
             v->scaleX = static_cast<float>(matFiniteDouble(p, "scaleX", v->scaleX));
             v->scaleY = static_cast<float>(matFiniteDouble(p, "scaleY", v->scaleY));
@@ -2116,6 +2136,9 @@ namespace ShaderNode {
                 return result;
             }
             if (type == "ImageTexture" && !validateEnum("slot", 0, 5)) {
+                return result;
+            }
+            if (type == "Gradient" && !validateEnum("gradientType", 0, 6)) {
                 return result;
             }
             if (type == "NormalMap" &&
@@ -3315,6 +3338,50 @@ namespace ShaderNode {
                 block += std::format(
                     "    float4 {0}_Color = {0}_Fac == 1.0f ? ({1}) : ({2});\n",
                     sid, color1, color2);
+            } else if (const auto* n = dynamic_cast<const GradientTextureNode*>(node)) {
+                const std::string vec = resolver.valueExpr(
+                    node, "Vector", PinType::Vector3, "float3(In.UV, 0.0f)");
+                block += std::format("    float3 {0}_vector = ({1});\n", sid, vec);
+                switch (n->gradientType) {
+                    case GradientTextureNode::Type::Linear:
+                        block += std::format("    float {0}_Fac = {0}_vector.x;\n", sid);
+                        break;
+                    case GradientTextureNode::Type::Quadratic:
+                        block += std::format(
+                            "    float {0}_Fac = {0}_vector.x * {0}_vector.x;\n", sid);
+                        break;
+                    case GradientTextureNode::Type::Easing:
+                        block += std::format("    float {0}_x = saturate({0}_vector.x);\n", sid);
+                        block += std::format(
+                            "    float {0}_Fac = {0}_x * {0}_x * (3.0f - 2.0f * {0}_x);\n",
+                            sid);
+                        break;
+                    case GradientTextureNode::Type::Diagonal:
+                        block += std::format(
+                            "    float {0}_Fac = saturate(({0}_vector.x + {0}_vector.y) * 0.5f);\n",
+                            sid);
+                        break;
+                    case GradientTextureNode::Type::Radial:
+                        block += std::format(
+                            "    float {0}_Fac = atan2({0}_vector.y, {0}_vector.x) / 6.2831853071795864769f + 0.5f;\n",
+                            sid);
+                        break;
+                    case GradientTextureNode::Type::QuadraticSphere:
+                        block += std::format(
+                            "    float {0}_radius = max(0.999999f - length({0}_vector), 0.0f);\n",
+                            sid);
+                        block += std::format(
+                            "    float {0}_Fac = {0}_radius * {0}_radius;\n", sid);
+                        break;
+                    case GradientTextureNode::Type::Spherical:
+                        block += std::format(
+                            "    float {0}_Fac = max(0.999999f - length({0}_vector), 0.0f);\n",
+                            sid);
+                        break;
+                }
+                block += std::format(
+                    "    float4 {0}_Color = float4({0}_Fac, {0}_Fac, {0}_Fac, 1.0f);\n",
+                    sid);
             } else if (const auto* n = dynamic_cast<const MixRGBNode*>(node)) {
                 const std::string f = resolver.valueExpr(
                     node, "Fac", PinType::Float, "0.5f");
