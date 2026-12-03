@@ -301,6 +301,13 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    // Blender Glass BSDF, lowered through the raster environment-transmission path.
+    class GlassBSDFNode : public ShaderNodeBase {
+    public:
+        GlassBSDFNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
     class EmissionNode : public ShaderNodeBase {
     public:
         EmissionNode(const std::string& nodeId);

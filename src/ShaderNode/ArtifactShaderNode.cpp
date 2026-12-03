@@ -301,6 +301,27 @@ namespace ShaderNode {
         addOutput("BSDF", PinType::Shader);
     }
 
+    GlassBSDFNode::GlassBSDFNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Glass BSDF";
+        addInput("Color", PinType::Vector4);
+        addInput("Roughness", PinType::Float);
+        addInput("IOR", PinType::Float);
+        addInput("Normal", PinType::Vector3);
+        addInput("Normal UV", PinType::Vector2);
+        addOutput("BSDF", PinType::Shader);
+
+        inputs[0]->defaultValue[0] = 1.0f;
+        inputs[0]->defaultValue[1] = 1.0f;
+        inputs[0]->defaultValue[2] = 1.0f;
+        inputs[0]->defaultValue[3] = 1.0f;
+        inputs[0]->hasDefaultValue = true;
+        inputs[1]->defaultValue[0] = 0.0f;
+        inputs[1]->hasDefaultValue = true;
+        inputs[2]->defaultValue[0] = 1.5f;
+        inputs[2]->hasDefaultValue = true;
+    }
+
     EmissionNode::EmissionNode(const std::string& nodeId) {
         id = nodeId;
         name = "Emission";
@@ -505,6 +526,10 @@ namespace ShaderNode {
 
     std::string GlossyBSDFNode::generateHLSL() const {
         return std::format("// Glossy BSDF node {} (material-graph only)\n", id);
+    }
+
+    std::string GlassBSDFNode::generateHLSL() const {
+        return std::format("// Glass BSDF node {} (material-graph only)\n", id);
     }
 
     std::string EmissionNode::generateHLSL() const {
@@ -942,6 +967,7 @@ namespace ShaderNode {
         if (dynamic_cast<const PrincipledBSDFNode*>(n)) return "Principled";
         if (dynamic_cast<const DiffuseBSDFNode*>(n)) return "DiffuseBSDF";
         if (dynamic_cast<const GlossyBSDFNode*>(n)) return "GlossyBSDF";
+        if (dynamic_cast<const GlassBSDFNode*>(n)) return "GlassBSDF";
         if (dynamic_cast<const EmissionNode*>(n)) return "Emission";
         if (dynamic_cast<const MixShaderNode*>(n)) return "MixShader";
         if (dynamic_cast<const GeometryNode*>(n)) return "Geometry";
@@ -981,6 +1007,7 @@ namespace ShaderNode {
         if (type == "Principled") return std::make_unique<PrincipledBSDFNode>(id);
         if (type == "DiffuseBSDF") return std::make_unique<DiffuseBSDFNode>(id);
         if (type == "GlossyBSDF") return std::make_unique<GlossyBSDFNode>(id);
+        if (type == "GlassBSDF") return std::make_unique<GlassBSDFNode>(id);
         if (type == "Emission") return std::make_unique<EmissionNode>(id);
         if (type == "MixShader") return std::make_unique<MixShaderNode>(id);
         if (type == "Geometry") return std::make_unique<GeometryNode>(id);
@@ -1744,7 +1771,8 @@ namespace ShaderNode {
         for (const ShaderNodeBase* node : order) {
             if (dynamic_cast<const PrincipledBSDFNode*>(node) ||
                 dynamic_cast<const DiffuseBSDFNode*>(node) ||
-                dynamic_cast<const GlossyBSDFNode*>(node)) {
+                dynamic_cast<const GlossyBSDFNode*>(node) ||
+                dynamic_cast<const GlassBSDFNode*>(node)) {
                 surfaceClosures.push_back({
                     node, "artGraphWeight_" + sanitizeShaderId(node->id)});
             } else if (dynamic_cast<const EmissionNode*>(node)) {
@@ -1759,6 +1787,7 @@ namespace ShaderNode {
                     return (dynamic_cast<const PrincipledBSDFNode*>(node) ||
                             dynamic_cast<const DiffuseBSDFNode*>(node) ||
                             dynamic_cast<const GlossyBSDFNode*>(node) ||
+                            dynamic_cast<const GlassBSDFNode*>(node) ||
                             dynamic_cast<const EmissionNode*>(node) ||
                             dynamic_cast<const MixShaderNode*>(node)) &&
                            ("artGraphWeight_" + sanitizeShaderId(node->id)) ==
@@ -1774,6 +1803,7 @@ namespace ShaderNode {
                    dynamic_cast<const PrincipledBSDFNode*>(node) ||
                    dynamic_cast<const DiffuseBSDFNode*>(node) ||
                    dynamic_cast<const GlossyBSDFNode*>(node) ||
+                   dynamic_cast<const GlassBSDFNode*>(node) ||
                    dynamic_cast<const EmissionNode*>(node) ||
                    dynamic_cast<const MixShaderNode*>(node);
         };
@@ -1823,6 +1853,7 @@ namespace ShaderNode {
             if (dynamic_cast<const PrincipledBSDFNode*>(node) ||
                 dynamic_cast<const DiffuseBSDFNode*>(node) ||
                 dynamic_cast<const GlossyBSDFNode*>(node) ||
+                dynamic_cast<const GlassBSDFNode*>(node) ||
                 dynamic_cast<const EmissionNode*>(node) ||
                 dynamic_cast<const MixShaderNode*>(node)) {
                 block += std::format("    float {0} = 0.0f;\n",
@@ -2500,6 +2531,22 @@ namespace ShaderNode {
                 block += std::format("    float {0}_Rotation = frac({1}) * 6.28318530718f;\n",
                                      sid, rotation);
                 block += std::format("    float3 {0}_Normal = {1};\n", sid, normal);
+            } else if (dynamic_cast<const GlassBSDFNode*>(node)) {
+                const std::string color = resolver.valueExpr(
+                    node, "Color", PinType::Vector4,
+                    "float4(1.0f,1.0f,1.0f,1.0f)");
+                const std::string roughness = resolver.valueExpr(
+                    node, "Roughness", PinType::Float, "0.0f");
+                const std::string ior = resolver.valueExpr(
+                    node, "IOR", PinType::Float, "1.5f");
+                const std::string normal = resolver.valueExpr(
+                    node, "Normal", PinType::Vector3, "normalSample");
+                block += std::format("    float4 {0}_Color = {1};\n", sid, color);
+                block += std::format("    float {0}_Roughness = saturate({1});\n",
+                                     sid, roughness);
+                block += std::format("    float {0}_IOR = clamp({1}, 1.0f, 3.0f);\n",
+                                     sid, ior);
+                block += std::format("    float3 {0}_Normal = {1};\n", sid, normal);
             } else if (dynamic_cast<const EmissionNode*>(node)) {
                 const std::string color = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
@@ -2781,6 +2828,37 @@ namespace ShaderNode {
                             glossyId);
                         block += "        graphDiffuseOnly = false;\n";
                         block += "        graphGlossyOnly = true;\n";
+                        block += "        graphPbrWeight = 1.0f;\n";
+                    } else if (const auto* glass =
+                                   dynamic_cast<const GlassBSDFNode*>(closure.node)) {
+                        const std::string glassId = sanitizeShaderId(glass->id);
+                        block += std::format(
+                            "        graphBaseColor = float4({0}_Color.rgb, 1.0f);\n",
+                            glassId);
+                        block += "        graphMetallic = 0.0f;\n";
+                        block += std::format(
+                            "        graphRoughness = {0}_Roughness;\n", glassId);
+                        block += "        graphEmission = float3(0.0f,0.0f,0.0f);\n";
+                        block += "        graphAlpha = 1.0f;\n";
+                        block += std::format(
+                            "        graphNormalSample = {0}_Normal;\n", glassId);
+                        appendGraphNormalBinding(glass);
+                        block += "        graphOcclusion = 1.0f;\n";
+                        block += std::format(
+                            "        graphPrincipledFactors = float4(0.5f,{0}_IOR,1.0f,0.0f);\n",
+                            glassId);
+                        block += "        graphTransmissionMode = float4(0.0f,0.0f,0.0f,0.0f);\n";
+                        block += "        graphClearcoatFactors = float4(0.0f,0.0f,1.0f,0.0f);\n";
+                        block += "        graphClearcoatTintFactors = float4(1.0f,1.0f,1.0f,0.0f);\n";
+                        block += "        graphSheenFactors = float4(0.0f,0.0f,0.0f,0.0f);\n";
+                        block += "        graphSubsurfaceFactors = float4(0.0f,1.0f,1.0f,1.0f);\n";
+                        block += "        graphSubsurfaceRadius = float4(1.0f,1.0f,1.0f,1.0f);\n";
+                        block += "        graphSubsurfaceScatteringFactors = float4(0.0f,0.0f,0.0f,0.0f);\n";
+                        block += "        graphSpecularTintFactors = float4(1.0f,1.0f,1.0f,0.0f);\n";
+                        block += "        graphThinFilmFactors = float4(0.0f,1.0f,0.0f,0.0f);\n";
+                        block += "        graphAnisotropyFactors = float4(0.0f,0.0f,0.0f,0.0f);\n";
+                        block += "        graphDiffuseOnly = false;\n";
+                        block += "        graphGlossyOnly = false;\n";
                         block += "        graphPbrWeight = 1.0f;\n";
                     } else if (const auto* emission =
                                    dynamic_cast<const EmissionNode*>(closure.node)) {
