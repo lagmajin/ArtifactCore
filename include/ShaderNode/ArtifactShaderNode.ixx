@@ -32,6 +32,8 @@ module;
 #include <random>
 export module Artifact.ShaderNode.Core;
 
+import Core.ArtifactArray;
+
 export namespace Artifact {
 namespace ShaderNode {
 
@@ -41,8 +43,8 @@ namespace ShaderNode {
         Vector3,
         Vector4,
         Texture2D,
-        // Surface-shader link. The raster path evaluates a bounded set of
-        // independent weighted closure branches, not arbitrary closure data.
+        // Surface-shader link. Core preserves a typed closure/Mix graph;
+        // the current raster adapter supports a bounded set of closure kinds.
         Shader
     };
 
@@ -596,6 +598,65 @@ namespace ShaderNode {
         bool srgb = true;
     };
 
+    // Backend-neutral references from a surface socket into the value graph.
+    // The referenced node/output and type are independent of generated HLSL.
+    struct MaterialGraphValueOperand {
+        bool connected = false;
+        std::string sourceNodeId;
+        std::string sourceOutput;
+        PinType sourceType = PinType::Float;
+        // True when fallback behavior comes from the source node/socket
+        // contract instead of an explicit socket value.
+        bool usesNodeSemanticDefault = true;
+        bool hasDefaultValue = false;
+        std::array<float, 4> defaultValue{0.0f, 0.0f, 0.0f, 1.0f};
+    };
+
+    struct MaterialGraphSurfaceInput {
+        std::string socketId;
+        PinType valueType = PinType::Float;
+        MaterialGraphValueOperand operand;
+    };
+
+    enum class MaterialGraphSurfaceNodeKind {
+        DefaultPrincipled,
+        Principled,
+        Diffuse,
+        Glossy,
+        Glass,
+        Holdout,
+        Emission,
+        Mix
+    };
+
+    // A topologically ordered surface node. Linked Mix branches refer to
+    // earlier nodes; absent branches target the synthetic default Principled.
+    // Value inputs refer to typed sockets in sourceGraph.
+    struct MaterialGraphSurfaceNode {
+        std::string nodeId;
+        MaterialGraphSurfaceNodeKind kind =
+            MaterialGraphSurfaceNodeKind::DefaultPrincipled;
+        ArtifactCore::ArtifactArray<MaterialGraphSurfaceInput> valueInputs;
+        bool hasFactor = false;
+        MaterialGraphSurfaceInput factor;
+        unsigned int branchAIndex = 0u;
+        unsigned int branchBIndex = 0u;
+    };
+
+    struct MaterialGraphSurfaceOutput {
+        unsigned int surfaceNodeIndex = 0u;
+        bool hasDisplacement = false;
+        MaterialGraphSurfaceInput displacement;
+        bool hasVolume = false;
+        unsigned int volumeNodeIndex = 0u;
+    };
+
+    struct MaterialGraphSurfaceProgram {
+        unsigned int schemaVersion = 1u;
+        ArtifactCore::ArtifactArray<MaterialGraphSurfaceNode> nodes;
+        MaterialGraphSurfaceOutput output;
+    };
+
     struct MaterialGraphResult {
         bool ok = false;
         std::string error;
@@ -611,6 +672,10 @@ namespace ShaderNode {
         std::array<MaterialGraphTextureResource,
                    MaxMaterialGraphTextureResources> textureResources{};
         unsigned int textureResourceCount = 0u;
+        // Typed closure topology plus a versioned JSON snapshot containing
+        // the source graph. This is separate from the compatibility HLSL path.
+        MaterialGraphSurfaceProgram surfaceProgram;
+        std::string surfaceProgramJson;
         // Body statements. Splice inside the closure evaluator after samples.
         std::string blockHlsl;
         std::string hashHex;

@@ -12,9 +12,13 @@ module;
 #include <limits>
 #include <vector>
 #include <format>
+#include <QByteArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QJsonParseError>
+#include <QJsonValue>
+#include <QString>
 #include <QtGlobal>
 
 module Artifact.ShaderNode.Core;
@@ -2539,6 +2543,8 @@ namespace ShaderNode {
             result.error = msg;
             result.requiresTransparentPass = false;
             result.closureCount = 1u;
+            result.surfaceProgram = {};
+            result.surfaceProgramJson.clear();
             result.helperHlsl.clear();
             result.textureResourceCount = 0u;
             result.textureResources = {};
@@ -2717,19 +2723,6 @@ namespace ShaderNode {
             std::string weightVariable;
         };
         std::vector<SurfaceClosure> surfaceClosures;
-        for (const ShaderNodeBase* node : order) {
-            if (dynamic_cast<const PrincipledBSDFNode*>(node) ||
-                dynamic_cast<const DiffuseBSDFNode*>(node) ||
-                dynamic_cast<const GlossyBSDFNode*>(node) ||
-                dynamic_cast<const GlassBSDFNode*>(node) ||
-                dynamic_cast<const HoldoutNode*>(node)) {
-                surfaceClosures.push_back({
-                    node, "artGraphWeight_" + sanitizeShaderId(node->id)});
-            } else if (dynamic_cast<const EmissionNode*>(node)) {
-                surfaceClosures.push_back({
-                    node, "artGraphWeight_" + sanitizeShaderId(node->id)});
-            }
-        }
         std::string defaultWeightVariable = "artGraphWeight_Default";
         for (;;) {
             const bool collidesWithNode = std::any_of(
@@ -2759,11 +2752,6 @@ namespace ShaderNode {
                    dynamic_cast<const EmissionNode*>(node) ||
                    dynamic_cast<const MixShaderNode*>(node);
         };
-        const auto weightVariableFor = [&defaultWeightVariable](
-                                          const ShaderNodeBase* node) {
-            return node ? "artGraphWeight_" + sanitizeShaderId(node->id)
-                        : defaultWeightVariable;
-        };
         const auto rootSurface = resolver.sourceFor(root, "Surface");
         bool hasDefaultClosure = !rootSurface.first || !rootSurface.second;
         for (const ShaderNodeBase* node : order) {
@@ -2789,6 +2777,199 @@ namespace ShaderNode {
         if (!rootSurface.first || !rootSurface.second) {
             result.error = "warning: Surface unconnected, default Principled closure used";
         }
+        // Preserve the selected surface graph as typed topology before the
+        // compatibility HLSL splice flattens Mix Shader branches. Value
+        // operands remain references into the serialized source graph.
+        const auto isSurfaceProgramNode = [](const ShaderNodeBase* node) {
+            return dynamic_cast<const PrincipledBSDFNode*>(node) ||
+                   dynamic_cast<const DiffuseBSDFNode*>(node) ||
+                   dynamic_cast<const GlossyBSDFNode*>(node) ||
+                   dynamic_cast<const GlassBSDFNode*>(node) ||
+                   dynamic_cast<const HoldoutNode*>(node) ||
+                   dynamic_cast<const EmissionNode*>(node) ||
+                   dynamic_cast<const MixShaderNode*>(node);
+        };
+        const auto surfaceKindFor = [](const ShaderNodeBase* node) {
+            if (dynamic_cast<const PrincipledBSDFNode*>(node)) {
+                return MaterialGraphSurfaceNodeKind::Principled;
+            }
+            if (dynamic_cast<const DiffuseBSDFNode*>(node)) {
+                return MaterialGraphSurfaceNodeKind::Diffuse;
+            }
+            if (dynamic_cast<const GlossyBSDFNode*>(node)) {
+                return MaterialGraphSurfaceNodeKind::Glossy;
+            }
+            if (dynamic_cast<const GlassBSDFNode*>(node)) {
+                return MaterialGraphSurfaceNodeKind::Glass;
+            }
+            if (dynamic_cast<const HoldoutNode*>(node)) {
+                return MaterialGraphSurfaceNodeKind::Holdout;
+            }
+            if (dynamic_cast<const EmissionNode*>(node)) {
+                return MaterialGraphSurfaceNodeKind::Emission;
+            }
+            return MaterialGraphSurfaceNodeKind::Mix;
+        };
+        const auto surfaceInputFor = [&inputSources](
+                                         const ShaderNodeBase* owner,
+                                         const Pin* pin) {
+            MaterialGraphSurfaceInput surfaceInput;
+            if (!owner || !pin) {
+                return surfaceInput;
+            }
+            surfaceInput.socketId = pin->name;
+            surfaceInput.valueType = pin->type;
+            surfaceInput.operand.sourceType = pin->type;
+            const auto source = inputSources.find(pin);
+            if (source != inputSources.end() && source->second &&
+                source->second->owner) {
+                surfaceInput.operand.connected = true;
+                surfaceInput.operand.sourceNodeId = source->second->owner->id;
+                surfaceInput.operand.sourceOutput = source->second->name;
+                surfaceInput.operand.sourceType = source->second->type;
+            }
+            if (pin->hasDefaultValue) {
+                surfaceInput.operand.usesNodeSemanticDefault = false;
+                surfaceInput.operand.hasDefaultValue = true;
+                for (std::size_t lane = 0; lane < 4u; ++lane) {
+                    surfaceInput.operand.defaultValue[lane] =
+                        pin->defaultValue[lane];
+                }
+            }
+            return surfaceInput;
+        };
+        constexpr unsigned int kNoSurfaceNode =
+            std::numeric_limits<unsigned int>::max();
+        ArtifactCore::ArtifactHashMap<const ShaderNodeBase*, unsigned int>
+            surfaceNodeIndices;
+        surfaceNodeIndices.reserve(order.size());
+        ArtifactCore::NamedVector<const ShaderNodeBase*> surfaceNodeOwners{
+            ArtifactCore::ContainerName{"ShaderGraphSurfaceProgramNodes"}};
+        surfaceNodeOwners.reserve(order.size() +
+                                  (hasDefaultClosure ? 1u : 0u));
+        result.surfaceProgram.nodes.reserve(order.size() +
+                                            (hasDefaultClosure ? 1u : 0u));
+        unsigned int defaultSurfaceIndex = kNoSurfaceNode;
+        if (hasDefaultClosure) {
+            defaultSurfaceIndex = 0u;
+            MaterialGraphSurfaceNode defaultSurface;
+            defaultSurface.kind =
+                MaterialGraphSurfaceNodeKind::DefaultPrincipled;
+            result.surfaceProgram.nodes.append(std::move(defaultSurface));
+            surfaceNodeOwners.push_back(nullptr);
+        }
+        for (const ShaderNodeBase* node : order) {
+            if (!isSurfaceProgramNode(node)) {
+                continue;
+            }
+            if (result.surfaceProgram.nodes.size() >= kNoSurfaceNode) {
+                return fail("surface program exceeds its node-index limit");
+            }
+
+            MaterialGraphSurfaceNode surfaceNode;
+            surfaceNode.nodeId = node->id;
+            surfaceNode.kind = surfaceKindFor(node);
+            if (const auto* mix = dynamic_cast<const MixShaderNode*>(node)) {
+                const Pin* factorPin = resolver.inputPinFor(mix, "Fac");
+                if (!factorPin || factorPin->type != PinType::Float) {
+                    return fail("Mix Shader factor is missing or not a Float");
+                }
+                surfaceNode.factor = surfaceInputFor(mix, factorPin);
+                surfaceNode.hasFactor = true;
+
+                const auto resolveBranchIndex = [&](const char* inputName) {
+                    const auto branch = resolver.sourceFor(mix, inputName);
+                    if (!branch.first || !branch.second) {
+                        return defaultSurfaceIndex;
+                    }
+                    const auto index = surfaceNodeIndices.find(branch.first);
+                    return index == surfaceNodeIndices.end()
+                               ? kNoSurfaceNode : index->second;
+                };
+                surfaceNode.branchAIndex = resolveBranchIndex("A");
+                surfaceNode.branchBIndex = resolveBranchIndex("B");
+            } else {
+                surfaceNode.valueInputs.reserve(node->inputs.size());
+                for (const auto& inputPin : node->inputs) {
+                    if (!inputPin || inputPin->type == PinType::Shader) {
+                        continue;
+                    }
+                    surfaceNode.valueInputs.append(
+                        surfaceInputFor(node, inputPin.get()));
+                }
+            }
+
+            const unsigned int surfaceNodeIndex = static_cast<unsigned int>(
+                result.surfaceProgram.nodes.size());
+            if (!surfaceNodeIndices.tryEmplace(node, surfaceNodeIndex).second) {
+                return fail("surface program contains a duplicate node reference");
+            }
+            result.surfaceProgram.nodes.append(std::move(surfaceNode));
+            surfaceNodeOwners.push_back(node);
+        }
+
+        for (std::size_t index = 0;
+             index < result.surfaceProgram.nodes.size(); ++index) {
+            const MaterialGraphSurfaceNode& surfaceNode =
+                result.surfaceProgram.nodes[index];
+            if (surfaceNode.kind != MaterialGraphSurfaceNodeKind::Mix) {
+                continue;
+            }
+            if (surfaceNode.branchAIndex == kNoSurfaceNode ||
+                surfaceNode.branchBIndex == kNoSurfaceNode ||
+                surfaceNode.branchAIndex >= result.surfaceProgram.nodes.size() ||
+                surfaceNode.branchBIndex >= result.surfaceProgram.nodes.size() ||
+                surfaceNode.branchAIndex >= index ||
+                surfaceNode.branchBIndex >= index) {
+                return fail("Mix Shader branch is missing or out of topological order");
+            }
+        }
+
+        if (!rootSurface.first || !rootSurface.second) {
+            result.surfaceProgram.output.surfaceNodeIndex = defaultSurfaceIndex;
+        } else {
+            const auto rootIndex = surfaceNodeIndices.find(rootSurface.first);
+            if (rootIndex == surfaceNodeIndices.end()) {
+                return fail("Material Output surface is missing from the surface program");
+            }
+            result.surfaceProgram.output.surfaceNodeIndex = rootIndex->second;
+        }
+        if (result.surfaceProgram.output.surfaceNodeIndex >=
+            result.surfaceProgram.nodes.size()) {
+            return fail("Material Output surface is missing from the surface program");
+        }
+        const Pin* displacementPin = resolver.inputPinFor(root, "Displacement");
+        if (displacementPin) {
+            const auto displacementSource = inputSources.find(displacementPin);
+            if (displacementSource != inputSources.end()) {
+                result.surfaceProgram.output.hasDisplacement = true;
+                result.surfaceProgram.output.displacement =
+                    surfaceInputFor(root, displacementPin);
+            }
+        }
+
+        // The typed program now owns closure ordering and Mix topology. The
+        // HLSL compatibility adapter consumes this list for its independent
+        // leaf evaluator while later backends can consume the tree directly.
+        for (std::size_t index = 0;
+             index < result.surfaceProgram.nodes.size(); ++index) {
+            const MaterialGraphSurfaceNode& surfaceNode =
+                result.surfaceProgram.nodes[index];
+            if (surfaceNode.kind ==
+                MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
+                continue;
+            } else if (surfaceNode.kind !=
+                       MaterialGraphSurfaceNodeKind::Mix) {
+                const ShaderNodeBase* sourceNode = surfaceNodeOwners[index];
+                if (!sourceNode) {
+                    return fail("surface closure lost its source graph node");
+                }
+                surfaceClosures.push_back({
+                    sourceNode,
+                    "artGraphWeight_" +
+                        sanitizeShaderId(surfaceNode.nodeId)});
+            }
+        }
         if (hasDefaultClosure) {
             surfaceClosures.push_back({nullptr, defaultWeightVariable});
         }
@@ -2796,26 +2977,182 @@ namespace ShaderNode {
             return fail("Material Output Surface has no supported shader closure");
         }
         result.requiresTransparentPass = std::any_of(
-            surfaceClosures.begin(), surfaceClosures.end(),
-            [](const SurfaceClosure& closure) {
-                return dynamic_cast<const HoldoutNode*>(closure.node) != nullptr;
+            result.surfaceProgram.nodes.begin(),
+            result.surfaceProgram.nodes.end(),
+            [](const MaterialGraphSurfaceNode& node) {
+                return node.kind == MaterialGraphSurfaceNodeKind::Holdout;
             });
         result.closureCount = static_cast<unsigned int>(surfaceClosures.size());
+
+        const auto pinTypeName = [](PinType type) -> QString {
+            switch (type) {
+                case PinType::Float: return QStringLiteral("Float");
+                case PinType::Vector2: return QStringLiteral("Vector2");
+                case PinType::Vector3: return QStringLiteral("Vector3");
+                case PinType::Vector4: return QStringLiteral("Vector4");
+                case PinType::Texture2D: return QStringLiteral("Texture2D");
+                case PinType::Shader: return QStringLiteral("Shader");
+            }
+            return QStringLiteral("Unknown");
+        };
+        const auto surfaceKindName = [](MaterialGraphSurfaceNodeKind kind)
+            -> QString {
+            switch (kind) {
+                case MaterialGraphSurfaceNodeKind::DefaultPrincipled:
+                    return QStringLiteral("defaultPrincipled");
+                case MaterialGraphSurfaceNodeKind::Principled:
+                    return QStringLiteral("principled");
+                case MaterialGraphSurfaceNodeKind::Diffuse:
+                    return QStringLiteral("diffuse");
+                case MaterialGraphSurfaceNodeKind::Glossy:
+                    return QStringLiteral("glossy");
+                case MaterialGraphSurfaceNodeKind::Glass:
+                    return QStringLiteral("glass");
+                case MaterialGraphSurfaceNodeKind::Holdout:
+                    return QStringLiteral("holdout");
+                case MaterialGraphSurfaceNodeKind::Emission:
+                    return QStringLiteral("emission");
+                case MaterialGraphSurfaceNodeKind::Mix:
+                    return QStringLiteral("mix");
+            }
+            return QStringLiteral("unknown");
+        };
+        const auto surfaceInputJson = [&](
+                                            const MaterialGraphSurfaceInput& input) {
+            QJsonObject inputObject;
+            inputObject[QStringLiteral("socketId")] =
+                QString::fromStdString(input.socketId);
+            inputObject[QStringLiteral("valueType")] =
+                pinTypeName(input.valueType);
+            QJsonObject operandObject;
+            operandObject[QStringLiteral("sourceType")] =
+                pinTypeName(input.operand.sourceType);
+            operandObject[QStringLiteral("defaultPolicy")] =
+                input.operand.usesNodeSemanticDefault
+                    ? QStringLiteral("nodeSemantic")
+                    : QStringLiteral("socketValue");
+            if (input.operand.connected) {
+                QJsonObject sourceObject;
+                sourceObject[QStringLiteral("nodeId")] =
+                    QString::fromStdString(input.operand.sourceNodeId);
+                sourceObject[QStringLiteral("socketId")] =
+                    QString::fromStdString(input.operand.sourceOutput);
+                operandObject[QStringLiteral("source")] = sourceObject;
+            } else {
+                operandObject[QStringLiteral("source")] =
+                    QJsonValue(QJsonValue::Null);
+            }
+            if (input.operand.hasDefaultValue) {
+                QJsonArray defaults;
+                for (const float value : input.operand.defaultValue) {
+                    defaults.append(static_cast<double>(value));
+                }
+                operandObject[QStringLiteral("defaultValue")] = defaults;
+            }
+            inputObject[QStringLiteral("operand")] = operandObject;
+            return inputObject;
+        };
+        const auto surfaceReferenceJson = [&](unsigned int nodeIndex) {
+            QJsonObject referenceObject;
+            referenceObject[QStringLiteral("nodeIndex")] =
+                static_cast<double>(nodeIndex);
+            const MaterialGraphSurfaceNode& node =
+                result.surfaceProgram.nodes[nodeIndex];
+            if (node.kind == MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
+                referenceObject[QStringLiteral("nodeId")] =
+                    QJsonValue(QJsonValue::Null);
+            } else {
+                referenceObject[QStringLiteral("nodeId")] =
+                    QString::fromStdString(node.nodeId);
+            }
+            return referenceObject;
+        };
+
+        QJsonObject surfaceProgramObject;
+        surfaceProgramObject[QStringLiteral("schemaId")] =
+            QStringLiteral("artifact.material-surface-program");
+        surfaceProgramObject[QStringLiteral("schemaVersion")] =
+            static_cast<int>(result.surfaceProgram.schemaVersion);
+        const std::string sourceGraphJson =
+            toJson(std::vector<MaterialGraphLayout>{});
+        const QByteArray sourceGraphBytes(
+            sourceGraphJson.data(), static_cast<qsizetype>(sourceGraphJson.size()));
+        QJsonParseError sourceGraphParseError{};
+        const QJsonDocument sourceGraphDocument = QJsonDocument::fromJson(
+            sourceGraphBytes, &sourceGraphParseError);
+        if (sourceGraphParseError.error != QJsonParseError::NoError ||
+            !sourceGraphDocument.isObject()) {
+            return fail("source graph could not be serialized for the surface program");
+        }
+        surfaceProgramObject[QStringLiteral("sourceGraph")] =
+            sourceGraphDocument.object();
+
+        QJsonArray surfaceNodeArray;
+        for (const auto& node : result.surfaceProgram.nodes) {
+            QJsonObject nodeObject;
+            if (node.kind == MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
+                nodeObject[QStringLiteral("nodeId")] =
+                    QJsonValue(QJsonValue::Null);
+            } else {
+                nodeObject[QStringLiteral("nodeId")] =
+                    QString::fromStdString(node.nodeId);
+            }
+            nodeObject[QStringLiteral("kind")] = surfaceKindName(node.kind);
+            QJsonArray inputArray;
+            for (const auto& input : node.valueInputs) {
+                inputArray.append(surfaceInputJson(input));
+            }
+            nodeObject[QStringLiteral("inputs")] = inputArray;
+            if (node.kind == MaterialGraphSurfaceNodeKind::Mix) {
+                nodeObject[QStringLiteral("factor")] =
+                    surfaceInputJson(node.factor);
+                nodeObject[QStringLiteral("factorPolicy")] =
+                    QStringLiteral("saturate01");
+                nodeObject[QStringLiteral("aWeightPolicy")] =
+                    QStringLiteral("oneMinusFactor");
+                nodeObject[QStringLiteral("bWeightPolicy")] =
+                    QStringLiteral("factor");
+                nodeObject[QStringLiteral("a")] =
+                    surfaceReferenceJson(node.branchAIndex);
+                nodeObject[QStringLiteral("b")] =
+                    surfaceReferenceJson(node.branchBIndex);
+            } else if (node.kind == MaterialGraphSurfaceNodeKind::Holdout) {
+                nodeObject[QStringLiteral("coveragePolicy")] =
+                    QStringLiteral("zero");
+            }
+            surfaceNodeArray.append(nodeObject);
+        }
+        surfaceProgramObject[QStringLiteral("nodes")] = surfaceNodeArray;
+
+        QJsonObject surfaceOutputObject;
+        surfaceOutputObject[QStringLiteral("surface")] = surfaceReferenceJson(
+            result.surfaceProgram.output.surfaceNodeIndex);
+        if (result.surfaceProgram.output.hasDisplacement) {
+            surfaceOutputObject[QStringLiteral("displacement")] =
+                surfaceInputJson(result.surfaceProgram.output.displacement);
+        } else {
+            surfaceOutputObject[QStringLiteral("displacement")] =
+                QJsonValue(QJsonValue::Null);
+        }
+        surfaceOutputObject[QStringLiteral("volume")] =
+            QJsonValue(QJsonValue::Null);
+        surfaceProgramObject[QStringLiteral("output")] = surfaceOutputObject;
+        const QByteArray surfaceProgramBytes =
+            QJsonDocument(surfaceProgramObject).toJson(QJsonDocument::Compact);
+        result.surfaceProgramJson = std::string(
+            surfaceProgramBytes.constData(),
+            static_cast<std::size_t>(surfaceProgramBytes.size()));
+
         std::string block = "    // Material graph auto-generated block\n";
         // World-normal override channel. Declared up front so any node can
         // set it; the renderer epilogue applies it.
         block += "    float3 graphWorldNormal = float3(0.0f,0.0f,1.0f);\n";
         block += "    float graphUseWorldNormal = 0.0f;\n";
-        for (const ShaderNodeBase* node : order) {
-            if (dynamic_cast<const PrincipledBSDFNode*>(node) ||
-                dynamic_cast<const DiffuseBSDFNode*>(node) ||
-                dynamic_cast<const GlossyBSDFNode*>(node) ||
-                dynamic_cast<const GlassBSDFNode*>(node) ||
-                dynamic_cast<const HoldoutNode*>(node) ||
-                dynamic_cast<const EmissionNode*>(node) ||
-                dynamic_cast<const MixShaderNode*>(node)) {
-                block += std::format("    float {0} = 0.0f;\n",
-                                     weightVariableFor(node));
+        for (const auto& surfaceNode : result.surfaceProgram.nodes) {
+            if (surfaceNode.kind !=
+                MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
+                block += std::format("    float artGraphWeight_{0} = 0.0f;\n",
+                                     sanitizeShaderId(surfaceNode.nodeId));
             }
         }
         if (hasDefaultClosure) {
@@ -4080,37 +4417,57 @@ namespace ShaderNode {
                 // The zero-alpha closure is selected by the Material Output
                 // evaluator below; this node has no value-expression inputs.
             } else if (dynamic_cast<const MaterialOutputNode*>(node)) {
-                const auto surface = resolver.sourceFor(node, "Surface");
-                if (!surface.first || !surface.second) {
+                const MaterialGraphSurfaceProgram& surfaceProgram =
+                    result.surfaceProgram;
+                const MaterialGraphSurfaceNode& rootSurfaceNode =
+                    surfaceProgram.nodes[
+                        surfaceProgram.output.surfaceNodeIndex];
+                if (rootSurfaceNode.kind ==
+                    MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
                     block += std::format("    {0} = 1.0f;\n",
                                          defaultWeightVariable);
                 } else {
                     block += std::format("    {0} += 1.0f;\n",
-                                         weightVariableFor(surface.first));
+                        "artGraphWeight_" +
+                            sanitizeShaderId(rootSurfaceNode.nodeId));
                 }
-                for (auto it = order.rbegin(); it != order.rend(); ++it) {
-                    const auto* mix = dynamic_cast<const MixShaderNode*>(*it);
-                    if (!mix) {
+                const auto emitBranchWeight = [&](unsigned int branchIndex,
+                                                  bool branchB,
+                                                  const std::string& mixId,
+                                                  const std::string& parentWeight) {
+                    const MaterialGraphSurfaceNode& branchNode =
+                        surfaceProgram.nodes[branchIndex];
+                    const std::string targetWeight =
+                        branchNode.kind ==
+                                MaterialGraphSurfaceNodeKind::DefaultPrincipled
+                            ? defaultWeightVariable
+                            : "artGraphWeight_" +
+                                  sanitizeShaderId(branchNode.nodeId);
+                    if (branchB) {
+                        block += std::format(
+                            "    {0} += {1} * {2}_fac;\n",
+                            targetWeight, parentWeight, mixId);
+                    } else {
+                        block += std::format(
+                            "    {0} += {1} * (1.0f - {2}_fac);\n",
+                            targetWeight, parentWeight, mixId);
+                    }
+                };
+                for (std::size_t index = surfaceProgram.nodes.size();
+                     index > 0u; --index) {
+                    const MaterialGraphSurfaceNode& mixNode =
+                        surfaceProgram.nodes[index - 1u];
+                    if (mixNode.kind != MaterialGraphSurfaceNodeKind::Mix) {
                         continue;
                     }
-                    const std::string mixId = sanitizeShaderId(mix->id);
-                    const std::string parentWeight = weightVariableFor(mix);
-                    for (const char* input : {"A", "B"}) {
-                        const auto branch = resolver.sourceFor(mix, input);
-                        const std::string targetWeight =
-                            branch.first && branch.second
-                                ? weightVariableFor(branch.first)
-                                : defaultWeightVariable;
-                        if (std::string_view(input) == "A") {
-                            block += std::format(
-                                "    {0} += {1} * (1.0f - {2}_fac);\n",
-                                targetWeight, parentWeight, mixId);
-                        } else {
-                            block += std::format(
-                                "    {0} += {1} * {2}_fac;\n",
-                                targetWeight, parentWeight, mixId);
-                        }
-                    }
+                    const std::string mixId =
+                        sanitizeShaderId(mixNode.nodeId);
+                    const std::string parentWeight =
+                        "artGraphWeight_" + mixId;
+                    emitBranchWeight(mixNode.branchAIndex, false, mixId,
+                                     parentWeight);
+                    emitBranchWeight(mixNode.branchBIndex, true, mixId,
+                                     parentWeight);
                 }
                 block += "    float4 graphBaseColor = float4(0.8f,0.8f,0.8f,1.0f);\n";
                 block += "    float graphMetallic = 0.0f;\n";
