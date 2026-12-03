@@ -48,6 +48,46 @@ namespace ShaderNode {
         Shader
     };
 
+    // Semantic labels refine numeric PinType values without coupling them to
+    // a shader language or renderer-specific representation.
+    enum class MaterialGraphValueSemanticKind {
+        Unspecified,
+        Position,
+        Direction,
+        Normal,
+        TextureCoordinate
+    };
+
+    enum class MaterialGraphCoordinateSpace {
+        Unspecified,
+        Object,
+        World,
+        Tangent,
+        UV0,
+        UV1
+    };
+
+    enum class MaterialGraphValueNormalization {
+        None,
+        NormalizeAtConsumer
+    };
+
+    // Permits a generic numeric source to be interpreted in a socket's
+    // declared space, preserving intentional custom-vector use.
+    enum class MaterialGraphSemanticInputPolicy {
+        Any,
+        InterpretUnspecifiedInTargetSpace
+    };
+
+    struct MaterialGraphValueSemantic {
+        MaterialGraphValueSemanticKind kind =
+            MaterialGraphValueSemanticKind::Unspecified;
+        MaterialGraphCoordinateSpace coordinateSpace =
+            MaterialGraphCoordinateSpace::Unspecified;
+        MaterialGraphValueNormalization normalization =
+            MaterialGraphValueNormalization::None;
+    };
+
     class ShaderNodeBase;
 
     class Pin {
@@ -620,11 +660,18 @@ namespace ShaderNode {
         std::string socketId;
         PinType valueType = PinType::Float;
         MaterialGraphValueOperand operand;
+        // Required socket meaning; Unspecified accepts any semantic of the
+        // matching numeric type.
+        MaterialGraphValueSemantic semantic;
+        MaterialGraphSemanticInputPolicy semanticInputPolicy =
+            MaterialGraphSemanticInputPolicy::Any;
     };
 
     struct MaterialGraphValueOutput {
         std::string socketId;
         PinType valueType = PinType::Float;
+        // Produced meaning, or Unspecified for generic values.
+        MaterialGraphValueSemantic semantic;
     };
 
     enum class MaterialGraphValueParameterKind {
@@ -659,7 +706,8 @@ namespace ShaderNode {
     };
 
     struct MaterialGraphValueProgram {
-        unsigned int schemaVersion = 1u;
+        // Version 2 adds semantic and coordinate-space socket contracts.
+        unsigned int schemaVersion = 2u;
         ArtifactCore::ArtifactArray<MaterialGraphValueNode> nodes;
     };
 
@@ -667,6 +715,9 @@ namespace ShaderNode {
         std::string socketId;
         PinType valueType = PinType::Float;
         MaterialGraphValueOperand operand;
+        MaterialGraphValueSemantic semantic;
+        MaterialGraphSemanticInputPolicy semanticInputPolicy =
+            MaterialGraphSemanticInputPolicy::Any;
     };
 
     enum class MaterialGraphSurfaceNodeKind {
@@ -705,7 +756,7 @@ namespace ShaderNode {
     };
 
     struct MaterialGraphSurfaceProgram {
-        unsigned int schemaVersion = 1u;
+        unsigned int schemaVersion = 2u;
         ArtifactCore::ArtifactArray<MaterialGraphSurfaceNode> nodes;
         MaterialGraphSurfaceOutput output;
     };

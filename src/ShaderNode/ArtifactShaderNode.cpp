@@ -1780,6 +1780,274 @@ namespace ShaderNode {
         return {};
     }
 
+    MaterialGraphValueSemantic matValueSemanticForPin(
+        const ShaderNodeBase* node, const Pin* pin) {
+        if (!node || !pin) {
+            return {};
+        }
+        if (pin->isInput) {
+            const bool acceptsWorldNormal = pin->type == PinType::Vector3 &&
+                pin->name == "Normal" &&
+                (dynamic_cast<const FresnelNode*>(node) ||
+                 dynamic_cast<const BumpNode*>(node) ||
+                 dynamic_cast<const PrincipledBSDFNode*>(node) ||
+                 dynamic_cast<const DiffuseBSDFNode*>(node) ||
+                 dynamic_cast<const GlossyBSDFNode*>(node) ||
+                 dynamic_cast<const GlassBSDFNode*>(node));
+            if (acceptsWorldNormal) {
+                return {MaterialGraphValueSemanticKind::Normal,
+                        MaterialGraphCoordinateSpace::World,
+                        MaterialGraphValueNormalization::NormalizeAtConsumer};
+            }
+            return {};
+        }
+
+        if (dynamic_cast<const TexCoordNode*>(node) &&
+            pin->type == PinType::Vector2) {
+            if (pin->name == "UV") {
+                return {MaterialGraphValueSemanticKind::TextureCoordinate,
+                        MaterialGraphCoordinateSpace::UV0,
+                        MaterialGraphValueNormalization::None};
+            }
+            if (pin->name == "UV1") {
+                return {MaterialGraphValueSemanticKind::TextureCoordinate,
+                        MaterialGraphCoordinateSpace::UV1,
+                        MaterialGraphValueNormalization::None};
+            }
+        }
+        if (dynamic_cast<const GeometryNode*>(node) &&
+            pin->type == PinType::Vector3) {
+            if (pin->name == "Position") {
+                return {MaterialGraphValueSemanticKind::Position,
+                        MaterialGraphCoordinateSpace::World,
+                        MaterialGraphValueNormalization::None};
+            }
+            if (pin->name == "Normal") {
+                return {MaterialGraphValueSemanticKind::Normal,
+                        MaterialGraphCoordinateSpace::World,
+                        MaterialGraphValueNormalization::None};
+            }
+            if (pin->name == "Incoming") {
+                return {MaterialGraphValueSemanticKind::Direction,
+                        MaterialGraphCoordinateSpace::World,
+                        MaterialGraphValueNormalization::None};
+            }
+        }
+        if ((dynamic_cast<const NormalMapNode*>(node) ||
+             dynamic_cast<const BumpNode*>(node)) &&
+            pin->type == PinType::Vector3 && pin->name == "Normal") {
+            return {MaterialGraphValueSemanticKind::Normal,
+                    MaterialGraphCoordinateSpace::World,
+                    MaterialGraphValueNormalization::None};
+        }
+        return {};
+    }
+
+    MaterialGraphSemanticInputPolicy matSemanticInputPolicyForPin(
+        const ShaderNodeBase* node, const Pin* pin) {
+        const MaterialGraphValueSemantic semantic =
+            matValueSemanticForPin(node, pin);
+        if (pin && pin->isInput &&
+            semantic.kind == MaterialGraphValueSemanticKind::Normal) {
+            return MaterialGraphSemanticInputPolicy::
+                InterpretUnspecifiedInTargetSpace;
+        }
+        return MaterialGraphSemanticInputPolicy::Any;
+    }
+
+    bool matValueSemanticMatches(const MaterialGraphValueSemantic& left,
+                                 const MaterialGraphValueSemantic& right) {
+        return left.kind == right.kind &&
+               left.coordinateSpace == right.coordinateSpace &&
+               left.normalization == right.normalization;
+    }
+
+    bool matValueSemanticFitsType(const MaterialGraphValueSemantic& semantic,
+                                  PinType type) {
+        if (semantic.kind == MaterialGraphValueSemanticKind::Unspecified) {
+            return semantic.coordinateSpace ==
+                       MaterialGraphCoordinateSpace::Unspecified &&
+                   semantic.normalization ==
+                       MaterialGraphValueNormalization::None;
+        }
+        if (semantic.kind ==
+            MaterialGraphValueSemanticKind::TextureCoordinate) {
+            return type == PinType::Vector2 &&
+                   (semantic.coordinateSpace ==
+                        MaterialGraphCoordinateSpace::UV0 ||
+                    semantic.coordinateSpace ==
+                        MaterialGraphCoordinateSpace::UV1) &&
+                   semantic.normalization ==
+                       MaterialGraphValueNormalization::None;
+        }
+        if (type != PinType::Vector3 ||
+            semantic.coordinateSpace ==
+                MaterialGraphCoordinateSpace::Unspecified ||
+            semantic.coordinateSpace == MaterialGraphCoordinateSpace::UV0 ||
+            semantic.coordinateSpace == MaterialGraphCoordinateSpace::UV1) {
+            return false;
+        }
+        if (semantic.normalization ==
+                MaterialGraphValueNormalization::NormalizeAtConsumer &&
+            semantic.kind != MaterialGraphValueSemanticKind::Normal &&
+            semantic.kind != MaterialGraphValueSemanticKind::Direction) {
+            return false;
+        }
+        return true;
+    }
+
+    bool matValueSemanticLinkCompatible(
+        const MaterialGraphValueSemantic& source,
+        const MaterialGraphValueSemantic& target,
+        MaterialGraphSemanticInputPolicy policy) {
+        if (target.kind == MaterialGraphValueSemanticKind::Unspecified) {
+            return true;
+        }
+        if (source.kind == MaterialGraphValueSemanticKind::Unspecified) {
+            return policy == MaterialGraphSemanticInputPolicy::
+                InterpretUnspecifiedInTargetSpace;
+        }
+        return source.kind == target.kind &&
+               source.coordinateSpace == target.coordinateSpace;
+    }
+
+    QString matValueSemanticKindName(MaterialGraphValueSemanticKind kind) {
+        switch (kind) {
+            case MaterialGraphValueSemanticKind::Unspecified:
+                return QStringLiteral("unspecified");
+            case MaterialGraphValueSemanticKind::Position:
+                return QStringLiteral("position");
+            case MaterialGraphValueSemanticKind::Direction:
+                return QStringLiteral("direction");
+            case MaterialGraphValueSemanticKind::Normal:
+                return QStringLiteral("normal");
+            case MaterialGraphValueSemanticKind::TextureCoordinate:
+                return QStringLiteral("textureCoordinate");
+        }
+        return {};
+    }
+
+    QString matCoordinateSpaceName(MaterialGraphCoordinateSpace space) {
+        switch (space) {
+            case MaterialGraphCoordinateSpace::Unspecified:
+                return QStringLiteral("unspecified");
+            case MaterialGraphCoordinateSpace::Object:
+                return QStringLiteral("object");
+            case MaterialGraphCoordinateSpace::World:
+                return QStringLiteral("world");
+            case MaterialGraphCoordinateSpace::Tangent:
+                return QStringLiteral("tangent");
+            case MaterialGraphCoordinateSpace::UV0:
+                return QStringLiteral("uv0");
+            case MaterialGraphCoordinateSpace::UV1:
+                return QStringLiteral("uv1");
+        }
+        return {};
+    }
+
+    QString matValueNormalizationName(MaterialGraphValueNormalization policy) {
+        switch (policy) {
+            case MaterialGraphValueNormalization::None:
+                return QStringLiteral("none");
+            case MaterialGraphValueNormalization::NormalizeAtConsumer:
+                return QStringLiteral("normalizeAtConsumer");
+        }
+        return {};
+    }
+
+    QString matSemanticInputPolicyName(MaterialGraphSemanticInputPolicy policy) {
+        switch (policy) {
+            case MaterialGraphSemanticInputPolicy::Any:
+                return QStringLiteral("any");
+            case MaterialGraphSemanticInputPolicy::
+                InterpretUnspecifiedInTargetSpace:
+                return QStringLiteral("interpretUnspecifiedInTargetSpace");
+        }
+        return {};
+    }
+
+    QJsonObject matValueSemanticJson(
+        const MaterialGraphValueSemantic& semantic) {
+        QJsonObject object;
+        object[QStringLiteral("kind")] =
+            matValueSemanticKindName(semantic.kind);
+        object[QStringLiteral("coordinateSpace")] =
+            matCoordinateSpaceName(semantic.coordinateSpace);
+        object[QStringLiteral("normalization")] =
+            matValueNormalizationName(semantic.normalization);
+        return object;
+    }
+
+    bool matParseValueSemantic(const QJsonValue& value,
+                               MaterialGraphValueSemantic& semantic) {
+        if (!value.isObject()) {
+            return false;
+        }
+        const QJsonObject object = value.toObject();
+        if (object.size() != 3) {
+            return false;
+        }
+        const QString kind = object.value(QStringLiteral("kind")).toString();
+        if (kind == QStringLiteral("unspecified"))
+            semantic.kind = MaterialGraphValueSemanticKind::Unspecified;
+        else if (kind == QStringLiteral("position"))
+            semantic.kind = MaterialGraphValueSemanticKind::Position;
+        else if (kind == QStringLiteral("direction"))
+            semantic.kind = MaterialGraphValueSemanticKind::Direction;
+        else if (kind == QStringLiteral("normal"))
+            semantic.kind = MaterialGraphValueSemanticKind::Normal;
+        else if (kind == QStringLiteral("textureCoordinate"))
+            semantic.kind = MaterialGraphValueSemanticKind::TextureCoordinate;
+        else
+            return false;
+
+        const QString space =
+            object.value(QStringLiteral("coordinateSpace")).toString();
+        if (space == QStringLiteral("unspecified"))
+            semantic.coordinateSpace = MaterialGraphCoordinateSpace::Unspecified;
+        else if (space == QStringLiteral("object"))
+            semantic.coordinateSpace = MaterialGraphCoordinateSpace::Object;
+        else if (space == QStringLiteral("world"))
+            semantic.coordinateSpace = MaterialGraphCoordinateSpace::World;
+        else if (space == QStringLiteral("tangent"))
+            semantic.coordinateSpace = MaterialGraphCoordinateSpace::Tangent;
+        else if (space == QStringLiteral("uv0"))
+            semantic.coordinateSpace = MaterialGraphCoordinateSpace::UV0;
+        else if (space == QStringLiteral("uv1"))
+            semantic.coordinateSpace = MaterialGraphCoordinateSpace::UV1;
+        else
+            return false;
+
+        const QString normalization =
+            object.value(QStringLiteral("normalization")).toString();
+        if (normalization == QStringLiteral("none"))
+            semantic.normalization = MaterialGraphValueNormalization::None;
+        else if (normalization == QStringLiteral("normalizeAtConsumer"))
+            semantic.normalization =
+                MaterialGraphValueNormalization::NormalizeAtConsumer;
+        else
+            return false;
+        return true;
+    }
+
+    bool matParseSemanticInputPolicy(
+        const QJsonValue& value,
+        MaterialGraphSemanticInputPolicy& policy) {
+        if (!value.isString()) {
+            return false;
+        }
+        const QString name = value.toString();
+        if (name == QStringLiteral("any")) {
+            policy = MaterialGraphSemanticInputPolicy::Any;
+        } else if (name == QStringLiteral("interpretUnspecifiedInTargetSpace")) {
+            policy = MaterialGraphSemanticInputPolicy::
+                InterpretUnspecifiedInTargetSpace;
+        } else {
+            return false;
+        }
+        return true;
+    }
+
     bool matIsRegisteredValueOperation(std::string_view operation) {
         // Keep this list aligned with matNodeTypeName; closures and graph
         // outputs are represented by the surface/output records instead.
@@ -2662,6 +2930,12 @@ namespace ShaderNode {
                 !ownsPin(target->owner->inputs, target)) {
                 return fail("graph link references a foreign pin");
             }
+            if (!matValueSemanticLinkCompatible(
+                    matValueSemanticForPin(source->owner, source),
+                    matValueSemanticForPin(target->owner, target),
+                    matSemanticInputPolicyForPin(target->owner, target))) {
+                return fail("incompatible graph link semantic spaces");
+            }
             if (!inputSources.tryEmplace(target, source).second) {
                 return fail("multiple links target one input");
             }
@@ -2848,6 +3122,10 @@ namespace ShaderNode {
                 valueInput.socketId = inputPin->name;
                 valueInput.valueType = inputPin->type;
                 valueInput.operand.sourceType = inputPin->type;
+                valueInput.semantic =
+                    matValueSemanticForPin(node, inputPin.get());
+                valueInput.semanticInputPolicy =
+                    matSemanticInputPolicyForPin(node, inputPin.get());
                 const auto source = inputSources.find(inputPin.get());
                 if (source != inputSources.end() && source->second &&
                     source->second->owner) {
@@ -2885,8 +3163,12 @@ namespace ShaderNode {
                 if (outputPin->type == PinType::Shader) {
                     continue;
                 }
-                valueNode.outputs.append(MaterialGraphValueOutput{
-                    outputPin->name, outputPin->type});
+                MaterialGraphValueOutput valueOutput;
+                valueOutput.socketId = outputPin->name;
+                valueOutput.valueType = outputPin->type;
+                valueOutput.semantic =
+                    matValueSemanticForPin(node, outputPin.get());
+                valueNode.outputs.append(std::move(valueOutput));
             }
 
             const unsigned int valueNodeIndex = static_cast<unsigned int>(
@@ -2928,6 +3210,9 @@ namespace ShaderNode {
             surfaceInput.socketId = pin->name;
             surfaceInput.valueType = pin->type;
             surfaceInput.operand.sourceType = pin->type;
+            surfaceInput.semantic = matValueSemanticForPin(owner, pin);
+            surfaceInput.semanticInputPolicy =
+                matSemanticInputPolicyForPin(owner, pin);
             const auto source = inputSources.find(pin);
             if (source != inputSources.end() && source->second &&
                 source->second->owner) {
@@ -3138,6 +3423,10 @@ namespace ShaderNode {
                 QString::fromStdString(input.socketId);
             inputObject[QStringLiteral("valueType")] =
                 pinTypeName(input.valueType);
+            inputObject[QStringLiteral("semantic")] =
+                matValueSemanticJson(input.semantic);
+            inputObject[QStringLiteral("semanticPolicy")] =
+                matSemanticInputPolicyName(input.semanticInputPolicy);
             QJsonObject operandObject;
             operandObject[QStringLiteral("sourceType")] =
                 pinTypeName(input.operand.sourceType);
@@ -3175,6 +3464,9 @@ namespace ShaderNode {
             serializableInput.socketId = input.socketId;
             serializableInput.valueType = input.valueType;
             serializableInput.operand = input.operand;
+            serializableInput.semantic = input.semantic;
+            serializableInput.semanticInputPolicy =
+                input.semanticInputPolicy;
             return surfaceInputJson(serializableInput);
         };
         const auto valueParameterKindName = [](
@@ -3400,6 +3692,8 @@ namespace ShaderNode {
                     QString::fromStdString(output.socketId);
                 outputObject[QStringLiteral("valueType")] =
                     pinTypeName(output.valueType);
+                outputObject[QStringLiteral("semantic")] =
+                    matValueSemanticJson(output.semantic);
                 outputArray.append(outputObject);
             }
             nodeObject[QStringLiteral("outputs")] = outputArray;
@@ -3480,7 +3774,7 @@ namespace ShaderNode {
         QJsonObject typedProgramObject;
         typedProgramObject[QStringLiteral("schemaId")] =
             QStringLiteral("artifact.material-program");
-        typedProgramObject[QStringLiteral("schemaVersion")] = 1;
+        typedProgramObject[QStringLiteral("schemaVersion")] = 2;
         typedProgramObject[QStringLiteral("valueProgram")] =
             valueProgramObject;
         typedProgramObject[QStringLiteral("surfaceProgram")] =
@@ -5202,12 +5496,31 @@ namespace ShaderNode {
             return result;
         }
         const QJsonObject root = document.object();
+        const auto parseSchemaVersion = [](const QJsonValue& value) {
+            if (!value.isDouble()) {
+                return -1;
+            }
+            const double number = value.toDouble(
+                std::numeric_limits<double>::quiet_NaN());
+            if (!std::isfinite(number) || number < 0.0 ||
+                number > static_cast<double>(std::numeric_limits<int>::max()) ||
+                std::floor(number) != number) {
+                return -1;
+            }
+            return static_cast<int>(number);
+        };
+        const int typedSchemaVersion = parseSchemaVersion(
+            root.value(QStringLiteral("schemaVersion")));
         if (root.value(QStringLiteral("schemaId")).toString() !=
                 QStringLiteral("artifact.material-program") ||
-            root.value(QStringLiteral("schemaVersion")).toInt(-1) != 1) {
+            (typedSchemaVersion != 1 && typedSchemaVersion != 2)) {
             fail("unsupported typed material program schema");
             return result;
         }
+        result.valueProgram.schemaVersion =
+            static_cast<unsigned int>(typedSchemaVersion);
+        result.surfaceProgram.schemaVersion =
+            static_cast<unsigned int>(typedSchemaVersion);
 
         const auto parsePinType = [](const QJsonValue& value, PinType& type) {
             if (!value.isString()) {
@@ -5517,6 +5830,16 @@ namespace ShaderNode {
                 return fail("typed socket input has an invalid ID or value type");
             }
             input.socketId = socketIdValue.toString().toStdString();
+            if (typedSchemaVersion >= 2 &&
+                (!matParseValueSemantic(
+                     inputObject.value(QStringLiteral("semantic")),
+                     input.semantic) ||
+                 !matParseSemanticInputPolicy(
+                     inputObject.value(QStringLiteral("semanticPolicy")),
+                     input.semanticInputPolicy) ||
+                 !matValueSemanticFitsType(input.semantic, input.valueType))) {
+                return fail("typed socket semantic contract is invalid");
+            }
             const QJsonValue operandValue =
                 inputObject.value(QStringLiteral("operand"));
             if (!operandValue.isObject()) {
@@ -5637,7 +5960,7 @@ namespace ShaderNode {
                 if (encodedIndex >= encodedInputCount) {
                     return fail("typed program omits a registered operation input socket");
                 }
-                const auto& encodedInput = encodedInputAt(encodedIndex);
+                auto& encodedInput = encodedInputAt(encodedIndex);
                 if (encodedInput.socketId != pin->name ||
                     encodedInput.valueType != pin->type ||
                     encodedInput.operand.hasDefaultValue != pin->hasDefaultValue ||
@@ -5653,6 +5976,17 @@ namespace ShaderNode {
                         }
                     }
                 }
+                if (typedSchemaVersion >= 2) {
+                    const MaterialGraphValueSemantic expectedSemantic =
+                        matValueSemanticForPin(&schemaNode, pin.get());
+                    const MaterialGraphSemanticInputPolicy expectedPolicy =
+                        matSemanticInputPolicyForPin(&schemaNode, pin.get());
+                    if (!matValueSemanticMatches(encodedInput.semantic,
+                                                 expectedSemantic) ||
+                        encodedInput.semanticInputPolicy != expectedPolicy) {
+                        return fail("typed operation input semantic differs from its registered socket schema");
+                    }
+                }
                 ++encodedIndex;
             }
             if (encodedIndex != encodedInputCount) {
@@ -5661,7 +5995,7 @@ namespace ShaderNode {
             return true;
         };
         const auto validateSchemaOutputs = [&](const ShaderNodeBase& schemaNode,
-                                               const auto& encodedOutputs) {
+                                               auto& encodedOutputs) {
             std::size_t encodedIndex = 0u;
             for (const auto& pin : schemaNode.outputs) {
                 if (!pin || pin->isInput) {
@@ -5673,10 +6007,16 @@ namespace ShaderNode {
                 if (encodedIndex >= encodedOutputs.size()) {
                     return fail("typed program omits a registered operation output socket");
                 }
-                const auto& encodedOutput = encodedOutputs[encodedIndex];
+                auto& encodedOutput = encodedOutputs[encodedIndex];
                 if (encodedOutput.socketId != pin->name ||
                     encodedOutput.valueType != pin->type) {
                     return fail("typed operation output differs from its registered socket schema");
+                }
+                if (typedSchemaVersion >= 2 &&
+                    !matValueSemanticMatches(
+                        encodedOutput.semantic,
+                        matValueSemanticForPin(&schemaNode, pin.get()))) {
+                    return fail("typed operation output semantic differs from its registered socket schema");
                 }
                 ++encodedIndex;
             }
@@ -5709,7 +6049,9 @@ namespace ShaderNode {
         const QJsonObject valueProgramObject = valueProgramValue.toObject();
         if (valueProgramObject.value(QStringLiteral("schemaId")).toString() !=
                 QStringLiteral("artifact.material-value-program") ||
-            valueProgramObject.value(QStringLiteral("schemaVersion")).toInt(-1) != 1) {
+            parseSchemaVersion(
+                valueProgramObject.value(QStringLiteral("schemaVersion"))) !=
+                typedSchemaVersion) {
             fail("unsupported typed value program schema");
             return result;
         }
@@ -5773,9 +6115,14 @@ namespace ShaderNode {
                     fail("typed value node has duplicate input sockets");
                     return result;
                 }
-                node.inputs.append(MaterialGraphValueInput{
-                    parsedInput.socketId, parsedInput.valueType,
-                    parsedInput.operand});
+                MaterialGraphValueInput parsedValueInput;
+                parsedValueInput.socketId = parsedInput.socketId;
+                parsedValueInput.valueType = parsedInput.valueType;
+                parsedValueInput.operand = parsedInput.operand;
+                parsedValueInput.semantic = parsedInput.semantic;
+                parsedValueInput.semanticInputPolicy =
+                    parsedInput.semanticInputPolicy;
+                node.inputs.append(std::move(parsedValueInput));
             }
 
             const QJsonValue outputsValue =
@@ -5805,6 +6152,15 @@ namespace ShaderNode {
                     return result;
                 }
                 output.socketId = socketIdValue.toString().toStdString();
+                if (typedSchemaVersion >= 2 &&
+                    (!matParseValueSemantic(
+                         outputObject.value(QStringLiteral("semantic")),
+                         output.semantic) ||
+                     !matValueSemanticFitsType(output.semantic,
+                                               output.valueType))) {
+                    fail("typed value node output semantic contract is invalid");
+                    return result;
+                }
                 if (!uniqueOutputs.tryEmplace(output.socketId, true).second) {
                     fail("typed value node has duplicate output sockets");
                     return result;
@@ -5822,7 +6178,7 @@ namespace ShaderNode {
                 !validateSchemaInputs(
                     *schemaNode, node.inputs.size(),
                     [&node](std::size_t index)
-                        -> const MaterialGraphValueInput& {
+                        -> MaterialGraphValueInput& {
                         return node.inputs[index];
                     }) ||
                 !validateSchemaOutputs(*schemaNode, node.outputs)) {
@@ -5863,6 +6219,13 @@ namespace ShaderNode {
                 for (const MaterialGraphValueOutput& output : sourceNode.outputs) {
                     if (output.socketId == input.operand.sourceOutput &&
                         output.valueType == input.operand.sourceType) {
+                        if (typedSchemaVersion >= 2 &&
+                            !matValueSemanticLinkCompatible(
+                                output.semantic, input.semantic,
+                                input.semanticInputPolicy)) {
+                            fail("value program link violates its semantic space contract");
+                            return result;
+                        }
                         foundOutput = true;
                         break;
                     }
@@ -5883,7 +6246,9 @@ namespace ShaderNode {
         const QJsonObject surfaceProgramObject = surfaceProgramValue.toObject();
         if (surfaceProgramObject.value(QStringLiteral("schemaId")).toString() !=
                 QStringLiteral("artifact.material-surface-program") ||
-            surfaceProgramObject.value(QStringLiteral("schemaVersion")).toInt(-1) != 1) {
+            parseSchemaVersion(
+                surfaceProgramObject.value(QStringLiteral("schemaVersion"))) !=
+                typedSchemaVersion) {
             fail("unsupported typed surface program schema");
             return result;
         }
@@ -6071,7 +6436,7 @@ namespace ShaderNode {
                         !validateSchemaInputs(
                             *schemaNode, 1u,
                             [&node](std::size_t)
-                                -> const MaterialGraphSurfaceInput& {
+                                -> MaterialGraphSurfaceInput& {
                                 return node.factor;
                             })) {
                         if (result.error.empty()) {
@@ -6083,7 +6448,7 @@ namespace ShaderNode {
                            !validateSchemaInputs(
                                *schemaNode, node.valueInputs.size(),
                                [&node](std::size_t index)
-                                   -> const MaterialGraphSurfaceInput& {
+                                   -> MaterialGraphSurfaceInput& {
                                    return node.valueInputs[index];
                                })) {
                     if (result.error.empty()) {
@@ -6119,6 +6484,12 @@ namespace ShaderNode {
                 for (const MaterialGraphValueOutput& output : sourceNode.outputs) {
                     if (output.socketId == input.operand.sourceOutput &&
                         output.valueType == input.operand.sourceType) {
+                        if (typedSchemaVersion >= 2 &&
+                            !matValueSemanticLinkCompatible(
+                                output.semantic, input.semantic,
+                                input.semanticInputPolicy)) {
+                            return fail("surface link violates its semantic space contract");
+                        }
                         return true;
                     }
                 }
@@ -6157,7 +6528,7 @@ namespace ShaderNode {
         }
         const QJsonValue volumeValue = outputObject.value(QStringLiteral("volume"));
         if (!volumeValue.isNull() && !volumeValue.isUndefined()) {
-            fail("typed surface program schema v1 does not support Volume output");
+            fail("typed surface program schema does not support Volume output");
             return result;
         }
         if (result.surfaceProgram.nodes.isEmpty() ||
