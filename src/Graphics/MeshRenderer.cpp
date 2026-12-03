@@ -1270,6 +1270,9 @@ struct PSInput {
     float4 ShadowPosition : TEXCOORD6;
     float2 UV1 : TEXCOORD8;
     float4 Tangent : TEXCOORD9;
+    float3 ObjectNormalToWorld0 : TEXCOORD10;
+    float3 ObjectNormalToWorld1 : TEXCOORD11;
+    float3 ObjectNormalToWorld2 : TEXCOORD12;
 };
 
 struct InstanceData {
@@ -1325,6 +1328,9 @@ PSInput VSMain(VSInput In, uint InstanceID : SV_InstanceID) {
         normalMatrix = transformMatrix;
     }
     Out.WorldNormal = mul(In.normal, normalMatrix);
+    Out.ObjectNormalToWorld0 = normalMatrix[0];
+    Out.ObjectNormalToWorld1 = normalMatrix[1];
+    Out.ObjectNormalToWorld2 = normalMatrix[2];
     Out.Normal = mul(Out.WorldNormal, (float3x3)ViewMatrix);
     float3 worldTangent = mul(In.tangent.xyz, transformMatrix);
     worldTangent = normalize(worldTangent - Out.WorldNormal *
@@ -1521,6 +1527,9 @@ struct PSInput {
     float4 ShadowPosition : TEXCOORD6;
     float2 UV1 : TEXCOORD8;
     float4 Tangent : TEXCOORD9;
+    float3 ObjectNormalToWorld0 : TEXCOORD10;
+    float3 ObjectNormalToWorld1 : TEXCOORD11;
+    float3 ObjectNormalToWorld2 : TEXCOORD12;
 };
 
 Texture2D g_BaseColorTexture : register(t0);

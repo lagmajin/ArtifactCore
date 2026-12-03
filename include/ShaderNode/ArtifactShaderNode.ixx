@@ -320,10 +320,17 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
-    // Blender Normal Map: tangent-space Color input and world-space Normal
-    // output. The direct BSDF adapter retains tangent encoding for UV override.
+    // Blender Normal Map: converts tangent-, object-, or world-space Color
+    // input into a world-space Normal output. The direct tangent BSDF adapter
+    // retains encoded data for a BSDF UV override.
     class NormalMapNode : public ShaderNodeBase {
     public:
+        enum class Space { Tangent, Object, World };
+        enum class Convention { OpenGL, DirectX };
+
+        Space space = Space::Tangent;
+        Convention convention = Convention::OpenGL;
+
         NormalMapNode(const std::string& nodeId);
         std::string generateHLSL() const override;
     };

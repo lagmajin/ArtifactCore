@@ -1036,6 +1036,9 @@ namespace ShaderNode {
             p[QStringLiteral("rotationRadians")] = static_cast<double>(v->rotationRadians);
             p[QStringLiteral("offsetX")] = static_cast<double>(v->offsetX);
             p[QStringLiteral("offsetY")] = static_cast<double>(v->offsetY);
+        } else if (const auto* v = dynamic_cast<const NormalMapNode*>(n)) {
+            p[QStringLiteral("space")] = static_cast<int>(v->space);
+            p[QStringLiteral("convention")] = static_cast<int>(v->convention);
         } else if (const auto* v = dynamic_cast<const MapRangeNode*>(n)) {
             p[QStringLiteral("interp")] = static_cast<int>(v->interp);
             p[QStringLiteral("clamp")] = v->clampRange;
@@ -1124,6 +1127,11 @@ namespace ShaderNode {
                 matFiniteDouble(p, "rotationRadians", v->rotationRadians));
             v->offsetX = static_cast<float>(matFiniteDouble(p, "offsetX", v->offsetX));
             v->offsetY = static_cast<float>(matFiniteDouble(p, "offsetY", v->offsetY));
+        } else if (auto* v = dynamic_cast<NormalMapNode*>(n)) {
+            v->space = static_cast<NormalMapNode::Space>(
+                std::clamp(p.value(QStringLiteral("space")).toInt(0), 0, 2));
+            v->convention = static_cast<NormalMapNode::Convention>(
+                std::clamp(p.value(QStringLiteral("convention")).toInt(0), 0, 1));
         } else if (auto* v = dynamic_cast<MapRangeNode*>(n)) {
             const int interp = std::clamp(p.value(QStringLiteral("interp")).toInt(0), 0, 3);
             v->interp = static_cast<MapRangeNode::Interp>(interp);
@@ -1400,6 +1408,11 @@ namespace ShaderNode {
                 return result;
             }
             if (type == "ImageTexture" && !validateEnum("slot", 0, 5)) {
+                return result;
+            }
+            if (type == "NormalMap" &&
+                (!validateEnum("space", 0, 2) ||
+                 !validateEnum("convention", 0, 1))) {
                 return result;
             }
             if (type == "MapRange" && !validateEnum("interp", 0, 3)) {
@@ -1812,6 +1825,8 @@ namespace ShaderNode {
                 block += std::format("    float {0}_b = ({0}_t >= 66.0f) ? 1.0f : ((({0}_t <= 19.0f) ? 0.0f : saturate(0.5432068f * log({0}_t - 10.0f) - 1.1962541f)));\n", sid);
                 block += std::format("    float4 {0}_Color = float4({0}_r, {0}_g, {0}_b, 1.0f);\n", sid);
             } else if (dynamic_cast<const NormalMapNode*>(node)) {
+                const auto* normalMapNode =
+                    static_cast<const NormalMapNode*>(node);
                 const std::string strength = resolver.valueExpr(
                     node, "Strength", PinType::Float, "1.0f");
                 const std::string color = resolver.valueExpr(
@@ -1822,13 +1837,46 @@ namespace ShaderNode {
                 block += std::format(
                     "    float2 {0}_normalUv = {1};\n", sid, uv);
                 block += std::format("    float3 {0}_nm = ({1}).rgb * 2.0f - 1.0f;\n", sid, color);
-                block += std::format("    {0}_nm.xy *= {1};\n", sid, strength);
+                if (normalMapNode->convention ==
+                    NormalMapNode::Convention::DirectX) {
+                    block += std::format("    {0}_nm.y = -{0}_nm.y;\n", sid);
+                }
                 block += std::format(
                     "    float3 {0}_TangentEncoded = {0}_nm * 0.5f + 0.5f;\n",
                     sid);
-                block += std::format(
-                    "    float3 {0}_Normal = computeNormalMapped(In.WorldPosition, In.WorldNormal, {0}_normalUv, {0}_TangentEncoded, 1.0f, 1.0f);\n",
-                    sid);
+                if (normalMapNode->space == NormalMapNode::Space::Tangent) {
+                    block += std::format(
+                        "    {0}_nm.xy *= max(({1}), 0.0f);\n", sid, strength);
+                    block += std::format(
+                        "    {0}_TangentEncoded = {0}_nm * 0.5f + 0.5f;\n",
+                        sid);
+                    block += std::format(
+                        "    float3 {0}_Normal = computeNormalMapped(In.WorldPosition, In.WorldNormal, {0}_normalUv, {0}_TangentEncoded, 1.0f, 1.0f);\n",
+                        sid);
+                } else {
+                    block += std::format(
+                        "    float3 {0}_baseNormal = normalize(In.WorldNormal);\n",
+                        sid);
+                    block += std::format(
+                        "    float3 {0}_spaceNormal = {0}_nm;\n", sid);
+                    if (normalMapNode->space == NormalMapNode::Space::Object) {
+                        block += std::format(
+                            "    float3x3 {0}_objectNormalToWorld = float3x3(In.ObjectNormalToWorld0, In.ObjectNormalToWorld1, In.ObjectNormalToWorld2);\n",
+                            sid);
+                        block += std::format(
+                            "    {0}_spaceNormal = mul({0}_spaceNormal, {0}_objectNormalToWorld);\n",
+                            sid);
+                    }
+                    block += std::format(
+                        "    {0}_spaceNormal = dot({0}_spaceNormal, {0}_spaceNormal) > 1e-12f ? normalize({0}_spaceNormal) : {0}_baseNormal;\n",
+                        sid);
+                    block += std::format(
+                        "    float3 {0}_mixedNormal = lerp({0}_baseNormal, {0}_spaceNormal, max(({1}), 0.0f));\n",
+                        sid, strength);
+                    block += std::format(
+                        "    float3 {0}_Normal = dot({0}_mixedNormal, {0}_mixedNormal) > 1e-12f ? normalize({0}_mixedNormal) : {0}_baseNormal;\n",
+                        sid);
+                }
             } else if (dynamic_cast<const BumpNode*>(node)) {
                 const std::string strength = resolver.valueExpr(
                     node, "Strength", PinType::Float, "1.0f");
@@ -2476,8 +2524,12 @@ namespace ShaderNode {
                         if (!normalSource.first || !normalSource.second) {
                             return;
                         }
-                        if (dynamic_cast<const NormalMapNode*>(
-                                normalSource.first)) {
+                        const auto* normalMap =
+                            dynamic_cast<const NormalMapNode*>(
+                                normalSource.first);
+                        if (normalMap &&
+                            normalMap->space ==
+                                NormalMapNode::Space::Tangent) {
                             const std::string normalMapId =
                                 sanitizeShaderId(normalSource.first->id);
                             block += std::format(
