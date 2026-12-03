@@ -1780,6 +1780,62 @@ namespace ShaderNode {
         return {};
     }
 
+    bool matIsRegisteredValueOperation(std::string_view operation) {
+        // Keep this list aligned with matNodeTypeName; closures and graph
+        // outputs are represented by the surface/output records instead.
+        static constexpr std::string_view operations[] = {
+            "Value", "RGB", "TexCoord", "ImageTexture", "Noise",
+            "Voronoi", "Checker", "Gradient", "Math", "MixRGB",
+            "ColorRamp", "Geometry", "Fresnel", "LayerWeight", "Blackbody",
+            "NormalMap", "Bump", "Invert", "Gamma", "HueSatVal",
+            "Luminance", "SeparateColor", "CombineColor", "SeparateXYZ",
+            "CombineXYZ", "VectorMath", "Vector3Scale", "Vector3Dot",
+            "Vector3Cross", "Vector3Distance", "Vector3Length",
+            "Vector3Normalize", "Mapping3D", "Mapping", "MapRange", "Clamp",
+            "LegacyColor", "LegacyAdd"};
+        for (const std::string_view registered : operations) {
+            if (registered == operation) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool matHasRegisteredParameterSchema(const MaterialGraphValueNode& node) {
+        // These constant nodes have closed schemas first; other registered
+        // operations retain generic parameter leaves until their schema lands.
+        if (node.operation == "Value") {
+            return node.parameters.size() == 1u &&
+                   node.parameters[0].path == "/value" &&
+                   node.parameters[0].kind ==
+                       MaterialGraphValueParameterKind::Number;
+        }
+        if (node.operation != "RGB") {
+            return true;
+        }
+        if (node.parameters.size() != 4u) {
+            return false;
+        }
+
+        std::array<bool, 4u> found{};
+        for (const MaterialGraphValueParameter& parameter : node.parameters) {
+            if (parameter.kind != MaterialGraphValueParameterKind::Number) {
+                return false;
+            }
+            std::size_t channelIndex = found.size();
+            if (parameter.path == "/r") channelIndex = 0u;
+            else if (parameter.path == "/g") channelIndex = 1u;
+            else if (parameter.path == "/b") channelIndex = 2u;
+            else if (parameter.path == "/a") channelIndex = 3u;
+            if (channelIndex >= found.size() || found[channelIndex]) {
+                return false;
+            }
+            found[channelIndex] = true;
+        }
+        return std::all_of(found.begin(), found.end(),
+                           [](bool present) { return present; });
+    }
+
     std::unique_ptr<ShaderNodeBase> matCreateNode(const std::string& type,
                                                   const std::string& id,
                                                   const QJsonObject& params) {
@@ -5446,6 +5502,10 @@ namespace ShaderNode {
             MaterialGraphValueNode node;
             node.nodeId = nodeIdValue.toString().toStdString();
             node.operation = operationValue.toString().toStdString();
+            if (!matIsRegisteredValueOperation(node.operation)) {
+                fail("typed value program operation identifier is unknown or is not a value operation");
+                return result;
+            }
             if (!uniqueNodeIds.tryEmplace(node.nodeId, true).second) {
                 fail("typed material program has duplicate node IDs");
                 return result;
@@ -5508,6 +5568,10 @@ namespace ShaderNode {
             }
             if (!parseParameters(nodeObject.value(QStringLiteral("parameters")),
                                  node.parameters)) {
+                return result;
+            }
+            if (!matHasRegisteredParameterSchema(node)) {
+                fail("typed value program parameters do not match the registered operation schema");
                 return result;
             }
             result.valueProgram.nodes.append(std::move(node));
