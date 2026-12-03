@@ -443,6 +443,32 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    // A typed Vector Math node whose sockets follow the selected operation.
+    class VectorMathNode : public ShaderNodeBase {
+    public:
+        enum class Op : int {
+            Add = 0,
+            Subtract = 1,
+            Multiply = 2,
+            Scale = 3,
+            Dot = 4,
+            Cross = 5,
+            Distance = 6,
+            Length = 7,
+            Normalize = 8
+        };
+
+        explicit VectorMathNode(const std::string& nodeId,
+                                Op operation = Op::Add);
+        Op operation() const noexcept;
+        std::string generateHLSL() const override;
+
+    private:
+        friend class NodeGraph;
+        Op operation_ = Op::Add;
+        void configurePins();
+    };
+
     // Two-dimensional UV scale/offset mapping with stable, editable defaults.
     class MappingNode : public ShaderNodeBase {
     public:
@@ -516,6 +542,10 @@ namespace ShaderNode {
         
         ShaderNodeBase* addNode(std::unique_ptr<ShaderNodeBase> node);
         void link(Pin* from, Pin* to);
+        // Changes a Vector Math operation, preserving compatible sockets and
+        // removing links to sockets that the new operation does not expose.
+        bool setVectorMathOperation(VectorMathNode* node,
+                                    VectorMathNode::Op operation);
         // Removes the exact link. No-op when absent.
         bool unlink(Pin* from, Pin* to);
         // Removes whatever feeds the given input pin. No-op when free.

@@ -1,6 +1,7 @@
 module;
 #include <utility>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -522,6 +523,125 @@ namespace ShaderNode {
         inputs[0]->hasDefaultValue = true;
     }
 
+    VectorMathNode::VectorMathNode(const std::string& nodeId, Op operation) {
+        id = nodeId;
+        name = "Vector Math";
+        const int operationIndex = static_cast<int>(operation);
+        operation_ = operationIndex >= static_cast<int>(Op::Add) &&
+                             operationIndex <= static_cast<int>(Op::Normalize)
+                         ? operation
+                         : Op::Add;
+        configurePins();
+    }
+
+    VectorMathNode::Op VectorMathNode::operation() const noexcept {
+        return operation_;
+    }
+
+    void VectorMathNode::configurePins() {
+        struct SocketSpec {
+            const char* name = nullptr;
+            PinType type = PinType::Float;
+            float defaultValue = 0.0f;
+        };
+        std::array<SocketSpec, 2> inputSpecs{};
+        std::size_t inputCount = 0;
+        const auto addVectorSpec = [&](const char* name) {
+            inputSpecs[inputCount++] = SocketSpec{name, PinType::Vector3, 0.0f};
+        };
+        const auto addFloatSpec = [&](const char* name, float value) {
+            inputSpecs[inputCount++] = SocketSpec{name, PinType::Float, value};
+        };
+
+        switch (operation_) {
+            case Op::Add:
+            case Op::Subtract:
+            case Op::Multiply:
+            case Op::Dot:
+            case Op::Cross:
+            case Op::Distance:
+                addVectorSpec("Vector");
+                addVectorSpec("Vector 2");
+                break;
+            case Op::Scale:
+                addVectorSpec("Vector");
+                addFloatSpec("Scale", 1.0f);
+                break;
+            case Op::Length:
+            case Op::Normalize:
+                addVectorSpec("Vector");
+                break;
+        }
+
+        const auto hasSpec = [](const auto& specs, std::size_t count,
+                                const Pin* pin) {
+            return pin && std::any_of(
+                specs.begin(), specs.begin() + count,
+                [pin](const SocketSpec& spec) {
+                    return spec.name && pin->name == spec.name &&
+                           spec.type == pin->type;
+                });
+        };
+        for (auto it = inputs.begin(); it != inputs.end();) {
+            if (!hasSpec(inputSpecs, inputCount, it->get())) {
+                it = inputs.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (std::size_t i = 0; i < inputCount; ++i) {
+            const SocketSpec& spec = inputSpecs[i];
+            const bool exists = std::any_of(
+                inputs.begin(), inputs.end(), [&](const auto& input) {
+                    return input && input->name == spec.name &&
+                           input->type == spec.type;
+                });
+            if (!exists) {
+                addInput(spec.name, spec.type);
+                inputs.back()->defaultValue[0] = spec.defaultValue;
+                inputs.back()->hasDefaultValue = true;
+            }
+        }
+
+        std::array<SocketSpec, 1> outputSpecs{};
+        std::size_t outputCount = 0;
+        switch (operation_) {
+            case Op::Dot:
+            case Op::Distance:
+            case Op::Length:
+                outputSpecs[outputCount++] =
+                    SocketSpec{"Value", PinType::Float, 0.0f};
+                break;
+            case Op::Add:
+            case Op::Subtract:
+            case Op::Multiply:
+            case Op::Scale:
+            case Op::Cross:
+            case Op::Normalize:
+                outputSpecs[outputCount++] =
+                    SocketSpec{"Vector", PinType::Vector3, 0.0f};
+                break;
+        }
+        for (auto it = outputs.begin(); it != outputs.end();) {
+            if (!hasSpec(outputSpecs, outputCount, it->get())) {
+                it = outputs.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (std::size_t i = 0; i < outputCount; ++i) {
+            const SocketSpec& spec = outputSpecs[i];
+            const bool exists = std::any_of(
+                outputs.begin(), outputs.end(), [&](const auto& output) {
+                    return output && output->name == spec.name &&
+                           output->type == spec.type;
+                });
+            if (!exists) {
+                addOutput(spec.name, spec.type);
+            }
+        }
+    }
+
     MappingNode::MappingNode(const std::string& nodeId) {
         id = nodeId;
         name = "Mapping";
@@ -699,6 +819,10 @@ namespace ShaderNode {
         return std::format("// Vector Math Normalize node {} (material-graph only)\n", id);
     }
 
+    std::string VectorMathNode::generateHLSL() const {
+        return std::format("// Vector Math node {} (material-graph only)\n", id);
+    }
+
     std::string MappingNode::generateHLSL() const {
         return std::format("// Mapping node {} (material-graph only)\n", id);
     }
@@ -714,6 +838,63 @@ namespace ShaderNode {
     ShaderNodeBase* NodeGraph::addNode(std::unique_ptr<ShaderNodeBase> node) {
         nodes.push_back(std::move(node));
         return nodes.back().get();
+    }
+
+    bool NodeGraph::setVectorMathOperation(VectorMathNode* node,
+                                          VectorMathNode::Op operation) {
+        if (!node) {
+            return false;
+        }
+        const int operationIndex = static_cast<int>(operation);
+        if (operationIndex < static_cast<int>(VectorMathNode::Op::Add) ||
+            operationIndex > static_cast<int>(VectorMathNode::Op::Normalize)) {
+            return false;
+        }
+        const bool owned = std::any_of(
+            nodes.begin(), nodes.end(), [node](const auto& candidate) {
+                return candidate.get() == node;
+            });
+        if (!owned) {
+            return false;
+        }
+        if (node->operation_ == operation) {
+            return true;
+        }
+
+        const VectorMathNode newLayout(node->id, operation);
+        const auto hasMatchingSocket = [](const auto& sockets,
+                                          const Pin* existing) {
+            return existing && std::any_of(
+                sockets.begin(), sockets.end(), [existing](const auto& socket) {
+                    return socket && socket->name == existing->name &&
+                           socket->type == existing->type;
+                });
+        };
+        for (auto it = links.begin(); it != links.end();) {
+            const Link* link = it->get();
+            if (!link) {
+                ++it;
+                continue;
+            }
+            bool compatible = true;
+            if (link->fromPin && link->fromPin->owner == node) {
+                compatible = hasMatchingSocket(newLayout.outputs,
+                                               link->fromPin);
+            }
+            if (compatible && link->toPin && link->toPin->owner == node) {
+                compatible = hasMatchingSocket(newLayout.inputs,
+                                               link->toPin);
+            }
+            if (!compatible) {
+                it = links.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        node->operation_ = operation;
+        node->configurePins();
+        return true;
     }
 
     void NodeGraph::link(Pin* from, Pin* to) {
@@ -1102,6 +1283,7 @@ namespace ShaderNode {
         if (dynamic_cast<const SeparateColorNode*>(n)) return "SeparateColor";
         if (dynamic_cast<const SeparateXYZNode*>(n)) return "SeparateXYZ";
         if (dynamic_cast<const CombineXYZNode*>(n)) return "CombineXYZ";
+        if (dynamic_cast<const VectorMathNode*>(n)) return "VectorMath";
         if (dynamic_cast<const Vector3ScaleNode*>(n)) return "Vector3Scale";
         if (dynamic_cast<const Vector3DotNode*>(n)) return "Vector3Dot";
         if (dynamic_cast<const Vector3CrossNode*>(n)) return "Vector3Cross";
@@ -1119,7 +1301,8 @@ namespace ShaderNode {
     }
 
     std::unique_ptr<ShaderNodeBase> matCreateNode(const std::string& type,
-                                                  const std::string& id) {
+                                                  const std::string& id,
+                                                  const QJsonObject& params) {
         if (type == "Value") return std::make_unique<ValueNode>(id);
         if (type == "RGB") return std::make_unique<RGBNode>(id);
         if (type == "TexCoord") return std::make_unique<TexCoordNode>(id);
@@ -1148,6 +1331,17 @@ namespace ShaderNode {
         if (type == "SeparateColor") return std::make_unique<SeparateColorNode>(id);
         if (type == "SeparateXYZ") return std::make_unique<SeparateXYZNode>(id);
         if (type == "CombineXYZ") return std::make_unique<CombineXYZNode>(id);
+        if (type == "VectorMath") {
+            const int operation = params.value(QStringLiteral("operation"))
+                                      .toInt(static_cast<int>(VectorMathNode::Op::Add));
+            const int clampedOperation =
+                operation >= static_cast<int>(VectorMathNode::Op::Add) &&
+                        operation <= static_cast<int>(VectorMathNode::Op::Normalize)
+                    ? operation
+                    : static_cast<int>(VectorMathNode::Op::Add);
+            return std::make_unique<VectorMathNode>(
+                id, static_cast<VectorMathNode::Op>(clampedOperation));
+        }
         if (type == "Vector3Scale") return std::make_unique<Vector3ScaleNode>(id);
         if (type == "Vector3Dot") return std::make_unique<Vector3DotNode>(id);
         if (type == "Vector3Cross") return std::make_unique<Vector3CrossNode>(id);
@@ -1180,6 +1374,8 @@ namespace ShaderNode {
         } else if (const auto* v = dynamic_cast<const MathNode*>(n)) {
             p[QStringLiteral("op")] = static_cast<int>(v->op);
             p[QStringLiteral("clamp")] = v->clampResult;
+        } else if (const auto* v = dynamic_cast<const VectorMathNode*>(n)) {
+            p[QStringLiteral("operation")] = static_cast<int>(v->operation());
         } else if (const auto* v = dynamic_cast<const MixRGBNode*>(n)) {
             p[QStringLiteral("blend")] = static_cast<int>(v->blend);
             p[QStringLiteral("clampFactor")] = v->clampFactor;
@@ -1514,12 +1710,12 @@ namespace ShaderNode {
                 result.error = "duplicate node id: " + id;
                 return result;
             }
-            auto created = matCreateNode(type, id);
+            const QJsonObject params = entry.value(QStringLiteral("params")).toObject();
+            auto created = matCreateNode(type, id, params);
             if (!created) {
                 result.error = "unknown node type: " + type;
                 return result;
             }
-            const QJsonObject params = entry.value(QStringLiteral("params")).toObject();
             constexpr double maxFloat =
                 static_cast<double>(std::numeric_limits<float>::max());
             const auto validateFloatValue = [&](const QJsonValue& value,
@@ -1575,6 +1771,9 @@ namespace ShaderNode {
                 }
             }
             if (type == "Math" && !validateEnum("op", 0, 16)) {
+                return result;
+            }
+            if (type == "VectorMath" && !validateEnum("operation", 0, 8)) {
                 return result;
             }
             if (type == "MixRGB" && !validateEnum("blend", 0, 7)) {
@@ -2223,6 +2422,113 @@ namespace ShaderNode {
                     node, "Z", PinType::Float, "0.0f");
                 block += std::format("    float3 {0}_Vector = float3({1}, {2}, {3});\n",
                                      sid, x, y, z);
+            } else if (const auto* n =
+                           dynamic_cast<const VectorMathNode*>(node)) {
+                switch (n->operation()) {
+                    case VectorMathNode::Op::Add: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Vector 2", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = ({1}) + ({2});\n",
+                            sid, a, b);
+                        break;
+                    }
+                    case VectorMathNode::Op::Subtract: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Vector 2", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = ({1}) - ({2});\n",
+                            sid, a, b);
+                        break;
+                    }
+                    case VectorMathNode::Op::Multiply: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Vector 2", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = ({1}) * ({2});\n",
+                            sid, a, b);
+                        break;
+                    }
+                    case VectorMathNode::Op::Scale: {
+                        const std::string vector = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string scale = resolver.valueExpr(
+                            node, "Scale", PinType::Float, "1.0f");
+                        block += std::format(
+                            "    float3 {0}_Vector = ({1}) * ({2});\n",
+                            sid, vector, scale);
+                        break;
+                    }
+                    case VectorMathNode::Op::Dot: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Vector 2", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float {0}_Value = dot(({1}), ({2}));\n",
+                            sid, a, b);
+                        break;
+                    }
+                    case VectorMathNode::Op::Cross: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Vector 2", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = cross(({1}), ({2}));\n",
+                            sid, a, b);
+                        break;
+                    }
+                    case VectorMathNode::Op::Distance: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Vector 2", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float {0}_Value = distance(({1}), ({2}));\n",
+                            sid, a, b);
+                        break;
+                    }
+                    case VectorMathNode::Op::Length: {
+                        const std::string vector = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float {0}_Value = length({1});\n",
+                            sid, vector);
+                        break;
+                    }
+                    case VectorMathNode::Op::Normalize: {
+                        const std::string vector = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = float3(0.0f,0.0f,0.0f);\n"
+                            "    float {0}_lengthSquared = dot(({1}), ({1}));\n"
+                            "    if ({0}_lengthSquared > 0.0f) {{ {0}_Vector = ({1}) * rsqrt({0}_lengthSquared); }}\n",
+                            sid, vector);
+                        break;
+                    }
+                }
             } else if (dynamic_cast<const Vector3ScaleNode*>(node)) {
                 const std::string vector = resolver.valueExpr(
                     node, "Vector", PinType::Vector3,
