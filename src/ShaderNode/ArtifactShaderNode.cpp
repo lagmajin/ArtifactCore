@@ -2543,7 +2543,9 @@ namespace ShaderNode {
             result.error = msg;
             result.requiresTransparentPass = false;
             result.closureCount = 1u;
+            result.valueProgram = {};
             result.surfaceProgram = {};
+            result.valueProgramJson.clear();
             result.surfaceProgramJson.clear();
             result.helperHlsl.clear();
             result.textureResourceCount = 0u;
@@ -2789,6 +2791,89 @@ namespace ShaderNode {
                    dynamic_cast<const EmissionNode*>(node) ||
                    dynamic_cast<const MixShaderNode*>(node);
         };
+        constexpr unsigned int kNoValueNode =
+            std::numeric_limits<unsigned int>::max();
+        ArtifactCore::ArtifactHashMap<const ShaderNodeBase*, unsigned int>
+            valueNodeIndices;
+        valueNodeIndices.reserve(order.size());
+        result.valueProgram.nodes.reserve(order.size());
+        for (const ShaderNodeBase* node : order) {
+            if (!node || node == root || isSurfaceProgramNode(node)) {
+                continue;
+            }
+            const std::string operation = matNodeTypeName(node);
+            if (operation.empty()) {
+                return fail("material graph value node has no stable operation identifier");
+            }
+            if (result.valueProgram.nodes.size() >= kNoValueNode) {
+                return fail("value program exceeds its node-index limit");
+            }
+
+            MaterialGraphValueNode valueNode;
+            valueNode.nodeId = node->id;
+            valueNode.operation = operation;
+            valueNode.inputs.reserve(node->inputs.size());
+            for (const auto& inputPin : node->inputs) {
+                if (!inputPin) {
+                    return fail("value program contains a null input socket");
+                }
+                if (inputPin->type == PinType::Shader) {
+                    continue;
+                }
+
+                MaterialGraphValueInput valueInput;
+                valueInput.socketId = inputPin->name;
+                valueInput.valueType = inputPin->type;
+                valueInput.operand.sourceType = inputPin->type;
+                const auto source = inputSources.find(inputPin.get());
+                if (source != inputSources.end() && source->second &&
+                    source->second->owner) {
+                    valueInput.operand.connected = true;
+                    valueInput.operand.sourceNodeId =
+                        source->second->owner->id;
+                    valueInput.operand.sourceOutput = source->second->name;
+                    valueInput.operand.sourceType = source->second->type;
+                    const auto sourceIndex =
+                        valueNodeIndices.find(source->second->owner);
+                    if (sourceIndex == valueNodeIndices.end() ||
+                        sourceIndex->second >=
+                            result.valueProgram.nodes.size()) {
+                        return fail("value input source is missing or out of topological order");
+                    }
+                    valueInput.operand.hasSourceNodeIndex = true;
+                    valueInput.operand.sourceNodeIndex = sourceIndex->second;
+                }
+                if (inputPin->hasDefaultValue) {
+                    valueInput.operand.usesNodeSemanticDefault = false;
+                    valueInput.operand.hasDefaultValue = true;
+                    for (std::size_t lane = 0; lane < 4u; ++lane) {
+                        valueInput.operand.defaultValue[lane] =
+                            inputPin->defaultValue[lane];
+                    }
+                }
+                valueNode.inputs.append(std::move(valueInput));
+            }
+
+            valueNode.outputs.reserve(node->outputs.size());
+            for (const auto& outputPin : node->outputs) {
+                if (!outputPin) {
+                    return fail("value program contains a null output socket");
+                }
+                if (outputPin->type == PinType::Shader) {
+                    continue;
+                }
+                valueNode.outputs.append(MaterialGraphValueOutput{
+                    outputPin->name, outputPin->type});
+            }
+
+            const unsigned int valueNodeIndex = static_cast<unsigned int>(
+                result.valueProgram.nodes.size());
+            if (!valueNodeIndices.tryEmplace(node, valueNodeIndex).second) {
+                return fail("value program contains a duplicate node reference");
+            }
+            result.valueProgram.nodes.append(std::move(valueNode));
+        }
+
         const auto surfaceKindFor = [](const ShaderNodeBase* node) {
             if (dynamic_cast<const PrincipledBSDFNode*>(node)) {
                 return MaterialGraphSurfaceNodeKind::Principled;
@@ -2810,7 +2895,7 @@ namespace ShaderNode {
             }
             return MaterialGraphSurfaceNodeKind::Mix;
         };
-        const auto surfaceInputFor = [&inputSources](
+        const auto surfaceInputFor = [&inputSources, &valueNodeIndices](
                                          const ShaderNodeBase* owner,
                                          const Pin* pin) {
             MaterialGraphSurfaceInput surfaceInput;
@@ -2827,6 +2912,12 @@ namespace ShaderNode {
                 surfaceInput.operand.sourceNodeId = source->second->owner->id;
                 surfaceInput.operand.sourceOutput = source->second->name;
                 surfaceInput.operand.sourceType = source->second->type;
+                const auto valueSource =
+                    valueNodeIndices.find(source->second->owner);
+                if (valueSource != valueNodeIndices.end()) {
+                    surfaceInput.operand.hasSourceNodeIndex = true;
+                    surfaceInput.operand.sourceNodeIndex = valueSource->second;
+                }
             }
             if (pin->hasDefaultValue) {
                 surfaceInput.operand.usesNodeSemanticDefault = false;
@@ -3037,6 +3128,10 @@ namespace ShaderNode {
                     QString::fromStdString(input.operand.sourceNodeId);
                 sourceObject[QStringLiteral("socketId")] =
                     QString::fromStdString(input.operand.sourceOutput);
+                if (input.operand.hasSourceNodeIndex) {
+                    sourceObject[QStringLiteral("valueNodeIndex")] =
+                        static_cast<double>(input.operand.sourceNodeIndex);
+                }
                 operandObject[QStringLiteral("source")] = sourceObject;
             } else {
                 operandObject[QStringLiteral("source")] =
@@ -3051,6 +3146,13 @@ namespace ShaderNode {
             }
             inputObject[QStringLiteral("operand")] = operandObject;
             return inputObject;
+        };
+        const auto valueInputJson = [&](const MaterialGraphValueInput& input) {
+            MaterialGraphSurfaceInput serializableInput;
+            serializableInput.socketId = input.socketId;
+            serializableInput.valueType = input.valueType;
+            serializableInput.operand = input.operand;
+            return surfaceInputJson(serializableInput);
         };
         const auto surfaceReferenceJson = [&](unsigned int nodeIndex) {
             QJsonObject referenceObject;
@@ -3086,6 +3188,44 @@ namespace ShaderNode {
         }
         surfaceProgramObject[QStringLiteral("sourceGraph")] =
             sourceGraphDocument.object();
+
+        QJsonObject valueProgramObject;
+        valueProgramObject[QStringLiteral("schemaId")] =
+            QStringLiteral("artifact.material-value-program");
+        valueProgramObject[QStringLiteral("schemaVersion")] =
+            static_cast<int>(result.valueProgram.schemaVersion);
+        QJsonArray valueNodeArray;
+        for (const auto& node : result.valueProgram.nodes) {
+            QJsonObject nodeObject;
+            nodeObject[QStringLiteral("nodeId")] =
+                QString::fromStdString(node.nodeId);
+            nodeObject[QStringLiteral("operation")] =
+                QString::fromStdString(node.operation);
+            QJsonArray inputArray;
+            for (const auto& input : node.inputs) {
+                inputArray.append(valueInputJson(input));
+            }
+            nodeObject[QStringLiteral("inputs")] = inputArray;
+            QJsonArray outputArray;
+            for (const auto& output : node.outputs) {
+                QJsonObject outputObject;
+                outputObject[QStringLiteral("socketId")] =
+                    QString::fromStdString(output.socketId);
+                outputObject[QStringLiteral("valueType")] =
+                    pinTypeName(output.valueType);
+                outputArray.append(outputObject);
+            }
+            nodeObject[QStringLiteral("outputs")] = outputArray;
+            valueNodeArray.append(nodeObject);
+        }
+        valueProgramObject[QStringLiteral("nodes")] = valueNodeArray;
+        surfaceProgramObject[QStringLiteral("valueProgram")] =
+            valueProgramObject;
+        const QByteArray valueProgramBytes =
+            QJsonDocument(valueProgramObject).toJson(QJsonDocument::Compact);
+        result.valueProgramJson = std::string(
+            valueProgramBytes.constData(),
+            static_cast<std::size_t>(valueProgramBytes.size()));
 
         QJsonArray surfaceNodeArray;
         for (const auto& node : result.surfaceProgram.nodes) {

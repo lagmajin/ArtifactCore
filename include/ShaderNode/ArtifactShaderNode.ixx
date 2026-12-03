@@ -605,11 +605,40 @@ namespace ShaderNode {
         std::string sourceNodeId;
         std::string sourceOutput;
         PinType sourceType = PinType::Float;
+        // Dense index into MaterialGraphValueProgram::nodes when the source
+        // is a value operation in this compiled graph.
+        bool hasSourceNodeIndex = false;
+        unsigned int sourceNodeIndex = 0u;
         // True when fallback behavior comes from the source node/socket
         // contract instead of an explicit socket value.
         bool usesNodeSemanticDefault = true;
         bool hasDefaultValue = false;
         std::array<float, 4> defaultValue{0.0f, 0.0f, 0.0f, 1.0f};
+    };
+
+    struct MaterialGraphValueInput {
+        std::string socketId;
+        PinType valueType = PinType::Float;
+        MaterialGraphValueOperand operand;
+    };
+
+    struct MaterialGraphValueOutput {
+        std::string socketId;
+        PinType valueType = PinType::Float;
+    };
+
+    // Topologically ordered value operation. `operation` uses the stable node
+    // type identifier also stored in the canonical source graph.
+    struct MaterialGraphValueNode {
+        std::string nodeId;
+        std::string operation;
+        ArtifactCore::ArtifactArray<MaterialGraphValueInput> inputs;
+        ArtifactCore::ArtifactArray<MaterialGraphValueOutput> outputs;
+    };
+
+    struct MaterialGraphValueProgram {
+        unsigned int schemaVersion = 1u;
+        ArtifactCore::ArtifactArray<MaterialGraphValueNode> nodes;
     };
 
     struct MaterialGraphSurfaceInput {
@@ -631,7 +660,8 @@ namespace ShaderNode {
 
     // A topologically ordered surface node. Linked Mix branches refer to
     // earlier nodes; absent branches target the synthetic default Principled.
-    // Value inputs refer to typed sockets in sourceGraph.
+    // Value inputs reference MaterialGraphValueProgram sockets and retain
+    // source graph identifiers for compatibility and diagnostics.
     struct MaterialGraphSurfaceNode {
         std::string nodeId;
         MaterialGraphSurfaceNodeKind kind =
@@ -672,9 +702,11 @@ namespace ShaderNode {
         std::array<MaterialGraphTextureResource,
                    MaxMaterialGraphTextureResources> textureResources{};
         unsigned int textureResourceCount = 0u;
-        // Typed closure topology plus a versioned JSON snapshot containing
-        // the source graph. This is separate from the compatibility HLSL path.
+        // Typed value operations and closure topology plus a versioned JSON
+        // snapshot containing node parameters from the source graph.
+        MaterialGraphValueProgram valueProgram;
         MaterialGraphSurfaceProgram surfaceProgram;
+        std::string valueProgramJson;
         std::string surfaceProgramJson;
         // Body statements. Splice inside the closure evaluator after samples.
         std::string blockHlsl;
