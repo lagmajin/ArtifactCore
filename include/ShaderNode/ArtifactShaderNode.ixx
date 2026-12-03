@@ -725,11 +725,12 @@ namespace ShaderNode {
         ArtifactCore::ArtifactArray<MaterialGraphValueParameter> parameters;
     };
 
-    inline constexpr unsigned int MaterialGraphProgramSchemaVersion = 3u;
+    inline constexpr unsigned int MaterialGraphValueProgramSchemaVersion = 3u;
+    inline constexpr unsigned int MaterialGraphProgramSchemaVersion = 4u;
 
     struct MaterialGraphValueProgram {
         // Version 3 adds a versioned backend-neutral value operation registry.
-        unsigned int schemaVersion = MaterialGraphProgramSchemaVersion;
+        unsigned int schemaVersion = MaterialGraphValueProgramSchemaVersion;
         ArtifactCore::ArtifactArray<MaterialGraphValueNode> nodes;
     };
 
@@ -753,6 +754,23 @@ namespace ShaderNode {
         Mix
     };
 
+    struct MaterialGraphSurfaceOperationDescriptor {
+        // Registry descriptors and their identifier strings have static lifetime.
+        MaterialGraphSurfaceNodeKind kind =
+            MaterialGraphSurfaceNodeKind::DefaultPrincipled;
+        const char* operationId = nullptr;
+        const char* semanticId = nullptr;
+        unsigned int schemaVersion = 1u;
+    };
+
+    const MaterialGraphSurfaceOperationDescriptor*
+    findMaterialGraphSurfaceOperationDescriptor(
+        MaterialGraphSurfaceNodeKind kind, unsigned int schemaVersion);
+    // Returns the highest registered schema version for this surface kind.
+    const MaterialGraphSurfaceOperationDescriptor*
+    findCurrentMaterialGraphSurfaceOperationDescriptor(
+        MaterialGraphSurfaceNodeKind kind);
+
     // A topologically ordered surface node. Linked Mix branches refer to
     // earlier nodes; absent branches target the synthetic default Principled.
     // Value inputs reference MaterialGraphValueProgram sockets and retain
@@ -761,6 +779,9 @@ namespace ShaderNode {
         std::string nodeId;
         MaterialGraphSurfaceNodeKind kind =
             MaterialGraphSurfaceNodeKind::DefaultPrincipled;
+        std::string operation;
+        std::string operationSemanticId;
+        unsigned int operationSchemaVersion = 1u;
         ArtifactCore::ArtifactArray<MaterialGraphSurfaceInput> valueInputs;
         ArtifactCore::ArtifactArray<MaterialGraphValueParameter> parameters;
         bool hasFactor = false;
@@ -777,8 +798,11 @@ namespace ShaderNode {
         unsigned int volumeNodeIndex = 0u;
     };
 
+    inline constexpr unsigned int MaterialGraphSurfaceProgramSchemaVersion = 4u;
+
     struct MaterialGraphSurfaceProgram {
-        unsigned int schemaVersion = MaterialGraphProgramSchemaVersion;
+        // Version 4 adds versioned backend-neutral surface operation contracts.
+        unsigned int schemaVersion = MaterialGraphSurfaceProgramSchemaVersion;
         ArtifactCore::ArtifactArray<MaterialGraphSurfaceNode> nodes;
         MaterialGraphSurfaceOutput output;
     };

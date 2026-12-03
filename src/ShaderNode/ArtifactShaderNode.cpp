@@ -72,6 +72,26 @@ namespace ShaderNode {
             {"LegacyColor", "artifact.value.legacy.color", 1u},
             {"LegacyAdd", "artifact.value.legacy.scalar_add", 1u},
         };
+
+    constexpr MaterialGraphSurfaceOperationDescriptor
+        kMaterialGraphSurfaceOperations[] = {
+            {MaterialGraphSurfaceNodeKind::DefaultPrincipled,
+             "DefaultPrincipled", "artifact.surface.default_principled", 1u},
+            {MaterialGraphSurfaceNodeKind::Principled,
+             "Principled", "artifact.surface.principled_bsdf", 1u},
+            {MaterialGraphSurfaceNodeKind::Diffuse,
+             "DiffuseBSDF", "artifact.surface.diffuse_bsdf", 1u},
+            {MaterialGraphSurfaceNodeKind::Glossy,
+             "GlossyBSDF", "artifact.surface.glossy_bsdf", 1u},
+            {MaterialGraphSurfaceNodeKind::Glass,
+             "GlassBSDF", "artifact.surface.glass_bsdf", 1u},
+            {MaterialGraphSurfaceNodeKind::Holdout,
+             "Holdout", "artifact.surface.holdout", 1u},
+            {MaterialGraphSurfaceNodeKind::Emission,
+             "Emission", "artifact.surface.emission", 1u},
+            {MaterialGraphSurfaceNodeKind::Mix,
+             "MixShader", "artifact.surface.mix", 1u},
+        };
     }
 
     const MaterialGraphValueOperationDescriptor*
@@ -94,6 +114,31 @@ namespace ShaderNode {
         for (const auto& descriptor : kMaterialGraphValueOperations) {
             if (descriptor.operationId &&
                 operationId == descriptor.operationId &&
+                (!current || descriptor.schemaVersion > current->schemaVersion)) {
+                current = &descriptor;
+            }
+        }
+        return current;
+    }
+
+    const MaterialGraphSurfaceOperationDescriptor*
+    findMaterialGraphSurfaceOperationDescriptor(
+        MaterialGraphSurfaceNodeKind kind, unsigned int schemaVersion) {
+        for (const auto& descriptor : kMaterialGraphSurfaceOperations) {
+            if (descriptor.kind == kind &&
+                descriptor.schemaVersion == schemaVersion) {
+                return &descriptor;
+            }
+        }
+        return nullptr;
+    }
+
+    const MaterialGraphSurfaceOperationDescriptor*
+    findCurrentMaterialGraphSurfaceOperationDescriptor(
+        MaterialGraphSurfaceNodeKind kind) {
+        const MaterialGraphSurfaceOperationDescriptor* current = nullptr;
+        for (const auto& descriptor : kMaterialGraphSurfaceOperations) {
+            if (descriptor.kind == kind &&
                 (!current || descriptor.schemaVersion > current->schemaVersion)) {
                 current = &descriptor;
             }
@@ -3257,6 +3302,19 @@ namespace ShaderNode {
             }
             return MaterialGraphSurfaceNodeKind::Mix;
         };
+        const auto setSurfaceOperationIdentity = [](
+            MaterialGraphSurfaceNode& surfaceNode) {
+            const auto* descriptor =
+                findCurrentMaterialGraphSurfaceOperationDescriptor(
+                    surfaceNode.kind);
+            if (!descriptor) {
+                return false;
+            }
+            surfaceNode.operation = descriptor->operationId;
+            surfaceNode.operationSemanticId = descriptor->semanticId;
+            surfaceNode.operationSchemaVersion = descriptor->schemaVersion;
+            return true;
+        };
         const auto surfaceInputFor = [&inputSources, &valueNodeIndices](
                                          const ShaderNodeBase* owner,
                                          const Pin* pin) {
@@ -3311,6 +3369,9 @@ namespace ShaderNode {
             MaterialGraphSurfaceNode defaultSurface;
             defaultSurface.kind =
                 MaterialGraphSurfaceNodeKind::DefaultPrincipled;
+            if (!setSurfaceOperationIdentity(defaultSurface)) {
+                return fail("default surface has no registered operation contract");
+            }
             result.surfaceProgram.nodes.append(std::move(defaultSurface));
             surfaceNodeOwners.push_back(nullptr);
         }
@@ -3325,6 +3386,9 @@ namespace ShaderNode {
             MaterialGraphSurfaceNode surfaceNode;
             surfaceNode.nodeId = node->id;
             surfaceNode.kind = surfaceKindFor(node);
+            if (!setSurfaceOperationIdentity(surfaceNode)) {
+                return fail("surface node has no registered operation contract");
+            }
             if (const auto* mix = dynamic_cast<const MixShaderNode*>(node)) {
                 const Pin* factorPin = resolver.inputPinFor(mix, "Fac");
                 if (!factorPin || factorPin->type != PinType::Float) {
@@ -3782,6 +3846,12 @@ namespace ShaderNode {
                     QString::fromStdString(node.nodeId);
             }
             nodeObject[QStringLiteral("kind")] = surfaceKindName(node.kind);
+            nodeObject[QStringLiteral("operation")] =
+                QString::fromStdString(node.operation);
+            nodeObject[QStringLiteral("operationSemanticId")] =
+                QString::fromStdString(node.operationSemanticId);
+            nodeObject[QStringLiteral("operationSchemaVersion")] =
+                static_cast<int>(node.operationSchemaVersion);
             nodeObject[QStringLiteral("parameters")] =
                 valueParametersJson(node.parameters);
             QJsonArray inputArray;
@@ -5576,13 +5646,17 @@ namespace ShaderNode {
         if (root.value(QStringLiteral("schemaId")).toString() !=
                 QStringLiteral("artifact.material-program") ||
             (typedSchemaVersion != 1 && typedSchemaVersion != 2 &&
+             typedSchemaVersion != 3 &&
              typedSchemaVersion != static_cast<int>(
                  MaterialGraphProgramSchemaVersion))) {
             fail("unsupported typed material program schema");
             return result;
         }
         result.valueProgram.schemaVersion =
-            static_cast<unsigned int>(typedSchemaVersion);
+            typedSchemaVersion >= static_cast<int>(
+                MaterialGraphValueProgramSchemaVersion)
+                ? MaterialGraphValueProgramSchemaVersion
+                : static_cast<unsigned int>(typedSchemaVersion);
         result.surfaceProgram.schemaVersion =
             static_cast<unsigned int>(typedSchemaVersion);
 
@@ -6089,21 +6163,6 @@ namespace ShaderNode {
             }
             return true;
         };
-        const auto surfaceOperationFor = [](MaterialGraphSurfaceNodeKind kind)
-            -> std::string_view {
-            switch (kind) {
-                case MaterialGraphSurfaceNodeKind::Principled: return "Principled";
-                case MaterialGraphSurfaceNodeKind::Diffuse: return "DiffuseBSDF";
-                case MaterialGraphSurfaceNodeKind::Glossy: return "GlossyBSDF";
-                case MaterialGraphSurfaceNodeKind::Glass: return "GlassBSDF";
-                case MaterialGraphSurfaceNodeKind::Holdout: return "Holdout";
-                case MaterialGraphSurfaceNodeKind::Emission: return "Emission";
-                case MaterialGraphSurfaceNodeKind::Mix: return "MixShader";
-                case MaterialGraphSurfaceNodeKind::DefaultPrincipled: break;
-            }
-            return {};
-        };
-
         const QJsonValue valueProgramValue =
             root.value(QStringLiteral("valueProgram"));
         if (!valueProgramValue.isObject()) {
@@ -6115,7 +6174,7 @@ namespace ShaderNode {
                 QStringLiteral("artifact.material-value-program") ||
             parseSchemaVersion(
                 valueProgramObject.value(QStringLiteral("schemaVersion"))) !=
-                typedSchemaVersion) {
+                static_cast<int>(result.valueProgram.schemaVersion)) {
             fail("unsupported typed value program schema");
             return result;
         }
@@ -6431,6 +6490,43 @@ namespace ShaderNode {
                 fail("typed surface program node kind is unknown");
                 return result;
             }
+            if (typedSchemaVersion >= 4) {
+                const QJsonValue operationValue =
+                    nodeObject.value(QStringLiteral("operation"));
+                const QJsonValue semanticIdValue =
+                    nodeObject.value(QStringLiteral("operationSemanticId"));
+                const int operationSchemaVersion = parseSchemaVersion(
+                    nodeObject.value(QStringLiteral("operationSchemaVersion")));
+                const auto* descriptor = operationSchemaVersion > 0
+                    ? findMaterialGraphSurfaceOperationDescriptor(
+                          node.kind,
+                          static_cast<unsigned int>(operationSchemaVersion))
+                    : nullptr;
+                if (!operationValue.isString() ||
+                    !semanticIdValue.isString() || !descriptor ||
+                    operationValue.toString().toStdString() !=
+                        descriptor->operationId ||
+                    semanticIdValue.toString().toStdString() !=
+                        descriptor->semanticId) {
+                    fail("typed surface operation identity or schema version is unsupported");
+                    return result;
+                }
+                node.operation = operationValue.toString().toStdString();
+                node.operationSemanticId =
+                    semanticIdValue.toString().toStdString();
+                node.operationSchemaVersion =
+                    static_cast<unsigned int>(operationSchemaVersion);
+            } else {
+                const auto* legacyDescriptor =
+                    findMaterialGraphSurfaceOperationDescriptor(node.kind, 1u);
+                if (!legacyDescriptor) {
+                    fail("typed legacy surface kind has no version-1 operation contract");
+                    return result;
+                }
+                node.operation = legacyDescriptor->operationId;
+                node.operationSemanticId = legacyDescriptor->semanticId;
+                node.operationSchemaVersion = legacyDescriptor->schemaVersion;
+            }
             const QJsonValue nodeIdValue =
                 nodeObject.value(QStringLiteral("nodeId"));
             if (node.kind == MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
@@ -6516,11 +6612,9 @@ namespace ShaderNode {
                 return result;
             }
             if (node.kind != MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
-                const std::string_view operation =
-                    surfaceOperationFor(node.kind);
                 std::unique_ptr<ShaderNodeBase> schemaNode;
-                if (operation.empty() ||
-                    !createSchemaNode(std::string(operation), node.nodeId,
+                if (node.operation.empty() ||
+                    !createSchemaNode(node.operation, node.nodeId,
                                       nodeParameters, schemaNode)) {
                     return result;
                 }
