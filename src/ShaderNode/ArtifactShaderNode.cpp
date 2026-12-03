@@ -486,6 +486,42 @@ namespace ShaderNode {
         inputs[1]->hasDefaultValue = true;
     }
 
+    Vector3CrossNode::Vector3CrossNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Vector Math Cross Product";
+        addInput("A", PinType::Vector3);
+        addInput("B", PinType::Vector3);
+        addOutput("Vector", PinType::Vector3);
+        inputs[0]->hasDefaultValue = true;
+        inputs[1]->hasDefaultValue = true;
+    }
+
+    Vector3DistanceNode::Vector3DistanceNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Vector Math Distance";
+        addInput("A", PinType::Vector3);
+        addInput("B", PinType::Vector3);
+        addOutput("Value", PinType::Float);
+        inputs[0]->hasDefaultValue = true;
+        inputs[1]->hasDefaultValue = true;
+    }
+
+    Vector3LengthNode::Vector3LengthNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Vector Math Length";
+        addInput("Vector", PinType::Vector3);
+        addOutput("Value", PinType::Float);
+        inputs[0]->hasDefaultValue = true;
+    }
+
+    Vector3NormalizeNode::Vector3NormalizeNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Vector Math Normalize";
+        addInput("Vector", PinType::Vector3);
+        addOutput("Vector", PinType::Vector3);
+        inputs[0]->hasDefaultValue = true;
+    }
+
     MappingNode::MappingNode(const std::string& nodeId) {
         id = nodeId;
         name = "Mapping";
@@ -645,6 +681,22 @@ namespace ShaderNode {
 
     std::string Vector3DotNode::generateHLSL() const {
         return std::format("// Vector Math Dot Product node {} (material-graph only)\n", id);
+    }
+
+    std::string Vector3CrossNode::generateHLSL() const {
+        return std::format("// Vector Math Cross Product node {} (material-graph only)\n", id);
+    }
+
+    std::string Vector3DistanceNode::generateHLSL() const {
+        return std::format("// Vector Math Distance node {} (material-graph only)\n", id);
+    }
+
+    std::string Vector3LengthNode::generateHLSL() const {
+        return std::format("// Vector Math Length node {} (material-graph only)\n", id);
+    }
+
+    std::string Vector3NormalizeNode::generateHLSL() const {
+        return std::format("// Vector Math Normalize node {} (material-graph only)\n", id);
     }
 
     std::string MappingNode::generateHLSL() const {
@@ -1052,6 +1104,10 @@ namespace ShaderNode {
         if (dynamic_cast<const CombineXYZNode*>(n)) return "CombineXYZ";
         if (dynamic_cast<const Vector3ScaleNode*>(n)) return "Vector3Scale";
         if (dynamic_cast<const Vector3DotNode*>(n)) return "Vector3Dot";
+        if (dynamic_cast<const Vector3CrossNode*>(n)) return "Vector3Cross";
+        if (dynamic_cast<const Vector3DistanceNode*>(n)) return "Vector3Distance";
+        if (dynamic_cast<const Vector3LengthNode*>(n)) return "Vector3Length";
+        if (dynamic_cast<const Vector3NormalizeNode*>(n)) return "Vector3Normalize";
         if (dynamic_cast<const MappingNode*>(n)) return "Mapping";
         if (dynamic_cast<const MapRangeNode*>(n)) return "MapRange";
         if (dynamic_cast<const ClampNode*>(n)) return "Clamp";
@@ -1094,6 +1150,10 @@ namespace ShaderNode {
         if (type == "CombineXYZ") return std::make_unique<CombineXYZNode>(id);
         if (type == "Vector3Scale") return std::make_unique<Vector3ScaleNode>(id);
         if (type == "Vector3Dot") return std::make_unique<Vector3DotNode>(id);
+        if (type == "Vector3Cross") return std::make_unique<Vector3CrossNode>(id);
+        if (type == "Vector3Distance") return std::make_unique<Vector3DistanceNode>(id);
+        if (type == "Vector3Length") return std::make_unique<Vector3LengthNode>(id);
+        if (type == "Vector3Normalize") return std::make_unique<Vector3NormalizeNode>(id);
         if (type == "Mapping") return std::make_unique<MappingNode>(id);
         if (type == "MapRange") return std::make_unique<MapRangeNode>(id);
         if (type == "Clamp") return std::make_unique<ClampNode>(id);
@@ -2182,6 +2242,42 @@ namespace ShaderNode {
                 block += std::format(
                     "    float {0}_Value = dot(({1}), ({2}));\n",
                     sid, a, b);
+            } else if (dynamic_cast<const Vector3CrossNode*>(node)) {
+                const std::string a = resolver.valueExpr(
+                    node, "A", PinType::Vector3,
+                    "float3(0.0f,0.0f,0.0f)");
+                const std::string b = resolver.valueExpr(
+                    node, "B", PinType::Vector3,
+                    "float3(0.0f,0.0f,0.0f)");
+                block += std::format(
+                    "    float3 {0}_Vector = cross(({1}), ({2}));\n",
+                    sid, a, b);
+            } else if (dynamic_cast<const Vector3DistanceNode*>(node)) {
+                const std::string a = resolver.valueExpr(
+                    node, "A", PinType::Vector3,
+                    "float3(0.0f,0.0f,0.0f)");
+                const std::string b = resolver.valueExpr(
+                    node, "B", PinType::Vector3,
+                    "float3(0.0f,0.0f,0.0f)");
+                block += std::format(
+                    "    float {0}_Value = distance(({1}), ({2}));\n",
+                    sid, a, b);
+            } else if (dynamic_cast<const Vector3LengthNode*>(node)) {
+                const std::string vector = resolver.valueExpr(
+                    node, "Vector", PinType::Vector3,
+                    "float3(0.0f,0.0f,0.0f)");
+                block += std::format(
+                    "    float {0}_Value = length({1});\n",
+                    sid, vector);
+            } else if (dynamic_cast<const Vector3NormalizeNode*>(node)) {
+                const std::string vector = resolver.valueExpr(
+                    node, "Vector", PinType::Vector3,
+                    "float3(0.0f,0.0f,0.0f)");
+                block += std::format(
+                    "    float3 {0}_Vector = float3(0.0f,0.0f,0.0f);\n"
+                    "    float {0}_lengthSquared = dot(({1}), ({1}));\n"
+                    "    if ({0}_lengthSquared > 0.0f) {{ {0}_Vector = ({1}) * rsqrt({0}_lengthSquared); }}\n",
+                    sid, vector);
             } else if (const auto* n = dynamic_cast<const MapRangeNode*>(node)) {
                 const std::string v = resolver.valueExpr(
                     node, "Value", PinType::Float, "1.0f");

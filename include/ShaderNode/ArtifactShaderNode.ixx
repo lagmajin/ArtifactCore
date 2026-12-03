@@ -415,6 +415,34 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    // Blender Vector Math Cross Product: two Vector3 inputs to one Vector3.
+    class Vector3CrossNode : public ShaderNodeBase {
+    public:
+        Vector3CrossNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
+    // Blender Vector Math Distance: two Vector3 inputs to one Float.
+    class Vector3DistanceNode : public ShaderNodeBase {
+    public:
+        Vector3DistanceNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
+    // Blender Vector Math Length: one Vector3 input to one Float.
+    class Vector3LengthNode : public ShaderNodeBase {
+    public:
+        Vector3LengthNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
+    // Blender Vector Math Normalize, with a zero-vector result for zero input.
+    class Vector3NormalizeNode : public ShaderNodeBase {
+    public:
+        Vector3NormalizeNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
     // Two-dimensional UV scale/offset mapping with stable, editable defaults.
     class MappingNode : public ShaderNodeBase {
     public:
