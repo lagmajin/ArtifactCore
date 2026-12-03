@@ -401,6 +401,20 @@ namespace ShaderNode {
         std::string generateHLSL() const override;
     };
 
+    // Blender Vector Math Scale: Vector3 multiplied by a scalar Float.
+    class Vector3ScaleNode : public ShaderNodeBase {
+    public:
+        Vector3ScaleNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
+    // Blender Vector Math Dot Product: two Vector3 inputs to one Float.
+    class Vector3DotNode : public ShaderNodeBase {
+    public:
+        Vector3DotNode(const std::string& nodeId);
+        std::string generateHLSL() const override;
+    };
+
     // Two-dimensional UV scale/offset mapping with stable, editable defaults.
     class MappingNode : public ShaderNodeBase {
     public:

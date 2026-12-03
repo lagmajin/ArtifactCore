@@ -465,6 +465,27 @@ namespace ShaderNode {
         addOutput("Vector", PinType::Vector3);
     }
 
+    Vector3ScaleNode::Vector3ScaleNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Vector Math Scale";
+        addInput("Vector", PinType::Vector3);
+        addInput("Scale", PinType::Float);
+        addOutput("Vector", PinType::Vector3);
+        inputs[0]->hasDefaultValue = true;
+        inputs[1]->defaultValue[0] = 1.0f;
+        inputs[1]->hasDefaultValue = true;
+    }
+
+    Vector3DotNode::Vector3DotNode(const std::string& nodeId) {
+        id = nodeId;
+        name = "Vector Math Dot Product";
+        addInput("A", PinType::Vector3);
+        addInput("B", PinType::Vector3);
+        addOutput("Value", PinType::Float);
+        inputs[0]->hasDefaultValue = true;
+        inputs[1]->hasDefaultValue = true;
+    }
+
     MappingNode::MappingNode(const std::string& nodeId) {
         id = nodeId;
         name = "Mapping";
@@ -616,6 +637,14 @@ namespace ShaderNode {
 
     std::string CombineXYZNode::generateHLSL() const {
         return std::format("// Combine XYZ node {} (material-graph only)\n", id);
+    }
+
+    std::string Vector3ScaleNode::generateHLSL() const {
+        return std::format("// Vector Math Scale node {} (material-graph only)\n", id);
+    }
+
+    std::string Vector3DotNode::generateHLSL() const {
+        return std::format("// Vector Math Dot Product node {} (material-graph only)\n", id);
     }
 
     std::string MappingNode::generateHLSL() const {
@@ -1021,6 +1050,8 @@ namespace ShaderNode {
         if (dynamic_cast<const SeparateColorNode*>(n)) return "SeparateColor";
         if (dynamic_cast<const SeparateXYZNode*>(n)) return "SeparateXYZ";
         if (dynamic_cast<const CombineXYZNode*>(n)) return "CombineXYZ";
+        if (dynamic_cast<const Vector3ScaleNode*>(n)) return "Vector3Scale";
+        if (dynamic_cast<const Vector3DotNode*>(n)) return "Vector3Dot";
         if (dynamic_cast<const MappingNode*>(n)) return "Mapping";
         if (dynamic_cast<const MapRangeNode*>(n)) return "MapRange";
         if (dynamic_cast<const ClampNode*>(n)) return "Clamp";
@@ -1061,6 +1092,8 @@ namespace ShaderNode {
         if (type == "SeparateColor") return std::make_unique<SeparateColorNode>(id);
         if (type == "SeparateXYZ") return std::make_unique<SeparateXYZNode>(id);
         if (type == "CombineXYZ") return std::make_unique<CombineXYZNode>(id);
+        if (type == "Vector3Scale") return std::make_unique<Vector3ScaleNode>(id);
+        if (type == "Vector3Dot") return std::make_unique<Vector3DotNode>(id);
         if (type == "Mapping") return std::make_unique<MappingNode>(id);
         if (type == "MapRange") return std::make_unique<MapRangeNode>(id);
         if (type == "Clamp") return std::make_unique<ClampNode>(id);
@@ -2130,6 +2163,25 @@ namespace ShaderNode {
                     node, "Z", PinType::Float, "0.0f");
                 block += std::format("    float3 {0}_Vector = float3({1}, {2}, {3});\n",
                                      sid, x, y, z);
+            } else if (dynamic_cast<const Vector3ScaleNode*>(node)) {
+                const std::string vector = resolver.valueExpr(
+                    node, "Vector", PinType::Vector3,
+                    "float3(0.0f,0.0f,0.0f)");
+                const std::string scale = resolver.valueExpr(
+                    node, "Scale", PinType::Float, "1.0f");
+                block += std::format(
+                    "    float3 {0}_Vector = ({1}) * ({2});\n",
+                    sid, vector, scale);
+            } else if (dynamic_cast<const Vector3DotNode*>(node)) {
+                const std::string a = resolver.valueExpr(
+                    node, "A", PinType::Vector3,
+                    "float3(0.0f,0.0f,0.0f)");
+                const std::string b = resolver.valueExpr(
+                    node, "B", PinType::Vector3,
+                    "float3(0.0f,0.0f,0.0f)");
+                block += std::format(
+                    "    float {0}_Value = dot(({1}), ({2}));\n",
+                    sid, a, b);
             } else if (const auto* n = dynamic_cast<const MapRangeNode*>(node)) {
                 const std::string v = resolver.valueExpr(
                     node, "Value", PinType::Float, "1.0f");
