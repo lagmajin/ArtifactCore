@@ -59,6 +59,34 @@ namespace ShaderNode {
     }
 
     std::string sanitizeShaderId(const std::string& id) {
+        constexpr std::string_view encodedPrefix = "artId_";
+        static constexpr char hex[] = "0123456789abcdef";
+        const auto isDigit = [](unsigned char c) {
+            return c >= '0' && c <= '9';
+        };
+        const auto isHex = [](unsigned char c) {
+            return (c >= '0' && c <= '9') ||
+                   (c >= 'a' && c <= 'f') ||
+                   (c >= 'A' && c <= 'F');
+        };
+
+        // Literal IDs can imitate compact byte escapes, and the numeric
+        // prefix can alias IDs that already start with "n_". Retag those IDs
+        // with their full byte sequence so each source ID remains distinct.
+        bool needsUnambiguousEncoding = id.empty();
+        if (id.size() >= 2 && id[0] == 'n' && id[1] == '_' &&
+            (id.size() == 2 || isDigit(static_cast<unsigned char>(id[2])))) {
+            needsUnambiguousEncoding = true;
+        }
+        for (std::size_t index = 0; index + 2 < id.size(); ++index) {
+            if (id[index] == '_' &&
+                isHex(static_cast<unsigned char>(id[index + 1])) &&
+                isHex(static_cast<unsigned char>(id[index + 2]))) {
+                needsUnambiguousEncoding = true;
+                break;
+            }
+        }
+
         std::string out;
         out.reserve(id.size() + 2);
         for (unsigned char c : id) {
@@ -68,10 +96,7 @@ namespace ShaderNode {
             if (ok) {
                 out.push_back(static_cast<char>(c));
             } else {
-                // Encode other characters (e.g. '-') as _XX so that distinct
-                // source ids such as "base-color" and "base_color" cannot
-                // collapse onto the same HLSL identifier prefix.
-                static const char* hex = "0123456789abcdef";
+                // Preserve the existing compact spelling for ordinary IDs.
                 out.push_back('_');
                 out.push_back(hex[c >> 4]);
                 out.push_back(hex[c & 0x0f]);
@@ -79,6 +104,19 @@ namespace ShaderNode {
         }
         if (out.empty() || (out[0] >= '0' && out[0] <= '9')) {
             out = "n_" + out;
+        }
+        if (out.compare(0, encodedPrefix.size(), encodedPrefix.data(),
+                        encodedPrefix.size()) == 0) {
+            needsUnambiguousEncoding = true;
+        }
+        if (needsUnambiguousEncoding) {
+            std::string encoded{encodedPrefix};
+            encoded.reserve(encodedPrefix.size() + id.size() * 2u);
+            for (unsigned char c : id) {
+                encoded.push_back(hex[c >> 4]);
+                encoded.push_back(hex[c & 0x0f]);
+            }
+            return encoded;
         }
         return out;
     }
