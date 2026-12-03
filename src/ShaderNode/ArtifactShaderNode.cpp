@@ -5163,5 +5163,691 @@ namespace ShaderNode {
         return result;
     }
 
+    MaterialGraphProgramDecodeResult decodeMaterialGraphProgramJson(
+        const std::string& json) {
+        MaterialGraphProgramDecodeResult result;
+        const auto fail = [&result](const char* message) {
+            result.ok = false;
+            result.error = message;
+            return false;
+        };
+        const QByteArray bytes(json.data(), static_cast<qsizetype>(json.size()));
+        QJsonParseError parseError{};
+        const QJsonDocument document =
+            QJsonDocument::fromJson(bytes, &parseError);
+        if (parseError.error != QJsonParseError::NoError ||
+            !document.isObject()) {
+            fail("typed material program is not a valid JSON object");
+            return result;
+        }
+        const QJsonObject root = document.object();
+        if (root.value(QStringLiteral("schemaId")).toString() !=
+                QStringLiteral("artifact.material-program") ||
+            root.value(QStringLiteral("schemaVersion")).toInt(-1) != 1) {
+            fail("unsupported typed material program schema");
+            return result;
+        }
+
+        const auto parsePinType = [](const QJsonValue& value, PinType& type) {
+            if (!value.isString()) {
+                return false;
+            }
+            const QString name = value.toString();
+            if (name == QStringLiteral("Float")) type = PinType::Float;
+            else if (name == QStringLiteral("Vector2")) type = PinType::Vector2;
+            else if (name == QStringLiteral("Vector3")) type = PinType::Vector3;
+            else if (name == QStringLiteral("Vector4")) type = PinType::Vector4;
+            else if (name == QStringLiteral("Texture2D")) type = PinType::Texture2D;
+            else if (name == QStringLiteral("Shader")) type = PinType::Shader;
+            else return false;
+            return true;
+        };
+        const auto parseUnsignedIndex = [](const QJsonValue& value,
+                                           unsigned int& index) {
+            if (!value.isDouble()) {
+                return false;
+            }
+            const double number = value.toDouble();
+            if (!std::isfinite(number) || number < 0.0 ||
+                number > static_cast<double>(
+                    std::numeric_limits<unsigned int>::max()) ||
+                std::floor(number) != number) {
+                return false;
+            }
+            index = static_cast<unsigned int>(number);
+            return true;
+        };
+        const auto parseParameters = [&](const QJsonValue& value,
+                                         auto& destination) {
+            if (!value.isArray()) {
+                return fail("typed node parameters must be an array");
+            }
+            const QJsonArray entries = value.toArray();
+            destination.reserve(static_cast<std::size_t>(entries.size()));
+            ArtifactCore::ArtifactHashMap<std::string, bool> uniquePaths;
+            uniquePaths.reserve(static_cast<std::size_t>(entries.size()));
+            for (const QJsonValue& entryValue : entries) {
+                if (!entryValue.isObject()) {
+                    return fail("typed node parameter entry must be an object");
+                }
+                const QJsonObject entry = entryValue.toObject();
+                const QJsonValue pathValue = entry.value(QStringLiteral("path"));
+                const QJsonValue kindValue = entry.value(QStringLiteral("kind"));
+                if (!pathValue.isString() || !kindValue.isString()) {
+                    return fail("typed node parameter path or kind is missing");
+                }
+                MaterialGraphValueParameter parameter;
+                parameter.path = pathValue.toString().toStdString();
+                if (parameter.path.empty() || parameter.path.front() != '/') {
+                    return fail("typed node parameter path is not a JSON Pointer");
+                }
+                for (std::size_t offset = 0; offset < parameter.path.size(); ++offset) {
+                    if (parameter.path[offset] == '~') {
+                        if (offset + 1u >= parameter.path.size() ||
+                            (parameter.path[offset + 1u] != '0' &&
+                             parameter.path[offset + 1u] != '1')) {
+                            return fail("typed node parameter path has an invalid escape");
+                        }
+                        ++offset;
+                    }
+                }
+                if (!uniquePaths.tryEmplace(parameter.path, true).second) {
+                    return fail("typed node has duplicate parameter paths");
+                }
+                const QString kind = kindValue.toString();
+                const QJsonValue parameterValue =
+                    entry.value(QStringLiteral("value"));
+                if (kind == QStringLiteral("null")) {
+                    parameter.kind = MaterialGraphValueParameterKind::Null;
+                    if (!parameterValue.isUndefined()) {
+                        return fail("null parameter must not carry a value");
+                    }
+                } else if (kind == QStringLiteral("boolean")) {
+                    parameter.kind = MaterialGraphValueParameterKind::Boolean;
+                    if (!parameterValue.isBool()) {
+                        return fail("boolean parameter has an invalid value");
+                    }
+                    parameter.booleanValue = parameterValue.toBool();
+                } else if (kind == QStringLiteral("number")) {
+                    parameter.kind = MaterialGraphValueParameterKind::Number;
+                    if (!parameterValue.isDouble() ||
+                        !std::isfinite(parameterValue.toDouble())) {
+                        return fail("numeric parameter has an invalid value");
+                    }
+                    parameter.numberValue = parameterValue.toDouble();
+                } else if (kind == QStringLiteral("string")) {
+                    parameter.kind = MaterialGraphValueParameterKind::String;
+                    if (!parameterValue.isString()) {
+                        return fail("string parameter has an invalid value");
+                    }
+                    parameter.stringValue =
+                        parameterValue.toString().toStdString();
+                } else if (kind == QStringLiteral("object")) {
+                    parameter.kind = MaterialGraphValueParameterKind::Object;
+                    if (!parameterValue.isUndefined()) {
+                        return fail("object parameter marker must not carry a value");
+                    }
+                } else if (kind == QStringLiteral("array")) {
+                    parameter.kind = MaterialGraphValueParameterKind::Array;
+                    if (!parameterValue.isUndefined()) {
+                        return fail("array parameter marker must not carry a value");
+                    }
+                } else {
+                    return fail("typed node parameter kind is unknown");
+                }
+                destination.append(std::move(parameter));
+            }
+            return true;
+        };
+        const auto parseInput = [&](const QJsonValue& value,
+                                    MaterialGraphSurfaceInput& input) {
+            if (!value.isObject()) {
+                return fail("typed socket input must be an object");
+            }
+            const QJsonObject inputObject = value.toObject();
+            const QJsonValue socketIdValue =
+                inputObject.value(QStringLiteral("socketId"));
+            if (!socketIdValue.isString() || socketIdValue.toString().isEmpty() ||
+                !parsePinType(inputObject.value(QStringLiteral("valueType")),
+                              input.valueType) ||
+                input.valueType == PinType::Shader) {
+                return fail("typed socket input has an invalid ID or value type");
+            }
+            input.socketId = socketIdValue.toString().toStdString();
+            const QJsonValue operandValue =
+                inputObject.value(QStringLiteral("operand"));
+            if (!operandValue.isObject()) {
+                return fail("typed socket input operand is missing");
+            }
+            const QJsonObject operandObject = operandValue.toObject();
+            if (!parsePinType(operandObject.value(QStringLiteral("sourceType")),
+                              input.operand.sourceType) ||
+                input.operand.sourceType == PinType::Shader) {
+                return fail("typed socket operand has an invalid source type");
+            }
+            const QString defaultPolicy = operandObject
+                .value(QStringLiteral("defaultPolicy")).toString();
+            if (defaultPolicy == QStringLiteral("nodeSemantic")) {
+                input.operand.usesNodeSemanticDefault = true;
+            } else if (defaultPolicy == QStringLiteral("socketValue")) {
+                input.operand.usesNodeSemanticDefault = false;
+            } else {
+                return fail("typed socket operand has an unknown default policy");
+            }
+            const QJsonValue defaultValue =
+                operandObject.value(QStringLiteral("defaultValue"));
+            if (!defaultValue.isUndefined()) {
+                if (!defaultValue.isArray() ||
+                    defaultValue.toArray().size() != 4) {
+                    return fail("typed socket default must have four lanes");
+                }
+                const QJsonArray lanes = defaultValue.toArray();
+                const double maxFloat =
+                    static_cast<double>(std::numeric_limits<float>::max());
+                for (std::size_t lane = 0; lane < 4u; ++lane) {
+                    const QJsonValue laneValue = lanes.at(
+                        static_cast<qsizetype>(lane));
+                    const double number = laneValue.toDouble(
+                        std::numeric_limits<double>::quiet_NaN());
+                    if (!laneValue.isDouble() || !std::isfinite(number) ||
+                        std::abs(number) > maxFloat) {
+                        return fail("typed socket default contains an invalid number");
+                    }
+                    input.operand.defaultValue[lane] =
+                        static_cast<float>(number);
+                }
+                input.operand.hasDefaultValue = true;
+            }
+            if (input.operand.usesNodeSemanticDefault ==
+                input.operand.hasDefaultValue) {
+                return fail("typed socket default policy and value disagree");
+            }
+
+            const QJsonValue sourceValue =
+                operandObject.value(QStringLiteral("source"));
+            if (sourceValue.isNull() || sourceValue.isUndefined()) {
+                input.operand.connected = false;
+                if (input.operand.sourceType != input.valueType) {
+                    return fail("unconnected typed socket source type differs from its value type");
+                }
+            } else {
+                if (!sourceValue.isObject()) {
+                    return fail("typed socket source must be an object or null");
+                }
+                const QJsonObject sourceObject = sourceValue.toObject();
+                const QJsonValue nodeIdValue =
+                    sourceObject.value(QStringLiteral("nodeId"));
+                const QJsonValue sourceSocketValue =
+                    sourceObject.value(QStringLiteral("socketId"));
+                unsigned int sourceNodeIndex = 0u;
+                if (!nodeIdValue.isString() || nodeIdValue.toString().isEmpty() ||
+                    !sourceSocketValue.isString() ||
+                    sourceSocketValue.toString().isEmpty() ||
+                    !parseUnsignedIndex(
+                        sourceObject.value(QStringLiteral("valueNodeIndex")),
+                        sourceNodeIndex) ||
+                    input.operand.sourceType != input.valueType) {
+                    return fail("typed socket source reference is incomplete");
+                }
+                input.operand.connected = true;
+                input.operand.sourceNodeId = nodeIdValue.toString().toStdString();
+                input.operand.sourceOutput =
+                    sourceSocketValue.toString().toStdString();
+                input.operand.hasSourceNodeIndex = true;
+                input.operand.sourceNodeIndex = sourceNodeIndex;
+            }
+            return true;
+        };
+
+        const QJsonValue valueProgramValue =
+            root.value(QStringLiteral("valueProgram"));
+        if (!valueProgramValue.isObject()) {
+            fail("typed material program has no value program");
+            return result;
+        }
+        const QJsonObject valueProgramObject = valueProgramValue.toObject();
+        if (valueProgramObject.value(QStringLiteral("schemaId")).toString() !=
+                QStringLiteral("artifact.material-value-program") ||
+            valueProgramObject.value(QStringLiteral("schemaVersion")).toInt(-1) != 1) {
+            fail("unsupported typed value program schema");
+            return result;
+        }
+        const QJsonValue valueNodesValue =
+            valueProgramObject.value(QStringLiteral("nodes"));
+        if (!valueNodesValue.isArray()) {
+            fail("typed value program nodes must be an array");
+            return result;
+        }
+        const QJsonArray valueNodes = valueNodesValue.toArray();
+        if (valueNodes.size() > static_cast<qsizetype>(
+                std::numeric_limits<unsigned int>::max())) {
+            fail("typed value program exceeds its node-index limit");
+            return result;
+        }
+        result.valueProgram.nodes.reserve(
+            static_cast<std::size_t>(valueNodes.size()));
+        ArtifactCore::ArtifactHashMap<std::string, bool> uniqueNodeIds;
+        uniqueNodeIds.reserve(static_cast<std::size_t>(valueNodes.size()));
+        for (const QJsonValue& nodeValue : valueNodes) {
+            if (!nodeValue.isObject()) {
+                fail("typed value program node must be an object");
+                return result;
+            }
+            const QJsonObject nodeObject = nodeValue.toObject();
+            const QJsonValue nodeIdValue =
+                nodeObject.value(QStringLiteral("nodeId"));
+            const QJsonValue operationValue =
+                nodeObject.value(QStringLiteral("operation"));
+            if (!nodeIdValue.isString() || nodeIdValue.toString().isEmpty() ||
+                !operationValue.isString() || operationValue.toString().isEmpty()) {
+                fail("typed value program node ID or operation is missing");
+                return result;
+            }
+            MaterialGraphValueNode node;
+            node.nodeId = nodeIdValue.toString().toStdString();
+            node.operation = operationValue.toString().toStdString();
+            if (!uniqueNodeIds.tryEmplace(node.nodeId, true).second) {
+                fail("typed material program has duplicate node IDs");
+                return result;
+            }
+
+            const QJsonValue inputsValue =
+                nodeObject.value(QStringLiteral("inputs"));
+            if (!inputsValue.isArray()) {
+                fail("typed value node inputs must be an array");
+                return result;
+            }
+            const QJsonArray inputs = inputsValue.toArray();
+            node.inputs.reserve(static_cast<std::size_t>(inputs.size()));
+            ArtifactCore::ArtifactHashMap<std::string, bool> uniqueInputs;
+            uniqueInputs.reserve(static_cast<std::size_t>(inputs.size()));
+            for (const QJsonValue& inputValue : inputs) {
+                MaterialGraphSurfaceInput parsedInput;
+                if (!parseInput(inputValue, parsedInput)) return result;
+                if (!uniqueInputs.tryEmplace(parsedInput.socketId, true).second) {
+                    fail("typed value node has duplicate input sockets");
+                    return result;
+                }
+                node.inputs.append(MaterialGraphValueInput{
+                    parsedInput.socketId, parsedInput.valueType,
+                    parsedInput.operand});
+            }
+
+            const QJsonValue outputsValue =
+                nodeObject.value(QStringLiteral("outputs"));
+            if (!outputsValue.isArray()) {
+                fail("typed value node outputs must be an array");
+                return result;
+            }
+            const QJsonArray outputs = outputsValue.toArray();
+            node.outputs.reserve(static_cast<std::size_t>(outputs.size()));
+            ArtifactCore::ArtifactHashMap<std::string, bool> uniqueOutputs;
+            uniqueOutputs.reserve(static_cast<std::size_t>(outputs.size()));
+            for (const QJsonValue& outputValue : outputs) {
+                if (!outputValue.isObject()) {
+                    fail("typed value node output must be an object");
+                    return result;
+                }
+                const QJsonObject outputObject = outputValue.toObject();
+                const QJsonValue socketIdValue =
+                    outputObject.value(QStringLiteral("socketId"));
+                MaterialGraphValueOutput output;
+                if (!socketIdValue.isString() || socketIdValue.toString().isEmpty() ||
+                    !parsePinType(outputObject.value(QStringLiteral("valueType")),
+                                  output.valueType) ||
+                    output.valueType == PinType::Shader) {
+                    fail("typed value node output has an invalid socket ID or type");
+                    return result;
+                }
+                output.socketId = socketIdValue.toString().toStdString();
+                if (!uniqueOutputs.tryEmplace(output.socketId, true).second) {
+                    fail("typed value node has duplicate output sockets");
+                    return result;
+                }
+                node.outputs.append(std::move(output));
+            }
+            if (!parseParameters(nodeObject.value(QStringLiteral("parameters")),
+                                 node.parameters)) {
+                return result;
+            }
+            result.valueProgram.nodes.append(std::move(node));
+        }
+
+        for (std::size_t nodeIndex = 0;
+             nodeIndex < result.valueProgram.nodes.size(); ++nodeIndex) {
+            const MaterialGraphValueNode& node =
+                result.valueProgram.nodes[nodeIndex];
+            for (const MaterialGraphValueInput& input : node.inputs) {
+                if (!input.operand.connected) {
+                    if (input.operand.hasSourceNodeIndex ||
+                        !input.operand.sourceNodeId.empty() ||
+                        !input.operand.sourceOutput.empty()) {
+                        fail("unconnected value socket contains a source reference");
+                        return result;
+                    }
+                    continue;
+                }
+                const unsigned int sourceIndex =
+                    input.operand.sourceNodeIndex;
+                if (!input.operand.hasSourceNodeIndex ||
+                    sourceIndex >= nodeIndex ||
+                    sourceIndex >= result.valueProgram.nodes.size()) {
+                    fail("value program link is not topologically ordered");
+                    return result;
+                }
+                const MaterialGraphValueNode& sourceNode =
+                    result.valueProgram.nodes[sourceIndex];
+                if (sourceNode.nodeId != input.operand.sourceNodeId) {
+                    fail("value program link node ID does not match its index");
+                    return result;
+                }
+                bool foundOutput = false;
+                for (const MaterialGraphValueOutput& output : sourceNode.outputs) {
+                    if (output.socketId == input.operand.sourceOutput &&
+                        output.valueType == input.operand.sourceType) {
+                        foundOutput = true;
+                        break;
+                    }
+                }
+                if (!foundOutput) {
+                    fail("value program link references a missing or incompatible output");
+                    return result;
+                }
+            }
+        }
+
+        const QJsonValue surfaceProgramValue =
+            root.value(QStringLiteral("surfaceProgram"));
+        if (!surfaceProgramValue.isObject()) {
+            fail("typed material program has no surface program");
+            return result;
+        }
+        const QJsonObject surfaceProgramObject = surfaceProgramValue.toObject();
+        if (surfaceProgramObject.value(QStringLiteral("schemaId")).toString() !=
+                QStringLiteral("artifact.material-surface-program") ||
+            surfaceProgramObject.value(QStringLiteral("schemaVersion")).toInt(-1) != 1) {
+            fail("unsupported typed surface program schema");
+            return result;
+        }
+        const QJsonValue surfaceNodesValue =
+            surfaceProgramObject.value(QStringLiteral("nodes"));
+        if (!surfaceNodesValue.isArray()) {
+            fail("typed surface program nodes must be an array");
+            return result;
+        }
+        const QJsonArray surfaceNodes = surfaceNodesValue.toArray();
+        if (surfaceNodes.size() > static_cast<qsizetype>(
+                std::numeric_limits<unsigned int>::max())) {
+            fail("typed surface program exceeds its node-index limit");
+            return result;
+        }
+        result.surfaceProgram.nodes.reserve(
+            static_cast<std::size_t>(surfaceNodes.size()));
+        const auto parseSurfaceKind = [](const QJsonValue& value,
+                                         MaterialGraphSurfaceNodeKind& kind) {
+            if (!value.isString()) return false;
+            const QString name = value.toString();
+            if (name == QStringLiteral("defaultPrincipled"))
+                kind = MaterialGraphSurfaceNodeKind::DefaultPrincipled;
+            else if (name == QStringLiteral("principled"))
+                kind = MaterialGraphSurfaceNodeKind::Principled;
+            else if (name == QStringLiteral("diffuse"))
+                kind = MaterialGraphSurfaceNodeKind::Diffuse;
+            else if (name == QStringLiteral("glossy"))
+                kind = MaterialGraphSurfaceNodeKind::Glossy;
+            else if (name == QStringLiteral("glass"))
+                kind = MaterialGraphSurfaceNodeKind::Glass;
+            else if (name == QStringLiteral("holdout"))
+                kind = MaterialGraphSurfaceNodeKind::Holdout;
+            else if (name == QStringLiteral("emission"))
+                kind = MaterialGraphSurfaceNodeKind::Emission;
+            else if (name == QStringLiteral("mix"))
+                kind = MaterialGraphSurfaceNodeKind::Mix;
+            else return false;
+            return true;
+        };
+        const auto parseSurfaceReference = [&](const QJsonValue& value,
+                                               unsigned int ownerIndex,
+                                               bool requireEarlier,
+                                               unsigned int& nodeIndex) {
+            if (!value.isObject()) {
+                return fail("surface node reference must be an object");
+            }
+            const QJsonObject reference = value.toObject();
+            if (!parseUnsignedIndex(reference.value(QStringLiteral("nodeIndex")),
+                                    nodeIndex) ||
+                nodeIndex >= result.surfaceProgram.nodes.size() ||
+                (requireEarlier && nodeIndex >= ownerIndex)) {
+                return fail("surface node reference index is invalid");
+            }
+            const QJsonValue nodeId = reference.value(QStringLiteral("nodeId"));
+            const MaterialGraphSurfaceNode& referenced =
+                result.surfaceProgram.nodes[nodeIndex];
+            if (referenced.kind ==
+                MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
+                if (!nodeId.isNull()) {
+                    return fail("default surface reference must have a null node ID");
+                }
+            } else if (!nodeId.isString() ||
+                       nodeId.toString().toStdString() != referenced.nodeId) {
+                return fail("surface node reference ID does not match its index");
+            }
+            return true;
+        };
+        for (qsizetype nodeOffset = 0;
+             nodeOffset < surfaceNodes.size(); ++nodeOffset) {
+            const QJsonValue nodeValue = surfaceNodes.at(nodeOffset);
+            if (!nodeValue.isObject()) {
+                fail("typed surface program node must be an object");
+                return result;
+            }
+            const QJsonObject nodeObject = nodeValue.toObject();
+            MaterialGraphSurfaceNode node;
+            if (!parseSurfaceKind(nodeObject.value(QStringLiteral("kind")),
+                                  node.kind)) {
+                fail("typed surface program node kind is unknown");
+                return result;
+            }
+            const QJsonValue nodeIdValue =
+                nodeObject.value(QStringLiteral("nodeId"));
+            if (node.kind == MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
+                if (nodeOffset != 0 || !nodeIdValue.isNull()) {
+                    fail("default Principled must be the first node with a null ID");
+                    return result;
+                }
+            } else {
+                if (!nodeIdValue.isString() || nodeIdValue.toString().isEmpty()) {
+                    fail("typed surface program node ID is missing");
+                    return result;
+                }
+                node.nodeId = nodeIdValue.toString().toStdString();
+                if (!uniqueNodeIds.tryEmplace(node.nodeId, true).second) {
+                    fail("typed material program has duplicate node IDs");
+                    return result;
+                }
+            }
+            if (!parseParameters(nodeObject.value(QStringLiteral("parameters")),
+                                 node.parameters)) {
+                return result;
+            }
+            const QJsonValue inputsValue =
+                nodeObject.value(QStringLiteral("inputs"));
+            if (!inputsValue.isArray()) {
+                fail("typed surface node inputs must be an array");
+                return result;
+            }
+            const QJsonArray inputs = inputsValue.toArray();
+            node.valueInputs.reserve(static_cast<std::size_t>(inputs.size()));
+            ArtifactCore::ArtifactHashMap<std::string, bool> uniqueInputs;
+            uniqueInputs.reserve(static_cast<std::size_t>(inputs.size()));
+            for (const QJsonValue& inputValue : inputs) {
+                MaterialGraphSurfaceInput input;
+                if (!parseInput(inputValue, input)) return result;
+                if (!uniqueInputs.tryEmplace(input.socketId, true).second) {
+                    fail("typed surface node has duplicate value inputs");
+                    return result;
+                }
+                node.valueInputs.append(std::move(input));
+            }
+            if (node.kind == MaterialGraphSurfaceNodeKind::Mix) {
+                if (!node.valueInputs.isEmpty() ||
+                    !parseInput(nodeObject.value(QStringLiteral("factor")),
+                                node.factor)) {
+                    if (result.error.empty()) {
+                        fail("Mix surface node contains invalid inputs");
+                    }
+                    return result;
+                }
+                node.hasFactor = true;
+                if (node.factor.valueType != PinType::Float ||
+                    nodeObject.value(QStringLiteral("factorPolicy")).toString() !=
+                        QStringLiteral("saturate01") ||
+                    nodeObject.value(QStringLiteral("aWeightPolicy")).toString() !=
+                        QStringLiteral("oneMinusFactor") ||
+                    nodeObject.value(QStringLiteral("bWeightPolicy")).toString() !=
+                        QStringLiteral("factor")) {
+                    fail("Mix surface node has unsupported weighting semantics");
+                    return result;
+                }
+                const unsigned int ownerIndex =
+                    static_cast<unsigned int>(result.surfaceProgram.nodes.size());
+                if (!parseSurfaceReference(nodeObject.value(QStringLiteral("a")),
+                                           ownerIndex, true,
+                                           node.branchAIndex) ||
+                    !parseSurfaceReference(nodeObject.value(QStringLiteral("b")),
+                                           ownerIndex, true,
+                                           node.branchBIndex)) {
+                    return result;
+                }
+            } else if (node.kind == MaterialGraphSurfaceNodeKind::DefaultPrincipled &&
+                       (!node.valueInputs.isEmpty() ||
+                        !node.parameters.isEmpty())) {
+                fail("synthetic default Principled cannot contain inputs or parameters");
+                return result;
+            }
+            if (node.kind == MaterialGraphSurfaceNodeKind::Holdout &&
+                nodeObject.value(QStringLiteral("coveragePolicy")).toString() !=
+                    QStringLiteral("zero")) {
+                fail("Holdout surface node must declare zero coverage");
+                return result;
+            }
+            result.surfaceProgram.nodes.append(std::move(node));
+        }
+
+        for (const MaterialGraphSurfaceNode& node : result.surfaceProgram.nodes) {
+            const auto validateOperand = [&](const MaterialGraphSurfaceInput& input) {
+                if (!input.operand.connected) {
+                    if (input.operand.hasSourceNodeIndex ||
+                        !input.operand.sourceNodeId.empty() ||
+                        !input.operand.sourceOutput.empty()) {
+                        return fail("unconnected surface socket contains a source reference");
+                    }
+                    return true;
+                }
+                const unsigned int sourceIndex =
+                    input.operand.sourceNodeIndex;
+                if (!input.operand.hasSourceNodeIndex ||
+                    sourceIndex >= result.valueProgram.nodes.size()) {
+                    return fail("surface socket references an invalid value node index");
+                }
+                const MaterialGraphValueNode& sourceNode =
+                    result.valueProgram.nodes[sourceIndex];
+                if (sourceNode.nodeId != input.operand.sourceNodeId) {
+                    return fail("surface socket value node ID does not match its index");
+                }
+                for (const MaterialGraphValueOutput& output : sourceNode.outputs) {
+                    if (output.socketId == input.operand.sourceOutput &&
+                        output.valueType == input.operand.sourceType) {
+                        return true;
+                    }
+                }
+                return fail("surface socket references a missing or incompatible value output");
+            };
+            for (const MaterialGraphSurfaceInput& input : node.valueInputs) {
+                if (!validateOperand(input)) return result;
+            }
+            if (node.hasFactor && !validateOperand(node.factor)) return result;
+        }
+
+        const QJsonValue outputValue =
+            surfaceProgramObject.value(QStringLiteral("output"));
+        if (!outputValue.isObject()) {
+            fail("typed surface program has no output object");
+            return result;
+        }
+        const QJsonObject outputObject = outputValue.toObject();
+        if (!parseSurfaceReference(outputObject.value(QStringLiteral("surface")),
+                                   std::numeric_limits<unsigned int>::max(), false,
+                                   result.surfaceProgram.output.surfaceNodeIndex)) {
+            return result;
+        }
+        const QJsonValue displacementValue =
+            outputObject.value(QStringLiteral("displacement"));
+        if (!displacementValue.isNull() && !displacementValue.isUndefined()) {
+            if (!parseInput(displacementValue,
+                            result.surfaceProgram.output.displacement) ||
+                !result.surfaceProgram.output.displacement.operand.connected) {
+                if (result.error.empty()) {
+                    fail("surface displacement must reference a value output");
+                }
+                return result;
+            }
+            result.surfaceProgram.output.hasDisplacement = true;
+        }
+        const QJsonValue volumeValue = outputObject.value(QStringLiteral("volume"));
+        if (!volumeValue.isNull() && !volumeValue.isUndefined()) {
+            fail("typed surface program schema v1 does not support Volume output");
+            return result;
+        }
+        if (result.surfaceProgram.nodes.isEmpty() ||
+            result.surfaceProgram.output.surfaceNodeIndex >=
+                result.surfaceProgram.nodes.size()) {
+            fail("typed surface output references a missing surface node");
+            return result;
+        }
+        if (result.surfaceProgram.output.hasDisplacement) {
+            const MaterialGraphSurfaceInput& displacement =
+                result.surfaceProgram.output.displacement;
+            if (displacement.valueType == PinType::Texture2D ||
+                displacement.valueType == PinType::Shader ||
+                !displacement.operand.hasSourceNodeIndex ||
+                displacement.operand.sourceNodeIndex >=
+                    result.valueProgram.nodes.size()) {
+                fail("surface displacement has an invalid value type or source");
+                return result;
+            }
+            const MaterialGraphValueNode& sourceNode = result.valueProgram.nodes[
+                displacement.operand.sourceNodeIndex];
+            if (sourceNode.nodeId != displacement.operand.sourceNodeId) {
+                fail("surface displacement value node ID does not match its index");
+                return result;
+            }
+            bool foundOutput = false;
+            for (const MaterialGraphValueOutput& output : sourceNode.outputs) {
+                if (output.socketId == displacement.operand.sourceOutput &&
+                    output.valueType == displacement.operand.sourceType) {
+                    foundOutput = true;
+                    break;
+                }
+            }
+            if (!foundOutput) {
+                fail("surface displacement references a missing value output");
+                return result;
+            }
+        }
+
+        const QByteArray canonicalBytes =
+            QJsonDocument(root).toJson(QJsonDocument::Compact);
+        std::uint64_t typedProgramHash = 14695981039346656037ULL;
+        for (const unsigned char byte : canonicalBytes) {
+            typedProgramHash ^= byte;
+            typedProgramHash *= 1099511628211ULL;
+        }
+        result.typedProgramHashHex =
+            std::format("{:016x}", typedProgramHash);
+        result.ok = true;
+        return result;
+    }
+
 } // namespace ShaderNode
 } // namespace Artifact

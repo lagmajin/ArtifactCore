@@ -740,6 +740,20 @@ namespace ShaderNode {
         std::string hashHex;
     };
 
+    struct MaterialGraphProgramDecodeResult {
+        bool ok = false;
+        std::string error;
+        MaterialGraphValueProgram valueProgram;
+        MaterialGraphSurfaceProgram surfaceProgram;
+        std::string typedProgramHashHex;
+    };
+
+    // Decodes the backend-neutral schema emitted in MaterialGraphResult.
+    // It validates typed socket references and topological indices without
+    // requiring the source editor graph or a shader-language payload.
+    MaterialGraphProgramDecodeResult decodeMaterialGraphProgramJson(
+        const std::string& json);
+
     struct MaterialGraphLayout {
         std::string nodeId;
         float x = 0.0f;
