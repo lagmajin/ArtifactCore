@@ -4029,24 +4029,106 @@ namespace ShaderNode {
             return {true, matConvert(defaultExpression, input->valueType,
                                      targetType, fallback)};
         };
+        const auto typedOperationV1Matches = [](
+            const MaterialGraphValueNode& valueNode,
+            const char* semanticId) {
+            const auto* descriptor = findMaterialGraphValueOperationDescriptor(
+                valueNode.operation, valueNode.operationSchemaVersion);
+            return descriptor && descriptor->semanticId &&
+                   valueNode.operationSchemaVersion == 1u &&
+                   valueNode.operationSemanticId == descriptor->semanticId &&
+                   valueNode.operationSemanticId == semanticId;
+        };
+        const auto typedNumberParameter = [](
+            const MaterialGraphValueNode& valueNode, const char* path)
+                -> std::pair<bool, double> {
+            const auto parameter = std::find_if(
+                valueNode.parameters.begin(), valueNode.parameters.end(),
+                [path](const MaterialGraphValueParameter& candidate) {
+                    return candidate.path == path;
+                });
+            if (parameter == valueNode.parameters.end() ||
+                parameter->kind != MaterialGraphValueParameterKind::Number ||
+                !std::isfinite(parameter->numberValue)) {
+                return {false, 0.0};
+            }
+            return {true, parameter->numberValue};
+        };
+        const auto typedIntegerParameter = [&typedNumberParameter](
+            const MaterialGraphValueNode& valueNode, const char* path,
+            int minimum, int maximum) -> std::pair<bool, int> {
+            const auto number = typedNumberParameter(valueNode, path);
+            if (!number.first || number.second < minimum ||
+                number.second > maximum) {
+                return {false, 0};
+            }
+            const int integer = static_cast<int>(number.second);
+            if (static_cast<double>(integer) != number.second) {
+                return {false, 0};
+            }
+            return {true, integer};
+        };
+        const auto typedBooleanParameter = [](
+            const MaterialGraphValueNode& valueNode, const char* path)
+                -> std::pair<bool, bool> {
+            const auto parameter = std::find_if(
+                valueNode.parameters.begin(), valueNode.parameters.end(),
+                [path](const MaterialGraphValueParameter& candidate) {
+                    return candidate.path == path;
+                });
+            if (parameter == valueNode.parameters.end() ||
+                parameter->kind != MaterialGraphValueParameterKind::Boolean) {
+                return {false, false};
+            }
+            return {true, parameter->booleanValue};
+        };
         for (const ShaderNodeBase* node : order) {
             const MaterialGraphValueNode* typedNode =
                 typedValueNodeFor(node);
             const std::string sid =
-                typedNode && typedNode->operation == "Mapping3D"
+                typedNode
                     ? sanitizeShaderId(typedNode->nodeId)
                     : sanitizeShaderId(node->id);
-            if (dynamic_cast<const Mapping3DNode*>(node) &&
-                (!typedNode || typedNode->operation != "Mapping3D")) {
-                return fail("Mapping 3D source node is missing typed IR");
+            if ((!typedNode && node != root &&
+                 !isSurfaceProgramNode(node)) ||
+                (typedNode && typedNode->operation !=
+                                  matNodeTypeName(node))) {
+                return fail("material value node does not match its typed IR");
             }
-            if (const auto* n = dynamic_cast<const ValueNode*>(node)) {
+            if (typedNode && typedNode->operation == "Value") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.constant.scalar")) {
+                    return fail("unsupported typed Value operation contract");
+                }
+                const auto value = typedNumberParameter(*typedNode, "/value");
+                if (!value.first) {
+                    return fail("typed Value parameter is invalid");
+                }
                 block += std::format("    float {0}_Value = {1};\n", sid,
-                                     matFloatLit(n->value));
-            } else if (const auto* n = dynamic_cast<const RGBNode*>(node)) {
+                                     matFloatLit(static_cast<float>(value.second)));
+            } else if (typedNode && typedNode->operation == "RGB") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.constant.color")) {
+                    return fail("unsupported typed RGB operation contract");
+                }
+                const auto red = typedNumberParameter(*typedNode, "/r");
+                const auto green = typedNumberParameter(*typedNode, "/g");
+                const auto blue = typedNumberParameter(*typedNode, "/b");
+                const auto alpha = typedNumberParameter(*typedNode, "/a");
+                if (!red.first || !green.first || !blue.first || !alpha.first) {
+                    return fail("typed RGB parameters are invalid");
+                }
                 block += std::format("    float4 {0}_Color = {1};\n", sid,
-                                     matFloat4Lit(n->r, n->g, n->b, n->a));
-            } else if (dynamic_cast<const TexCoordNode*>(node)) {
+                    matFloat4Lit(static_cast<float>(red.second),
+                                 static_cast<float>(green.second),
+                                 static_cast<float>(blue.second),
+                                 static_cast<float>(alpha.second)));
+            } else if (typedNode && typedNode->operation == "TexCoord") {
+                if (!typedOperationV1Matches(
+                        *typedNode,
+                        "artifact.value.geometry.texture_coordinates")) {
+                    return fail("unsupported typed TexCoord operation contract");
+                }
                 block += std::format("    float2 {0}_UV = In.UV;\n", sid);
                 block += std::format("    float2 {0}_UV1 = In.UV1;\n", sid);
                 block += std::format("    float3 {0}_UV3 = float3(In.UV, 0.0f);\n", sid);
@@ -4072,38 +4154,17 @@ namespace ShaderNode {
                     "    float2 {0}_Vector = float2(({1} * {0}_Scaled.x) - ({2} * {0}_Scaled.y), ({2} * {0}_Scaled.x) + ({1} * {0}_Scaled.y)) + {3};\n",
                     sid, cosine, sine, mappedLocation);
             } else if (typedNode && typedNode->operation == "Mapping3D") {
-                const auto* operationDescriptor =
-                    findMaterialGraphValueOperationDescriptor(
-                        typedNode->operation,
-                        typedNode->operationSchemaVersion);
-                if (!operationDescriptor || !operationDescriptor->semanticId ||
-                    typedNode->operationSchemaVersion != 1u ||
-                    typedNode->operationSemanticId !=
-                        operationDescriptor->semanticId ||
-                    typedNode->operationSemanticId !=
-                        "artifact.value.vector3.mapping") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.vector3.mapping")) {
                     return fail("unsupported typed Mapping 3D operation contract");
                 }
 
-                const auto mappingTypeParameter = std::find_if(
-                    typedNode->parameters.begin(), typedNode->parameters.end(),
-                    [](const MaterialGraphValueParameter& parameter) {
-                        return parameter.path == "/mappingType";
-                    });
-                if (mappingTypeParameter == typedNode->parameters.end() ||
-                    mappingTypeParameter->kind !=
-                        MaterialGraphValueParameterKind::Number ||
-                    !std::isfinite(mappingTypeParameter->numberValue) ||
-                    mappingTypeParameter->numberValue < 0.0 ||
-                    mappingTypeParameter->numberValue > 3.0) {
+                const auto mappingTypeParameter = typedIntegerParameter(
+                    *typedNode, "/mappingType", 0, 3);
+                if (!mappingTypeParameter.first) {
                     return fail("typed Mapping 3D mode parameter is invalid");
                 }
-                const int mappingType = static_cast<int>(
-                    mappingTypeParameter->numberValue);
-                if (static_cast<double>(mappingType) !=
-                    mappingTypeParameter->numberValue) {
-                    return fail("typed Mapping 3D mode parameter is not integral");
-                }
+                const int mappingType = mappingTypeParameter.second;
 
                 const auto vectorInput = typedValueInputExpr(
                     *typedNode, "Vector", PinType::Vector3,
@@ -4399,30 +4460,69 @@ namespace ShaderNode {
                 }
                 block += std::format("    float4 {0}_Color = {1};\n",
                                      sid, color);
-            } else if (dynamic_cast<const SeparateXYZNode*>(node)) {
-                const std::string vector = resolver.valueExpr(
-                    node, "Vector", PinType::Vector3,
+            } else if (typedNode && typedNode->operation == "SeparateXYZ") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.vector3.separate_xyz")) {
+                    return fail("unsupported typed Separate XYZ operation contract");
+                }
+                const auto vectorInput = typedValueInputExpr(
+                    *typedNode, "Vector", PinType::Vector3,
                     "float3(0.0f,0.0f,0.0f)");
+                if (!vectorInput.first) {
+                    return fail("typed Separate XYZ input is invalid");
+                }
+                const std::string& vector = vectorInput.second;
                 block += std::format("    float {0}_X = ({1}).x;\n", sid, vector);
                 block += std::format("    float {0}_Y = ({1}).y;\n", sid, vector);
                 block += std::format("    float {0}_Z = ({1}).z;\n", sid, vector);
-            } else if (dynamic_cast<const CombineXYZNode*>(node)) {
-                const std::string x = resolver.valueExpr(
-                    node, "X", PinType::Float, "0.0f");
-                const std::string y = resolver.valueExpr(
-                    node, "Y", PinType::Float, "0.0f");
-                const std::string z = resolver.valueExpr(
-                    node, "Z", PinType::Float, "0.0f");
+            } else if (typedNode && typedNode->operation == "CombineXYZ") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.vector3.combine_xyz")) {
+                    return fail("unsupported typed Combine XYZ operation contract");
+                }
+                const auto xInput = typedValueInputExpr(
+                    *typedNode, "X", PinType::Float, "0.0f");
+                const auto yInput = typedValueInputExpr(
+                    *typedNode, "Y", PinType::Float, "0.0f");
+                const auto zInput = typedValueInputExpr(
+                    *typedNode, "Z", PinType::Float, "0.0f");
+                if (!xInput.first || !yInput.first || !zInput.first) {
+                    return fail("typed Combine XYZ input is invalid");
+                }
                 block += std::format("    float3 {0}_Vector = float3({1}, {2}, {3});\n",
-                                     sid, x, y, z);
-            } else if (const auto* n =
-                           dynamic_cast<const VectorMathNode*>(node)) {
-                switch (n->operation()) {
+                                     sid, xInput.second, yInput.second,
+                                     zInput.second);
+            } else if (typedNode && typedNode->operation == "VectorMath") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.vector3.math")) {
+                    return fail("unsupported typed Vector Math operation contract");
+                }
+                const auto operationParameter = typedIntegerParameter(
+                    *typedNode, "/operation", 0, 29);
+                if (!operationParameter.first) {
+                    return fail("typed Vector Math operation parameter is invalid");
+                }
+                const auto operation = static_cast<VectorMathNode::Op>(
+                    operationParameter.second);
+                bool typedInputInvalid = false;
+                const auto valueExpr = [&](const ShaderNodeBase*,
+                                           const std::string& socketId,
+                                           PinType valueType,
+                                           const std::string& fallback) {
+                    auto expression = typedValueInputExpr(
+                        *typedNode, socketId, valueType, fallback);
+                    if (!expression.first) {
+                        typedInputInvalid = true;
+                        return fallback;
+                    }
+                    return std::move(expression.second);
+                };
+                switch (operation) {
                     case VectorMathNode::Op::Add: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4431,10 +4531,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Subtract: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4443,10 +4543,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Multiply: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4455,10 +4555,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Scale: {
-                        const std::string vector = resolver.valueExpr(
+                        const std::string vector = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string scale = resolver.valueExpr(
+                        const std::string scale = valueExpr(
                             node, "Scale", PinType::Float, "1.0f");
                         block += std::format(
                             "    float3 {0}_Vector = ({1}) * ({2});\n",
@@ -4466,10 +4566,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Dot: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4478,10 +4578,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Cross: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4490,10 +4590,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Distance: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4502,7 +4602,7 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Length: {
-                        const std::string vector = resolver.valueExpr(
+                        const std::string vector = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4511,7 +4611,7 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Normalize: {
-                        const std::string vector = resolver.valueExpr(
+                        const std::string vector = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4522,10 +4622,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Divide: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4534,13 +4634,13 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::MultiplyAdd: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Multiplier", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string c = resolver.valueExpr(
+                        const std::string c = valueExpr(
                             node, "Addend", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4549,10 +4649,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Project: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4562,10 +4662,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Reflect: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4575,13 +4675,13 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Refract: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string ior = resolver.valueExpr(
+                        const std::string ior = valueExpr(
                             node, "IOR", PinType::Float, "1.0f");
                         block += std::format(
                             "    float3 {0}_Vector = refract(({1}), ({2}), ({3}));\n",
@@ -4589,13 +4689,13 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Faceforward: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string incident = resolver.valueExpr(
+                        const std::string incident = valueExpr(
                             node, "Incident", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string reference = resolver.valueExpr(
+                        const std::string reference = valueExpr(
                             node, "Reference", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4604,7 +4704,7 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Absolute: {
-                        const std::string vector = resolver.valueExpr(
+                        const std::string vector = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4612,10 +4712,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Power: {
-                        const std::string base = resolver.valueExpr(
+                        const std::string base = valueExpr(
                             node, "Base", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string exponent = resolver.valueExpr(
+                        const std::string exponent = valueExpr(
                             node, "Exponent", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4626,19 +4726,19 @@ namespace ShaderNode {
                     case VectorMathNode::Op::Sign:
                     case VectorMathNode::Op::Minimum:
                     case VectorMathNode::Op::Maximum: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        if (n->operation() == VectorMathNode::Op::Sign) {
+                        if (operation == VectorMathNode::Op::Sign) {
                             block += std::format(
                                 "    float3 {0}_Vector = sign({1});\n",
                                 sid, a);
                         } else {
-                            const std::string b = resolver.valueExpr(
+                            const std::string b = valueExpr(
                                 node, "Vector 2", PinType::Vector3,
                                 "float3(0.0f,0.0f,0.0f)");
                             const char* function =
-                                n->operation() == VectorMathNode::Op::Minimum
+                                operation == VectorMathNode::Op::Minimum
                                     ? "min" : "max";
                             block += std::format(
                                 "    float3 {0}_Vector = {1}(({2}), ({3}));\n",
@@ -4653,12 +4753,12 @@ namespace ShaderNode {
                     case VectorMathNode::Op::Sine:
                     case VectorMathNode::Op::Cosine:
                     case VectorMathNode::Op::Tangent: {
-                        const std::string vector = resolver.valueExpr(
+                        const std::string vector = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         const char* function = "floor";
                         std::string input = vector;
-                        switch (n->operation()) {
+                        switch (operation) {
                             case VectorMathNode::Op::Round:
                                 input = std::format("({} + 0.5f)", vector);
                                 break;
@@ -4675,10 +4775,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Modulo: {
-                        const std::string a = resolver.valueExpr(
+                        const std::string a = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string b = resolver.valueExpr(
+                        const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4687,13 +4787,13 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Wrap: {
-                        const std::string vector = resolver.valueExpr(
+                        const std::string vector = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string maximum = resolver.valueExpr(
+                        const std::string maximum = valueExpr(
                             node, "Max", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string minimum = resolver.valueExpr(
+                        const std::string minimum = valueExpr(
                             node, "Min", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4703,10 +4803,10 @@ namespace ShaderNode {
                         break;
                     }
                     case VectorMathNode::Op::Snap: {
-                        const std::string vector = resolver.valueExpr(
+                        const std::string vector = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        const std::string increment = resolver.valueExpr(
+                        const std::string increment = valueExpr(
                             node, "Increment", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         block += std::format(
@@ -4715,61 +4815,106 @@ namespace ShaderNode {
                         break;
                     }
                 }
-            } else if (dynamic_cast<const Vector3ScaleNode*>(node)) {
-                const std::string vector = resolver.valueExpr(
-                    node, "Vector", PinType::Vector3,
+                if (typedInputInvalid) {
+                    return fail("typed Vector Math input is invalid");
+                }
+            } else if (typedNode && typedNode->operation == "Vector3Scale") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.vector3.scale")) {
+                    return fail("unsupported typed Vector Scale operation contract");
+                }
+                const auto vectorInput = typedValueInputExpr(
+                    *typedNode, "Vector", PinType::Vector3,
                     "float3(0.0f,0.0f,0.0f)");
-                const std::string scale = resolver.valueExpr(
-                    node, "Scale", PinType::Float, "1.0f");
+                const auto scaleInput = typedValueInputExpr(
+                    *typedNode, "Scale", PinType::Float, "1.0f");
+                if (!vectorInput.first || !scaleInput.first) {
+                    return fail("typed Vector Scale input is invalid");
+                }
                 block += std::format(
                     "    float3 {0}_Vector = ({1}) * ({2});\n",
-                    sid, vector, scale);
-            } else if (dynamic_cast<const Vector3DotNode*>(node)) {
-                const std::string a = resolver.valueExpr(
-                    node, "A", PinType::Vector3,
+                    sid, vectorInput.second, scaleInput.second);
+            } else if (typedNode && typedNode->operation == "Vector3Dot") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.vector3.dot")) {
+                    return fail("unsupported typed Vector Dot operation contract");
+                }
+                const auto aInput = typedValueInputExpr(
+                    *typedNode, "A", PinType::Vector3,
                     "float3(0.0f,0.0f,0.0f)");
-                const std::string b = resolver.valueExpr(
-                    node, "B", PinType::Vector3,
+                const auto bInput = typedValueInputExpr(
+                    *typedNode, "B", PinType::Vector3,
                     "float3(0.0f,0.0f,0.0f)");
+                if (!aInput.first || !bInput.first) {
+                    return fail("typed Vector Dot input is invalid");
+                }
                 block += std::format(
                     "    float {0}_Value = dot(({1}), ({2}));\n",
-                    sid, a, b);
-            } else if (dynamic_cast<const Vector3CrossNode*>(node)) {
-                const std::string a = resolver.valueExpr(
-                    node, "A", PinType::Vector3,
+                    sid, aInput.second, bInput.second);
+            } else if (typedNode && typedNode->operation == "Vector3Cross") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.vector3.cross")) {
+                    return fail("unsupported typed Vector Cross operation contract");
+                }
+                const auto aInput = typedValueInputExpr(
+                    *typedNode, "A", PinType::Vector3,
                     "float3(0.0f,0.0f,0.0f)");
-                const std::string b = resolver.valueExpr(
-                    node, "B", PinType::Vector3,
+                const auto bInput = typedValueInputExpr(
+                    *typedNode, "B", PinType::Vector3,
                     "float3(0.0f,0.0f,0.0f)");
+                if (!aInput.first || !bInput.first) {
+                    return fail("typed Vector Cross input is invalid");
+                }
                 block += std::format(
                     "    float3 {0}_Vector = cross(({1}), ({2}));\n",
-                    sid, a, b);
-            } else if (dynamic_cast<const Vector3DistanceNode*>(node)) {
-                const std::string a = resolver.valueExpr(
-                    node, "A", PinType::Vector3,
+                    sid, aInput.second, bInput.second);
+            } else if (typedNode && typedNode->operation == "Vector3Distance") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.vector3.distance")) {
+                    return fail("unsupported typed Vector Distance operation contract");
+                }
+                const auto aInput = typedValueInputExpr(
+                    *typedNode, "A", PinType::Vector3,
                     "float3(0.0f,0.0f,0.0f)");
-                const std::string b = resolver.valueExpr(
-                    node, "B", PinType::Vector3,
+                const auto bInput = typedValueInputExpr(
+                    *typedNode, "B", PinType::Vector3,
                     "float3(0.0f,0.0f,0.0f)");
+                if (!aInput.first || !bInput.first) {
+                    return fail("typed Vector Distance input is invalid");
+                }
                 block += std::format(
                     "    float {0}_Value = distance(({1}), ({2}));\n",
-                    sid, a, b);
-            } else if (dynamic_cast<const Vector3LengthNode*>(node)) {
-                const std::string vector = resolver.valueExpr(
-                    node, "Vector", PinType::Vector3,
+                    sid, aInput.second, bInput.second);
+            } else if (typedNode && typedNode->operation == "Vector3Length") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.vector3.length")) {
+                    return fail("unsupported typed Vector Length operation contract");
+                }
+                const auto vectorInput = typedValueInputExpr(
+                    *typedNode, "Vector", PinType::Vector3,
                     "float3(0.0f,0.0f,0.0f)");
+                if (!vectorInput.first) {
+                    return fail("typed Vector Length input is invalid");
+                }
                 block += std::format(
                     "    float {0}_Value = length({1});\n",
-                    sid, vector);
-            } else if (dynamic_cast<const Vector3NormalizeNode*>(node)) {
-                const std::string vector = resolver.valueExpr(
-                    node, "Vector", PinType::Vector3,
+                    sid, vectorInput.second);
+            } else if (typedNode && typedNode->operation == "Vector3Normalize") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.vector3.normalize")) {
+                    return fail("unsupported typed Vector Normalize operation contract");
+                }
+                const auto vectorInput = typedValueInputExpr(
+                    *typedNode, "Vector", PinType::Vector3,
                     "float3(0.0f,0.0f,0.0f)");
+                if (!vectorInput.first) {
+                    return fail("typed Vector Normalize input is invalid");
+                }
                 block += std::format(
                     "    float3 {0}_Vector = float3(0.0f,0.0f,0.0f);\n"
                     "    float {0}_lengthSquared = dot(({1}), ({1}));\n"
                     "    if ({0}_lengthSquared > 0.0f) {{ {0}_Vector = ({1}) * rsqrt({0}_lengthSquared); }}\n",
-                    sid, vector);
+                    sid, vectorInput.second);
             } else if (const auto* n = dynamic_cast<const MapRangeNode*>(node)) {
                 const std::string v = resolver.valueExpr(
                     node, "Value", PinType::Float, "1.0f");
@@ -5067,15 +5212,42 @@ namespace ShaderNode {
                     block += std::format("    float4 {0}_Color = {0}_ramp;\n", sid);
                     block += std::format("    float {0}_Alpha = {0}_ramp.a;\n", sid);
                 }
-            } else if (const auto* n = dynamic_cast<const MathNode*>(node)) {
-                const std::string a = resolver.valueExpr(
+            } else if (typedNode && typedNode->operation == "Math") {
+                if (!typedOperationV1Matches(
+                        *typedNode, "artifact.value.math.scalar")) {
+                    return fail("unsupported typed Math operation contract");
+                }
+                const auto operationParameter = typedIntegerParameter(
+                    *typedNode, "/op", 0, 16);
+                const auto clampParameter =
+                    typedBooleanParameter(*typedNode, "/clamp");
+                if (!operationParameter.first || !clampParameter.first) {
+                    return fail("typed Math parameters are invalid");
+                }
+                const auto operation = static_cast<MathNode::Op>(
+                    operationParameter.second);
+                const bool clampResult = clampParameter.second;
+                bool typedInputInvalid = false;
+                const auto valueExpr = [&](const ShaderNodeBase*,
+                                           const std::string& socketId,
+                                           PinType valueType,
+                                           const std::string& fallback) {
+                    auto expression = typedValueInputExpr(
+                        *typedNode, socketId, valueType, fallback);
+                    if (!expression.first) {
+                        typedInputInvalid = true;
+                        return fallback;
+                    }
+                    return std::move(expression.second);
+                };
+                const std::string a = valueExpr(
                     node, "A", PinType::Vector4,
                     "float4(0.5f,0.5f,0.5f,0.5f)");
                 std::string expr;
                 const auto twoOp = [&](const std::string& dfltB) {
-                    return resolver.valueExpr(node, "B", PinType::Vector4, dfltB);
+                    return valueExpr(node, "B", PinType::Vector4, dfltB);
                 };
-                switch (n->op) {
+                switch (operation) {
                     case MathNode::Op::Add:
                         expr = std::format("({0} + {1})", a, twoOp("float4(0.0f,0.0f,0.0f,0.0f)"));
                         break;
@@ -5090,7 +5262,7 @@ namespace ShaderNode {
                                            twoOp("float4(1.0f,1.0f,1.0f,1.0f)"));
                         break;
                     case MathNode::Op::Mix: {
-                        const std::string f = resolver.valueExpr(
+                        const std::string f = valueExpr(
                             node, "Fac", PinType::Float, "0.5f");
                         expr = std::format("(lerp({0}, {1}, saturate({2})))", a,
                                            twoOp("float4(0.0f,0.0f,0.0f,0.0f)"), f);
@@ -5152,7 +5324,10 @@ namespace ShaderNode {
                         expr = std::format("(frac({0}))", a);
                         break;
                 }
-                if (n->clampResult) {
+                if (typedInputInvalid) {
+                    return fail("typed Math input is invalid");
+                }
+                if (clampResult) {
                     expr = std::format("saturate({0})", expr);
                 }
                 block += std::format("    float4 {0}_Value = {1};\n", sid, expr);
