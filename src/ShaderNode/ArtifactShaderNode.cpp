@@ -3154,6 +3154,54 @@ namespace ShaderNode {
             serializableInput.operand = input.operand;
             return surfaceInputJson(serializableInput);
         };
+        const auto valueParameterKindName = [](
+                                                MaterialGraphValueParameterKind kind) {
+            switch (kind) {
+                case MaterialGraphValueParameterKind::Null:
+                    return QStringLiteral("null");
+                case MaterialGraphValueParameterKind::Boolean:
+                    return QStringLiteral("boolean");
+                case MaterialGraphValueParameterKind::Number:
+                    return QStringLiteral("number");
+                case MaterialGraphValueParameterKind::String:
+                    return QStringLiteral("string");
+                case MaterialGraphValueParameterKind::Object:
+                    return QStringLiteral("object");
+                case MaterialGraphValueParameterKind::Array:
+                    return QStringLiteral("array");
+            }
+            return QStringLiteral("null");
+        };
+        const auto valueParametersJson = [&](const auto& parameters) {
+            QJsonArray parameterArray;
+            for (const auto& parameter : parameters) {
+                QJsonObject parameterObject;
+                parameterObject[QStringLiteral("path")] =
+                    QString::fromStdString(parameter.path);
+                parameterObject[QStringLiteral("kind")] =
+                    valueParameterKindName(parameter.kind);
+                switch (parameter.kind) {
+                    case MaterialGraphValueParameterKind::Boolean:
+                        parameterObject[QStringLiteral("value")] =
+                            parameter.booleanValue;
+                        break;
+                    case MaterialGraphValueParameterKind::Number:
+                        parameterObject[QStringLiteral("value")] =
+                            parameter.numberValue;
+                        break;
+                    case MaterialGraphValueParameterKind::String:
+                        parameterObject[QStringLiteral("value")] =
+                            QString::fromStdString(parameter.stringValue);
+                        break;
+                    case MaterialGraphValueParameterKind::Null:
+                    case MaterialGraphValueParameterKind::Object:
+                    case MaterialGraphValueParameterKind::Array:
+                        break;
+                }
+                parameterArray.append(parameterObject);
+            }
+            return parameterArray;
+        };
         const auto surfaceReferenceJson = [&](unsigned int nodeIndex) {
             QJsonObject referenceObject;
             referenceObject[QStringLiteral("nodeIndex")] =
@@ -3189,6 +3237,122 @@ namespace ShaderNode {
         surfaceProgramObject[QStringLiteral("sourceGraph")] =
             sourceGraphDocument.object();
 
+        const QJsonArray sourceGraphNodes =
+            sourceGraphDocument.object().value(QStringLiteral("nodes")).toArray();
+        ArtifactCore::ArtifactHashMap<std::string, std::size_t>
+            sourceGraphNodeIndices;
+        sourceGraphNodeIndices.reserve(
+            static_cast<std::size_t>(sourceGraphNodes.size()));
+        for (qsizetype index = 0; index < sourceGraphNodes.size(); ++index) {
+            const QJsonObject sourceNode =
+                sourceGraphNodes.at(index).toObject();
+            const std::string nodeId =
+                sourceNode.value(QStringLiteral("id")).toString().toStdString();
+            if (nodeId.empty() ||
+                !sourceGraphNodeIndices.tryEmplace(
+                    nodeId, static_cast<std::size_t>(index)).second) {
+                return fail("source graph has a missing or duplicate node identifier");
+            }
+        }
+
+        const auto escapeJsonPointerSegment = [](QString segment) {
+            segment.replace(QLatin1Char('~'), QStringLiteral("~0"));
+            segment.replace(QLatin1Char('/'), QStringLiteral("~1"));
+            return segment;
+        };
+        const auto appendParameterValue = [&](auto&& self,
+                                              auto& destination,
+                                              const QJsonValue& value,
+                                              const QString& path) -> void {
+            MaterialGraphValueParameter parameter;
+            parameter.path = path.toStdString();
+            if (value.isUndefined() || value.isNull()) {
+                parameter.kind = MaterialGraphValueParameterKind::Null;
+                destination.append(std::move(parameter));
+                return;
+            }
+            if (value.isBool()) {
+                parameter.kind = MaterialGraphValueParameterKind::Boolean;
+                parameter.booleanValue = value.toBool();
+                destination.append(std::move(parameter));
+                return;
+            }
+            if (value.isDouble()) {
+                parameter.kind = MaterialGraphValueParameterKind::Number;
+                parameter.numberValue = value.toDouble();
+                destination.append(std::move(parameter));
+                return;
+            }
+            if (value.isString()) {
+                parameter.kind = MaterialGraphValueParameterKind::String;
+                parameter.stringValue = value.toString().toStdString();
+                destination.append(std::move(parameter));
+                return;
+            }
+            if (value.isObject()) {
+                parameter.kind = MaterialGraphValueParameterKind::Object;
+                destination.append(std::move(parameter));
+                const QJsonObject object = value.toObject();
+                for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+                    const QString childPath =
+                        path + QLatin1Char('/') +
+                        escapeJsonPointerSegment(it.key());
+                    self(self, destination, it.value(), childPath);
+                }
+                return;
+            }
+            if (value.isArray()) {
+                parameter.kind = MaterialGraphValueParameterKind::Array;
+                destination.append(std::move(parameter));
+                const QJsonArray array = value.toArray();
+                for (qsizetype index = 0; index < array.size(); ++index) {
+                    const QString childPath =
+                        path + QLatin1Char('/') + QString::number(index);
+                    self(self, destination, array.at(index), childPath);
+                }
+                return;
+            }
+            parameter.kind = MaterialGraphValueParameterKind::Null;
+            destination.append(std::move(parameter));
+        };
+        const auto populateParameters = [&](const std::string& nodeId,
+                                            auto& destination) {
+            const auto sourceIndex = sourceGraphNodeIndices.find(nodeId);
+            if (sourceIndex == sourceGraphNodeIndices.end() ||
+                sourceIndex->second >=
+                    static_cast<std::size_t>(sourceGraphNodes.size())) {
+                return false;
+            }
+            const QJsonObject sourceNode = sourceGraphNodes.at(
+                static_cast<qsizetype>(sourceIndex->second)).toObject();
+            const QJsonValue parameterValue =
+                sourceNode.value(QStringLiteral("params"));
+            if (!parameterValue.isObject()) {
+                return false;
+            }
+            const QJsonObject parameters = parameterValue.toObject();
+            for (auto it = parameters.constBegin(); it != parameters.constEnd(); ++it) {
+                const QString path = QLatin1Char('/') +
+                    escapeJsonPointerSegment(it.key());
+                appendParameterValue(appendParameterValue, destination,
+                                     it.value(), path);
+            }
+            return true;
+        };
+        for (auto& node : result.valueProgram.nodes) {
+            if (!populateParameters(node.nodeId, node.parameters)) {
+                return fail("value program node parameters are missing from the source graph");
+            }
+        }
+        for (auto& node : result.surfaceProgram.nodes) {
+            if (node.kind == MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
+                continue;
+            }
+            if (!populateParameters(node.nodeId, node.parameters)) {
+                return fail("surface program node parameters are missing from the source graph");
+            }
+        }
+
         QJsonObject valueProgramObject;
         valueProgramObject[QStringLiteral("schemaId")] =
             QStringLiteral("artifact.material-value-program");
@@ -3216,6 +3380,8 @@ namespace ShaderNode {
                 outputArray.append(outputObject);
             }
             nodeObject[QStringLiteral("outputs")] = outputArray;
+            nodeObject[QStringLiteral("parameters")] =
+                valueParametersJson(node.parameters);
             valueNodeArray.append(nodeObject);
         }
         valueProgramObject[QStringLiteral("nodes")] = valueNodeArray;
@@ -3238,6 +3404,8 @@ namespace ShaderNode {
                     QString::fromStdString(node.nodeId);
             }
             nodeObject[QStringLiteral("kind")] = surfaceKindName(node.kind);
+            nodeObject[QStringLiteral("parameters")] =
+                valueParametersJson(node.parameters);
             QJsonArray inputArray;
             for (const auto& input : node.valueInputs) {
                 inputArray.append(surfaceInputJson(input));

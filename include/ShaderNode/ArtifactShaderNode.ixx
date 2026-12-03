@@ -627,6 +627,27 @@ namespace ShaderNode {
         PinType valueType = PinType::Float;
     };
 
+    enum class MaterialGraphValueParameterKind {
+        Null,
+        Boolean,
+        Number,
+        String,
+        Object,
+        Array
+    };
+
+    // A flattened, typed JSON parameter leaf. `path` is an RFC 6901 JSON
+    // Pointer relative to the node's parameter object; Object and Array
+    // entries retain empty containers and container boundaries.
+    struct MaterialGraphValueParameter {
+        std::string path;
+        MaterialGraphValueParameterKind kind =
+            MaterialGraphValueParameterKind::Null;
+        bool booleanValue = false;
+        double numberValue = 0.0;
+        std::string stringValue;
+    };
+
     // Topologically ordered value operation. `operation` uses the stable node
     // type identifier also stored in the canonical source graph.
     struct MaterialGraphValueNode {
@@ -634,6 +655,7 @@ namespace ShaderNode {
         std::string operation;
         ArtifactCore::ArtifactArray<MaterialGraphValueInput> inputs;
         ArtifactCore::ArtifactArray<MaterialGraphValueOutput> outputs;
+        ArtifactCore::ArtifactArray<MaterialGraphValueParameter> parameters;
     };
 
     struct MaterialGraphValueProgram {
@@ -667,6 +689,7 @@ namespace ShaderNode {
         MaterialGraphSurfaceNodeKind kind =
             MaterialGraphSurfaceNodeKind::DefaultPrincipled;
         ArtifactCore::ArtifactArray<MaterialGraphSurfaceInput> valueInputs;
+        ArtifactCore::ArtifactArray<MaterialGraphValueParameter> parameters;
         bool hasFactor = false;
         MaterialGraphSurfaceInput factor;
         unsigned int branchAIndex = 0u;
