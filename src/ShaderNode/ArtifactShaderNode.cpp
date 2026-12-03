@@ -5280,7 +5280,7 @@ namespace ShaderNode {
             }
             const QJsonArray entries = value.toArray();
             destination.reserve(static_cast<std::size_t>(entries.size()));
-            ArtifactCore::ArtifactHashMap<std::string, bool> uniquePaths;
+            ArtifactCore::ArtifactHashMap<std::string, std::size_t> uniquePaths;
             uniquePaths.reserve(static_cast<std::size_t>(entries.size()));
             for (const QJsonValue& entryValue : entries) {
                 if (!entryValue.isObject()) {
@@ -5307,7 +5307,9 @@ namespace ShaderNode {
                         ++offset;
                     }
                 }
-                if (!uniquePaths.tryEmplace(parameter.path, true).second) {
+                const std::size_t parameterIndex = destination.size();
+                if (!uniquePaths.tryEmplace(parameter.path,
+                                            parameterIndex).second) {
                     return fail("typed node has duplicate parameter paths");
                 }
                 const QString kind = kindValue.toString();
@@ -5352,6 +5354,80 @@ namespace ShaderNode {
                     return fail("typed node parameter kind is unknown");
                 }
                 destination.append(std::move(parameter));
+            }
+
+            struct ArrayChildIndices {
+                std::size_t count = 0u;
+                std::size_t maximum = 0u;
+            };
+            ArtifactCore::ArtifactHashMap<std::string, ArrayChildIndices>
+                arrayChildren;
+            arrayChildren.reserve(static_cast<std::size_t>(entries.size()));
+            const auto parseArrayIndex = [](std::string_view segment,
+                                            std::size_t& index) {
+                if (segment.empty() ||
+                    (segment.size() > 1u && segment.front() == '0')) {
+                    return false;
+                }
+                index = 0u;
+                for (const char digit : segment) {
+                    if (digit < '0' || digit > '9') {
+                        return false;
+                    }
+                    const std::size_t value =
+                        static_cast<std::size_t>(digit - '0');
+                    if (index >
+                        (std::numeric_limits<std::size_t>::max() - value) /
+                            10u) {
+                        return false;
+                    }
+                    index = index * 10u + value;
+                }
+                return true;
+            };
+            for (const MaterialGraphValueParameter& parameter : destination) {
+                const std::size_t parentSeparator = parameter.path.rfind('/');
+                if (parentSeparator == 0u) {
+                    continue;
+                }
+                const std::string parentPath =
+                    parameter.path.substr(0u, parentSeparator);
+                const auto parentEntry = uniquePaths.find(parentPath);
+                if (parentEntry == uniquePaths.end()) {
+                    return fail("typed node parameter parent container is missing");
+                }
+                const MaterialGraphValueParameter& parent =
+                    destination[parentEntry->second];
+                if (parent.kind == MaterialGraphValueParameterKind::Object) {
+                    continue;
+                }
+                if (parent.kind != MaterialGraphValueParameterKind::Array) {
+                    return fail("typed node parameter parent is not a container");
+                }
+
+                const std::string_view arrayIndexText(
+                    parameter.path.data() + parentSeparator + 1u,
+                    parameter.path.size() - parentSeparator - 1u);
+                std::size_t arrayIndex = 0u;
+                if (!parseArrayIndex(arrayIndexText, arrayIndex)) {
+                    return fail("typed node array parameter index is invalid");
+                }
+                auto [arrayEntry, inserted] = arrayChildren.tryEmplace(
+                    parentPath, ArrayChildIndices{});
+                (void)inserted;
+                ++arrayEntry->second.count;
+                arrayEntry->second.maximum = std::max(
+                    arrayEntry->second.maximum, arrayIndex);
+            }
+            for (const MaterialGraphValueParameter& parameter : destination) {
+                if (parameter.kind != MaterialGraphValueParameterKind::Array) {
+                    continue;
+                }
+                const auto children = arrayChildren.find(parameter.path);
+                if (children != arrayChildren.end() &&
+                    children->second.maximum != children->second.count - 1u) {
+                    return fail("typed node array parameter indices are not contiguous");
+                }
             }
             return true;
         };
