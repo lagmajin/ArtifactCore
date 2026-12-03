@@ -528,7 +528,7 @@ namespace ShaderNode {
         name = "Vector Math";
         const int operationIndex = static_cast<int>(operation);
         operation_ = operationIndex >= static_cast<int>(Op::Add) &&
-                             operationIndex <= static_cast<int>(Op::Normalize)
+                             operationIndex <= static_cast<int>(Op::Tangent)
                          ? operation
                          : Op::Add;
         configurePins();
@@ -544,7 +544,7 @@ namespace ShaderNode {
             PinType type = PinType::Float;
             float defaultValue = 0.0f;
         };
-        std::array<SocketSpec, 2> inputSpecs{};
+        std::array<SocketSpec, 4> inputSpecs{};
         std::size_t inputCount = 0;
         const auto addVectorSpec = [&](const char* name) {
             inputSpecs[inputCount++] = SocketSpec{name, PinType::Vector3, 0.0f};
@@ -560,15 +560,58 @@ namespace ShaderNode {
             case Op::Dot:
             case Op::Cross:
             case Op::Distance:
+            case Op::Divide:
+            case Op::Project:
+            case Op::Reflect:
+            case Op::Minimum:
+            case Op::Maximum:
+            case Op::Modulo:
                 addVectorSpec("Vector");
                 addVectorSpec("Vector 2");
+                break;
+            case Op::Power:
+                addVectorSpec("Base");
+                addVectorSpec("Exponent");
+                break;
+            case Op::MultiplyAdd:
+                addVectorSpec("Vector");
+                addVectorSpec("Multiplier");
+                addVectorSpec("Addend");
                 break;
             case Op::Scale:
                 addVectorSpec("Vector");
                 addFloatSpec("Scale", 1.0f);
                 break;
+            case Op::Refract:
+                addVectorSpec("Vector");
+                addVectorSpec("Vector 2");
+                addFloatSpec("IOR", 1.0f);
+                break;
+            case Op::Faceforward:
+                addVectorSpec("Vector");
+                addVectorSpec("Incident");
+                addVectorSpec("Reference");
+                break;
+            case Op::Wrap:
+                addVectorSpec("Vector");
+                addVectorSpec("Max");
+                addVectorSpec("Min");
+                break;
+            case Op::Snap:
+                addVectorSpec("Vector");
+                addVectorSpec("Increment");
+                break;
             case Op::Length:
             case Op::Normalize:
+            case Op::Absolute:
+            case Op::Sign:
+            case Op::Round:
+            case Op::Floor:
+            case Op::Ceil:
+            case Op::Fraction:
+            case Op::Sine:
+            case Op::Cosine:
+            case Op::Tangent:
                 addVectorSpec("Vector");
                 break;
         }
@@ -582,25 +625,26 @@ namespace ShaderNode {
                            spec.type == pin->type;
                 });
         };
-        for (auto it = inputs.begin(); it != inputs.end();) {
-            if (!hasSpec(inputSpecs, inputCount, it->get())) {
-                it = inputs.erase(it);
-            } else {
-                ++it;
-            }
-        }
         for (std::size_t i = 0; i < inputCount; ++i) {
             const SocketSpec& spec = inputSpecs[i];
-            const bool exists = std::any_of(
-                inputs.begin(), inputs.end(), [&](const auto& input) {
-                    return input && input->name == spec.name &&
-                           input->type == spec.type;
-                });
-            if (!exists) {
+            if (i >= inputs.size()) {
                 addInput(spec.name, spec.type);
                 inputs.back()->defaultValue[0] = spec.defaultValue;
                 inputs.back()->hasDefaultValue = true;
+                continue;
             }
+            if (inputs[i] && inputs[i]->type == spec.type) {
+                inputs[i]->name = spec.name;
+                continue;
+            }
+            addInput(spec.name, spec.type);
+            inputs[i] = std::move(inputs.back());
+            inputs.pop_back();
+            inputs[i]->defaultValue[0] = spec.defaultValue;
+            inputs[i]->hasDefaultValue = true;
+        }
+        while (inputs.size() > inputCount) {
+            inputs.pop_back();
         }
 
         std::array<SocketSpec, 1> outputSpecs{};
@@ -618,6 +662,27 @@ namespace ShaderNode {
             case Op::Scale:
             case Op::Cross:
             case Op::Normalize:
+            case Op::Divide:
+            case Op::MultiplyAdd:
+            case Op::Project:
+            case Op::Reflect:
+            case Op::Refract:
+            case Op::Faceforward:
+            case Op::Absolute:
+            case Op::Power:
+            case Op::Sign:
+            case Op::Minimum:
+            case Op::Maximum:
+            case Op::Round:
+            case Op::Floor:
+            case Op::Ceil:
+            case Op::Fraction:
+            case Op::Modulo:
+            case Op::Wrap:
+            case Op::Snap:
+            case Op::Sine:
+            case Op::Cosine:
+            case Op::Tangent:
                 outputSpecs[outputCount++] =
                     SocketSpec{"Vector", PinType::Vector3, 0.0f};
                 break;
@@ -847,7 +912,7 @@ namespace ShaderNode {
         }
         const int operationIndex = static_cast<int>(operation);
         if (operationIndex < static_cast<int>(VectorMathNode::Op::Add) ||
-            operationIndex > static_cast<int>(VectorMathNode::Op::Normalize)) {
+            operationIndex > static_cast<int>(VectorMathNode::Op::Tangent)) {
             return false;
         }
         const bool owned = std::any_of(
@@ -862,13 +927,16 @@ namespace ShaderNode {
         }
 
         const VectorMathNode newLayout(node->id, operation);
-        const auto hasMatchingSocket = [](const auto& sockets,
-                                          const Pin* existing) {
-            return existing && std::any_of(
-                sockets.begin(), sockets.end(), [existing](const auto& socket) {
-                    return socket && socket->name == existing->name &&
-                           socket->type == existing->type;
-                });
+        const auto hasCompatibleSocket = [](const auto& existingSockets,
+                                            const auto& newSockets,
+                                            const Pin* existing) {
+            for (std::size_t index = 0; index < existingSockets.size(); ++index) {
+                if (existingSockets[index].get() == existing) {
+                    return index < newSockets.size() && newSockets[index] &&
+                           newSockets[index]->type == existing->type;
+                }
+            }
+            return false;
         };
         for (auto it = links.begin(); it != links.end();) {
             const Link* link = it->get();
@@ -878,12 +946,14 @@ namespace ShaderNode {
             }
             bool compatible = true;
             if (link->fromPin && link->fromPin->owner == node) {
-                compatible = hasMatchingSocket(newLayout.outputs,
-                                               link->fromPin);
+                compatible = hasCompatibleSocket(node->outputs,
+                                                 newLayout.outputs,
+                                                 link->fromPin);
             }
             if (compatible && link->toPin && link->toPin->owner == node) {
-                compatible = hasMatchingSocket(newLayout.inputs,
-                                               link->toPin);
+                compatible = hasCompatibleSocket(node->inputs,
+                                                 newLayout.inputs,
+                                                 link->toPin);
             }
             if (!compatible) {
                 it = links.erase(it);
@@ -1336,7 +1406,7 @@ namespace ShaderNode {
                                       .toInt(static_cast<int>(VectorMathNode::Op::Add));
             const int clampedOperation =
                 operation >= static_cast<int>(VectorMathNode::Op::Add) &&
-                        operation <= static_cast<int>(VectorMathNode::Op::Normalize)
+                        operation <= static_cast<int>(VectorMathNode::Op::Tangent)
                     ? operation
                     : static_cast<int>(VectorMathNode::Op::Add);
             return std::make_unique<VectorMathNode>(
@@ -1773,7 +1843,7 @@ namespace ShaderNode {
             if (type == "Math" && !validateEnum("op", 0, 16)) {
                 return result;
             }
-            if (type == "VectorMath" && !validateEnum("operation", 0, 8)) {
+            if (type == "VectorMath" && !validateEnum("operation", 0, 29)) {
                 return result;
             }
             if (type == "MixRGB" && !validateEnum("blend", 0, 7)) {
@@ -2526,6 +2596,199 @@ namespace ShaderNode {
                             "    float {0}_lengthSquared = dot(({1}), ({1}));\n"
                             "    if ({0}_lengthSquared > 0.0f) {{ {0}_Vector = ({1}) * rsqrt({0}_lengthSquared); }}\n",
                             sid, vector);
+                        break;
+                    }
+                    case VectorMathNode::Op::Divide: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Vector 2", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = float3(({2}).x != 0.0f ? ({1}).x / ({2}).x : 0.0f, ({2}).y != 0.0f ? ({1}).y / ({2}).y : 0.0f, ({2}).z != 0.0f ? ({1}).z / ({2}).z : 0.0f);\n",
+                            sid, a, b);
+                        break;
+                    }
+                    case VectorMathNode::Op::MultiplyAdd: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Multiplier", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string c = resolver.valueExpr(
+                            node, "Addend", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = ({1}) * ({2}) + ({3});\n",
+                            sid, a, b, c);
+                        break;
+                    }
+                    case VectorMathNode::Op::Project: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Vector 2", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float {0}_denom = dot(({2}), ({2}));\n"
+                            "    float3 {0}_Vector = {0}_denom > 0.0f ? ({2}) * (dot(({1}), ({2})) / {0}_denom) : float3(0.0f,0.0f,0.0f);\n",
+                            sid, a, b);
+                        break;
+                    }
+                    case VectorMathNode::Op::Reflect: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Vector 2", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float {0}_denom = dot(({2}), ({2}));\n"
+                            "    float3 {0}_Vector = {0}_denom > 0.0f ? ({1}) - (2.0f * dot(({1}), ({2})) / {0}_denom) * ({2}) : ({1});\n",
+                            sid, a, b);
+                        break;
+                    }
+                    case VectorMathNode::Op::Refract: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Vector 2", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string ior = resolver.valueExpr(
+                            node, "IOR", PinType::Float, "1.0f");
+                        block += std::format(
+                            "    float3 {0}_Vector = refract(({1}), ({2}), ({3}));\n",
+                            sid, a, b, ior);
+                        break;
+                    }
+                    case VectorMathNode::Op::Faceforward: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string incident = resolver.valueExpr(
+                            node, "Incident", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string reference = resolver.valueExpr(
+                            node, "Reference", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = dot(({1}), ({2})) < 0.0f ? ({3}) : -({3});\n",
+                            sid, incident, reference, a);
+                        break;
+                    }
+                    case VectorMathNode::Op::Absolute: {
+                        const std::string vector = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = abs({1});\n", sid, vector);
+                        break;
+                    }
+                    case VectorMathNode::Op::Power: {
+                        const std::string base = resolver.valueExpr(
+                            node, "Base", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string exponent = resolver.valueExpr(
+                            node, "Exponent", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = pow(({1}), ({2}));\n",
+                            sid, base, exponent);
+                        break;
+                    }
+                    case VectorMathNode::Op::Sign:
+                    case VectorMathNode::Op::Minimum:
+                    case VectorMathNode::Op::Maximum: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        if (n->operation() == VectorMathNode::Op::Sign) {
+                            block += std::format(
+                                "    float3 {0}_Vector = sign({1});\n",
+                                sid, a);
+                        } else {
+                            const std::string b = resolver.valueExpr(
+                                node, "Vector 2", PinType::Vector3,
+                                "float3(0.0f,0.0f,0.0f)");
+                            const char* function =
+                                n->operation() == VectorMathNode::Op::Minimum
+                                    ? "min" : "max";
+                            block += std::format(
+                                "    float3 {0}_Vector = {1}(({2}), ({3}));\n",
+                                sid, function, a, b);
+                        }
+                        break;
+                    }
+                    case VectorMathNode::Op::Round:
+                    case VectorMathNode::Op::Floor:
+                    case VectorMathNode::Op::Ceil:
+                    case VectorMathNode::Op::Fraction:
+                    case VectorMathNode::Op::Sine:
+                    case VectorMathNode::Op::Cosine:
+                    case VectorMathNode::Op::Tangent: {
+                        const std::string vector = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const char* function = "floor";
+                        std::string input = vector;
+                        switch (n->operation()) {
+                            case VectorMathNode::Op::Round:
+                                input = std::format("({} + 0.5f)", vector);
+                                break;
+                            case VectorMathNode::Op::Ceil: function = "ceil"; break;
+                            case VectorMathNode::Op::Fraction: function = "frac"; break;
+                            case VectorMathNode::Op::Sine: function = "sin"; break;
+                            case VectorMathNode::Op::Cosine: function = "cos"; break;
+                            case VectorMathNode::Op::Tangent: function = "tan"; break;
+                            default: break;
+                        }
+                        block += std::format(
+                            "    float3 {0}_Vector = {1}({2});\n",
+                            sid, function, input);
+                        break;
+                    }
+                    case VectorMathNode::Op::Modulo: {
+                        const std::string a = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string b = resolver.valueExpr(
+                            node, "Vector 2", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = float3(({2}).x != 0.0f ? fmod(({1}).x, ({2}).x) : 0.0f, ({2}).y != 0.0f ? fmod(({1}).y, ({2}).y) : 0.0f, ({2}).z != 0.0f ? fmod(({1}).z, ({2}).z) : 0.0f);\n",
+                            sid, a, b);
+                        break;
+                    }
+                    case VectorMathNode::Op::Wrap: {
+                        const std::string vector = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string maximum = resolver.valueExpr(
+                            node, "Max", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string minimum = resolver.valueExpr(
+                            node, "Min", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_range = ({1}) - ({2});\n"
+                            "    float3 {0}_Vector = float3({0}_range.x != 0.0f ? ({3}).x - {0}_range.x * floor((({3}).x - ({2}).x) / {0}_range.x) : ({2}).x, {0}_range.y != 0.0f ? ({3}).y - {0}_range.y * floor((({3}).y - ({2}).y) / {0}_range.y) : ({2}).y, {0}_range.z != 0.0f ? ({3}).z - {0}_range.z * floor((({3}).z - ({2}).z) / {0}_range.z) : ({2}).z);\n",
+                            sid, maximum, minimum, vector);
+                        break;
+                    }
+                    case VectorMathNode::Op::Snap: {
+                        const std::string vector = resolver.valueExpr(
+                            node, "Vector", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        const std::string increment = resolver.valueExpr(
+                            node, "Increment", PinType::Vector3,
+                            "float3(0.0f,0.0f,0.0f)");
+                        block += std::format(
+                            "    float3 {0}_Vector = float3(({2}).x != 0.0f ? floor(({1}).x / ({2}).x) * ({2}).x : 0.0f, ({2}).y != 0.0f ? floor(({1}).y / ({2}).y) * ({2}).y : 0.0f, ({2}).z != 0.0f ? floor(({1}).z / ({2}).z) * ({2}).z : 0.0f);\n",
+                            sid, vector, increment);
                         break;
                     }
                 }
