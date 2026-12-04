@@ -5,6 +5,7 @@ module;
 #include <cmath>
 #include <limits>
 #include <string>
+#include <vector>
 #include <QtCore/QString>
 #include <QtCore/QJsonObject>
 module Frame.Range;

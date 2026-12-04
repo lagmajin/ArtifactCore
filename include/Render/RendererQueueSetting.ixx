@@ -4,7 +4,7 @@ module;
 #include <QString>
 export module RendererQueueSetting;
 
-import Utils;
+import Utils.String.Like;
 
 import Utils.String.UniString;
 

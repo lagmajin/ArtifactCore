@@ -11,36 +11,11 @@ module;
 #include <QVector3D>
 #include <QString>
 #include "../Define/DllExportMacro.hpp"
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 #include <string>
-#include <map>
-#include <unordered_map>
-#include <set>
-#include <unordered_set>
-#include <memory>
-#include <algorithm>
-#include <cmath>
-#include <functional>
-#include <optional>
-#include <utility>
 #include <array>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <stdexcept>
-#include <type_traits>
-#include <variant>
-#include <any>
-#include <atomic>
-#include <queue>
-#include <deque>
-#include <list>
-#include <tuple>
-#include <numeric>
-#include <regex>
-#include <random>
 #include "InstanceData.h"
 export module Graphics.MeshRenderer;
 
@@ -141,6 +116,9 @@ public:
      *        Empty path clears the texture and falls back to a white texture.
      */
     void setBaseColorTexture(const QString& path);
+    // Bind a caller-owned runtime color view for one draw stream. Passing
+    // nullptr restores the path-backed base-color texture.
+    void setBaseColorTextureView(Diligent::ITextureView* view);
     void setBaseColorUvSet(int uvSet);
     void setPbrMapUvSets(int metallicRoughnessUvSet,
                          int occlusionUvSet,

@@ -11,7 +11,6 @@ module;
 #include <QString>
 module ImageProcessing.SimpleChokerCS;
 
-import Image;
 import Image.ImageF32x4RGBAWithCache;
 
 namespace Diligent{}

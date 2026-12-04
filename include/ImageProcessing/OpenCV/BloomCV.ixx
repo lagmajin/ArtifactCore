@@ -1,7 +1,8 @@
 
 module;
 #include <utility>
-#include <opencv2/opencv.hpp>
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 export module BloomCV;
 
 namespace ArtifactCore {

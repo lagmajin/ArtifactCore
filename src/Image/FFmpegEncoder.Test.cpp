@@ -13,7 +13,7 @@ module;
 module FFmpegEncoder.Test;
 
 import Encoder.FFmpegEncoder;
-import Image;
+import Image.ImageF32x4_RGBA;
 
 namespace ArtifactCore {
 

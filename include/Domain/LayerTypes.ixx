@@ -4,7 +4,9 @@ module;
 
 export module Domain.LayerTypes;
 
-import Core.ArtifactFoundation;
+import Core.ArtifactArray;
+import Core.ArtifactDict;
+import Core.ArtifactPtr;
 
 export namespace ArtifactCore {
 

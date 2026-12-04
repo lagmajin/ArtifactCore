@@ -3,7 +3,7 @@ module;
 
 export module ColorTransform:ColorTransformCV;
 
-import Image;
+import Image.ImageF32x4_RGBA;
 
 
 

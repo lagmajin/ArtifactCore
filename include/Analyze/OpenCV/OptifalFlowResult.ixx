@@ -1,38 +1,12 @@
 module;
 
+#include <cstddef>
 #include <vector>
 
-#include <iostream>
-#include <vector>
-#include <string>
-#include <map>
-#include <unordered_map>
-#include <set>
-#include <unordered_set>
-#include <memory>
 #include <algorithm>
-#include <cmath>
-#include <functional>
-#include <optional>
-#include <utility>
-#include <array>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <stdexcept>
-#include <type_traits>
-#include <variant>
-#include <any>
-#include <atomic>
-#include <queue>
-#include <deque>
-#include <list>
-#include <tuple>
-#include <numeric>
-#include <regex>
-#include <random>
-#include <opencv2/opencv.hpp>
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
+#include <opencv2/video/tracking.hpp>
 export module Analyze.OpticalFlow;
 
 export namespace ArtifactCore {
@@ -83,11 +57,11 @@ export namespace ArtifactCore {
             constexpr int kChunkSize = 4096;
             const int chunkCount = (angle.rows + kChunkSize - 1) / kChunkSize;
             std::vector<std::vector<int>> partialHist(
-                static_cast<size_t>(chunkCount), std::vector<int>(bins, 0));
+                static_cast<std::size_t>(chunkCount), std::vector<int>(bins, 0));
             for (int chunk = 0; chunk < chunkCount; ++chunk) {
                 const int begin = chunk * kChunkSize;
                 const int end = std::min(angle.rows, begin + kChunkSize);
-                auto& localHist = partialHist[static_cast<size_t>(chunk)];
+                auto& localHist = partialHist[static_cast<std::size_t>(chunk)];
                 for (int y = begin; y < end; ++y) {
                     for (int x = 0; x < angle.cols; ++x) {
                         const float a = angle.at<float>(y, x);
@@ -95,14 +69,14 @@ export namespace ArtifactCore {
 
                         if (m > 0.5f) {
                             const int bin = static_cast<int>(a / (360.0f / bins)) % bins;
-                            ++localHist[static_cast<size_t>(bin)];
+                            ++localHist[static_cast<std::size_t>(bin)];
                         }
                     }
                 }
             }
             for (const auto& localHist : partialHist) {
                 for (int bin = 0; bin < bins; ++bin) {
-                    hist[static_cast<size_t>(bin)] += localHist[static_cast<size_t>(bin)];
+                    hist[static_cast<std::size_t>(bin)] += localHist[static_cast<std::size_t>(bin)];
                 }
             }
             return hist;

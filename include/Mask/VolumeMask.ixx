@@ -1,6 +1,7 @@
 module;
 #include <vector>
-#include <opencv2/opencv.hpp>
+#include <opencv2/core/mat.hpp>
+#include <opencv2/core/types.hpp>
 export module Core.Mask.VolumeMask;
 
 export namespace ArtifactCore {

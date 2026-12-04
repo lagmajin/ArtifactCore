@@ -1,7 +1,7 @@
 module;
 #include <utility>
 #include <opencv2/core/mat.hpp>
-export module Image:ImageTransform;
+export module Image.TransformCV;
 
 
 

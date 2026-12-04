@@ -1,6 +1,3 @@
-module;
-#include <utility>
-
 export module Wind;
 
 // WindForce is fully defined in Particle.System;

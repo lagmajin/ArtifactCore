@@ -1,38 +1,7 @@
 module;
 
-#include <iostream>
-#include <vector>
-#include <string>
-#include <map>
-#include <unordered_map>
-#include <set>
-#include <unordered_set>
-#include <memory>
-#include <algorithm>
-#include <cmath>
-#include <functional>
-#include <optional>
-#include <utility>
-#include <array>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <stdexcept>
-#include <type_traits>
-#include <variant>
-#include <any>
-#include <atomic>
-#include <queue>
-#include <deque>
-#include <list>
-#include <tuple>
-#include <numeric>
-#include <regex>
-#include <random>
-#include <QSize>
 #include <concepts>
-#include <type_traits>
+
 export module Size;
 
 export namespace ArtifactCore {
@@ -63,17 +32,16 @@ export namespace ArtifactCore {
   // 幅・高さ系を何でも吸収するコンストラクタ
   template<HasWidthHeightLike T>
   Size_2D(const T& other) {
-   if constexpr (std::is_same_v<T, QSize>) {
-    width = other.width();
-    height = other.height();
+   if constexpr (requires {
+    { other.width() } -> std::convertible_to<int>;
+    { other.height() } -> std::convertible_to<int>;
+   }) {
+	width = other.width();
+	height = other.height();
    }
    else if constexpr (requires { other.width; other.height; }) {
 	width = other.width;
 	height = other.height;
-   }
-   else if constexpr (requires { other.width(); other.height(); }) {
-	width = other.width();
-	height = other.height();
    }
    else if constexpr (requires { other.w; other.h; }) {
 	width = other.w;

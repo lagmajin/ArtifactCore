@@ -308,6 +308,12 @@ public:
     bool paused_ = false;
     
     Statistics stats_;
+
+    // Per-frame scratch storage. Reused so a 100k-particle update does not
+    // allocate on every call.
+    std::vector<bool> frameIsFree_;
+    std::vector<Particle> activeParticles_;
+    std::vector<size_t> activeIndices_;
     
     Impl() {
         pool_.reserve(maxParticles_);
@@ -414,8 +420,8 @@ void ParticleSystem::update(double deltaTime) {
     }
     
     // Get free indices for active particle iteration
-    std::vector<bool> isFree;
-    isFree.resize(impl_->pool_.size());
+    std::vector<bool>& isFree = impl_->frameIsFree_;
+    isFree.assign(impl_->pool_.size(), false);
     for (size_t idx : impl_->pool_.getFreeIndices()) {
         isFree[idx] = true;
     }
@@ -527,8 +533,12 @@ void ParticleSystem::update(double deltaTime) {
     // 拘束の解決（流体・パーティクル間衝突など）
     if (!impl_->constraints_.empty()) {
         // 現在のアクティブなパーティクルを取得して解決
-        std::vector<Particle> activeParticles;
-        std::vector<size_t> indices;
+        std::vector<Particle>& activeParticles = impl_->activeParticles_;
+        std::vector<size_t>& indices = impl_->activeIndices_;
+        activeParticles.clear();
+        indices.clear();
+        activeParticles.reserve(impl_->pool_.size());
+        indices.reserve(impl_->pool_.size());
         for (size_t i = 0; i < impl_->pool_.size(); ++i) {
             if (!isFree[i]) {
                 activeParticles.push_back(impl_->pool_[i]);

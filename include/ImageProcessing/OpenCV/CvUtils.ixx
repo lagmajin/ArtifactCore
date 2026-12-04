@@ -4,7 +4,8 @@ module;
 #include <QColor>
 #include <vector>
 
-#include <opencv2/opencv.hpp>
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 export module CvUtils;
 
 export namespace ArtifactCore {

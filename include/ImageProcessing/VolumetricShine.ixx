@@ -29,14 +29,17 @@ public:
     };
 
     /**
-     * @brief Apply Shine effect to image buffer
+     * @brief Add the radial shine computed from @p source into @p target.
+     *
+     * @p source holds the threshold-selected highlights (one float4 per pixel)
+     * and is read-only. Keeping the sampled input separate from the additive
+     * output lets the caller accumulate straight onto the destination image
+     * instead of copying the whole frame inside this class.
      */
-    void process(float4* buffer, int width, int height, const Settings& settings) {
-        if (!buffer || width <= 0 || height <= 0) return;
+    void process(const float4* source, float* target, int width, int height, const Settings& settings) {
+        if (!source || !target || width <= 0 || height <= 0) return;
         ScopedPerformanceTimer timer("Volumetric Shine");
 
-        const auto pixelCount = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-        std::vector<float4> original(buffer, buffer + pixelCount);
         float2 center{settings.sourcePos.x * width, settings.sourcePos.y * height};
 
         Parallel::ForPixels(0, height, width, height, [&](int y) {
@@ -62,10 +65,9 @@ public:
 
                     const auto sampleIndex = static_cast<std::size_t>(sy) * static_cast<std::size_t>(width)
                         + static_cast<std::size_t>(sx);
-                    float4 sample = original[sampleIndex];
+                    const float4 sample = source[sampleIndex];
                     
                     // Add luminance to shine (High luminosity produces more rays)
-                    float lum = sample.x * 0.114f + sample.y * 0.587f + sample.z * 0.299f;
                     shineColor.x += sample.x * illuminationDecay * settings.intensity;
                     shineColor.y += sample.y * illuminationDecay * settings.intensity;
                     shineColor.z += sample.z * illuminationDecay * settings.intensity;
@@ -74,11 +76,11 @@ public:
                 }
 
                 // Apply tint and blend additive
-                const auto outputIndex = static_cast<std::size_t>(y) * static_cast<std::size_t>(width)
-                    + static_cast<std::size_t>(x);
-                buffer[outputIndex].x += (shineColor.x / settings.samples) * settings.tint.x;
-                buffer[outputIndex].y += (shineColor.y / settings.samples) * settings.tint.y;
-                buffer[outputIndex].z += (shineColor.z / settings.samples) * settings.tint.z;
+                const auto outputIndex = (static_cast<std::size_t>(y) * static_cast<std::size_t>(width)
+                    + static_cast<std::size_t>(x)) * 4u;
+                target[outputIndex] += (shineColor.x / settings.samples) * settings.tint.x;
+                target[outputIndex + 1] += (shineColor.y / settings.samples) * settings.tint.y;
+                target[outputIndex + 2] += (shineColor.z / settings.samples) * settings.tint.z;
             }
         });
     }

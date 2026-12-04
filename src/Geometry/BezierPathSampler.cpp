@@ -42,6 +42,7 @@ class tst_QList;
 module Math.Bezier.Sampler;
 
 import Math.Bezier;
+import Core.Parallel;
 
 namespace ArtifactCore {
 
@@ -218,11 +219,12 @@ QVector<QPointF> BezierPathSampler::sampleArcLength(const QVector<BezierPoint>& 
         result.fill(points[0].pos, count);
         return result;
     }
-    result.reserve(count);
-    for (int i = 0; i < count; ++i) {
+    result.resize(count);
+    QPointF* const samples = result.data();
+    ArtifactCore::Parallel::For(0, count, count, [&](int i) {
         const float s = static_cast<float>(i) / (count - 1);
-        result.push_back(BezierCalculator::evaluatePath(points, table.mapToT(s), closed));
-    }
+        samples[i] = BezierCalculator::evaluatePath(points, table.mapToT(s), closed);
+    });
     return result;
 }
 
@@ -316,24 +318,25 @@ QVector<BezierPathSampler::SampledPoint> BezierPathSampler::sampleWithTangents(
     const QVector<BezierPoint>& points, int count, bool closed)
 {
     QVector<SampledPoint> result;
-    if (count < 2) return result;
+    if (count < 2 || points.isEmpty()) return result;
     ArcLengthTable table;
     const bool useArc = table.build(points, closed);
-    result.reserve(count);
+    result.resize(count);
+    SampledPoint* const samples = result.data();
 
-    for (int i = 0; i < count; ++i) {
+    ArtifactCore::Parallel::For(0, count, count, [&](int i) {
         const float s = static_cast<float>(i) / (count - 1);
         if (useArc) {
-            result.push_back(sampleTangentAtArcLength(points, s, closed, table));
+            samples[i] = sampleTangentAtArcLength(points, s, closed, table);
         } else if (points.size() >= 2) {
-            result.push_back(sampleTangentAt(points, s, closed));
-        } else if (!points.isEmpty()) {
+            samples[i] = sampleTangentAt(points, s, closed);
+        } else {
             SampledPoint sp;
             sp.position = points[0].pos;
             sp.tangent = QPointF(1.0f, 0.0f);
-            result.push_back(sp);
+            samples[i] = sp;
         }
-    }
+    });
     return result;
 }
 

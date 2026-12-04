@@ -10,6 +10,7 @@ module Geometry.MeshDeform;
 import Mesh;
 import Math.Noise;
 import Memory.SharedPtr;
+import Core.Parallel;
 
 namespace ArtifactCore {
 
@@ -48,6 +49,20 @@ bool finitePosition(const QVector3D& value)
     return std::isfinite(value.x()) && std::isfinite(value.y()) && std::isfinite(value.z());
 }
 
+// Runs the per-vertex body for every finite position. Vertices are independent,
+// so the body must not read or write other vertices' positions.
+template<typename Body>
+void forEachFiniteVertex(QVector<QVector3D>& data, Body body)
+{
+    QVector3D* const values = data.data();
+    const int count = data.size();
+    ArtifactCore::Parallel::For(0, count, count, [values, &body](int index) {
+        if (finitePosition(values[index])) {
+            body(values[index]);
+        }
+    });
+}
+
 } // namespace
 
 bool bendMesh(Mesh& mesh, const BendParams& params)
@@ -64,10 +79,7 @@ bool bendMesh(Mesh& mesh, const BendParams& params)
     }
     const QVector3D center = params.center;
     QVector<QVector3D>& data = positions->data();
-    for (QVector3D& position : data) {
-        if (!finitePosition(position)) {
-            continue;
-        }
+    forEachFiniteVertex(data, [&](QVector3D& position) {
         const float distance = componentOf(position, axis) - componentOf(center, axis);
         const float planar = componentOf(position, bendPlane) - componentOf(center, bendPlane);
         const float theta = distance * curvature;
@@ -78,7 +90,7 @@ bool bendMesh(Mesh& mesh, const BendParams& params)
         setComponent(position, axis, componentOf(center, axis) + sine / curvature);
         setComponent(position, bendPlane,
                      componentOf(center, bendPlane) + planar + (1.0f - cosine) / curvature);
-    }
+    });
     mesh.computeVertexNormals();
     mesh.updateBounds();
     return true;
@@ -98,10 +110,7 @@ bool twistMesh(Mesh& mesh, const TwistParams& params)
     }
     const QVector3D center = params.center;
     QVector<QVector3D>& data = positions->data();
-    for (QVector3D& position : data) {
-        if (!finitePosition(position)) {
-            continue;
-        }
+    forEachFiniteVertex(data, [&](QVector3D& position) {
         const float distance = componentOf(position, axis) - componentOf(center, axis);
         const float phi = distance * params.angle;
         const float sine = std::sin(phi);
@@ -110,7 +119,7 @@ bool twistMesh(Mesh& mesh, const TwistParams& params)
         const float b = componentOf(position, planeB) - componentOf(center, planeB);
         setComponent(position, planeA, componentOf(center, planeA) + a * cosine - b * sine);
         setComponent(position, planeB, componentOf(center, planeB) + a * sine + b * cosine);
-    }
+    });
     mesh.computeVertexNormals();
     mesh.updateBounds();
     return true;
@@ -130,10 +139,7 @@ bool taperMesh(Mesh& mesh, const TaperParams& params)
     }
     const QVector3D center = params.center;
     QVector<QVector3D>& data = positions->data();
-    for (QVector3D& position : data) {
-        if (!finitePosition(position)) {
-            continue;
-        }
+    forEachFiniteVertex(data, [&](QVector3D& position) {
         const float distance = componentOf(position, axis) - componentOf(center, axis);
         const float scale = std::max(1.0f + distance * params.amount, 0.0f);
         setComponent(position, planeA,
@@ -142,7 +148,7 @@ bool taperMesh(Mesh& mesh, const TaperParams& params)
         setComponent(position, planeB,
                      componentOf(center, planeB) +
                          (componentOf(position, planeB) - componentOf(center, planeB)) * scale);
-    }
+    });
     mesh.computeVertexNormals();
     mesh.updateBounds();
     return true;
@@ -177,21 +183,23 @@ bool displaceMesh(Mesh& mesh, const DisplaceParams& params)
     QVector<QVector3D>& positionData = positions->data();
     QVector<QVector3D>& normalData = normals->data();
     const int count = positionData.size();
-    for (int index = 0; index < count; ++index) {
-        const QVector3D& position = positionData[index];
-        const QVector3D& normal = normalData[index];
+    QVector3D* const positionValues = positionData.data();
+    const QVector3D* const normalValues = normalData.constData();
+    ArtifactCore::Parallel::For(0, count, count, [&](int index) {
+        const QVector3D position = positionValues[index];
+        const QVector3D& normal = normalValues[index];
         if (!finitePosition(position) || !finitePosition(normal)) {
-            continue;
+            return;
         }
         const float sample = field.fractal(position.x() * params.frequency,
                                            position.y() * params.frequency,
                                            position.z() * params.frequency,
                                            octaves);
         if (!std::isfinite(sample)) {
-            continue;
+            return;
         }
-        positionData[index] = position + normal * (sample * params.amount);
-    }
+        positionValues[index] = position + normal * (sample * params.amount);
+    });
     mesh.computeVertexNormals();
     mesh.updateBounds();
     return true;
@@ -247,20 +255,22 @@ bool waveMesh(Mesh& mesh, const WaveParams& params)
     const QVector3D center = params.center;
     QVector<QVector3D>& positionData = positions->data();
     QVector<QVector3D>& normalData = normals->data();
-    for (int index = 0; index < count; ++index) {
-        const QVector3D& position = positionData[index];
-        const QVector3D& normal = normalData[index];
+    QVector3D* const positionValues = positionData.data();
+    const QVector3D* const normalValues = normalData.constData();
+    ArtifactCore::Parallel::For(0, count, count, [&](int index) {
+        const QVector3D position = positionValues[index];
+        const QVector3D& normal = normalValues[index];
         if (!finitePosition(position) || !finitePosition(normal)) {
-            continue;
+            return;
         }
         const float phase = QVector3D::dotProduct(position - center, direction) *
                                 params.frequency +
                             params.timeSeconds * params.speed;
         if (!std::isfinite(phase)) {
-            continue;
+            return;
         }
-        positionData[index] = position + normal * (std::sin(phase) * params.amplitude);
-    }
+        positionValues[index] = position + normal * (std::sin(phase) * params.amplitude);
+    });
     mesh.computeVertexNormals();
     mesh.updateBounds();
     return true;
@@ -277,18 +287,15 @@ bool bulgeMesh(Mesh& mesh, const BulgeParams& params)
     }
     const QVector3D center = params.center;
     QVector<QVector3D>& data = positions->data();
-    for (QVector3D& position : data) {
-        if (!finitePosition(position)) {
-            continue;
-        }
+    forEachFiniteVertex(data, [&](QVector3D& position) {
         const QVector3D relative = position - center;
         const float distance = relative.length();
         if (!(distance > 1.0e-9f)) {
-            continue;
+            return;
         }
         const float scale = 1.0f + params.amount * radialFalloff(distance, params.radius);
         position = center + relative * scale;
-    }
+    });
     mesh.computeVertexNormals();
     mesh.updateBounds();
     return true;
@@ -306,18 +313,15 @@ bool spherifyMesh(Mesh& mesh, const SpherifyParams& params)
     }
     const QVector3D center = params.center;
     QVector<QVector3D>& data = positions->data();
-    for (QVector3D& position : data) {
-        if (!finitePosition(position)) {
-            continue;
-        }
+    forEachFiniteVertex(data, [&](QVector3D& position) {
         const QVector3D relative = position - center;
         const QVector3D direction = normalizedDirection(relative, QVector3D(0.0f, 0.0f, 0.0f));
         if (direction.isNull()) {
-            continue;
+            return;
         }
         const QVector3D target = center + direction * params.radius;
         position = position + (target - position) * amount;
-    }
+    });
     mesh.computeVertexNormals();
     mesh.updateBounds();
     return true;
@@ -336,13 +340,10 @@ bool shearMesh(Mesh& mesh, const ShearParams& params)
     }
     const QVector3D center = params.center;
     QVector<QVector3D>& data = positions->data();
-    for (QVector3D& position : data) {
-        if (!finitePosition(position)) {
-            continue;
-        }
+    forEachFiniteVertex(data, [&](QVector3D& position) {
         const float drive = componentOf(position, driver) - componentOf(center, driver);
         setComponent(position, axis, componentOf(position, axis) + drive * params.amount);
-    }
+    });
     mesh.computeVertexNormals();
     mesh.updateBounds();
     return true;
@@ -359,20 +360,17 @@ bool puckerMesh(Mesh& mesh, const PuckerParams& params)
     }
     const QVector3D center = params.center;
     QVector<QVector3D>& data = positions->data();
-    for (QVector3D& position : data) {
-        if (!finitePosition(position)) {
-            continue;
-        }
+    forEachFiniteVertex(data, [&](QVector3D& position) {
         const QVector3D relative = position - center;
         const float distance = relative.length();
         if (!(distance > 1.0e-9f)) {
-            continue;
+            return;
         }
         // amount>0 pulls toward center (pucker), <0 pushes away (bloat).
         const float scale =
             std::max(1.0f - params.amount * radialFalloff(distance, params.radius), 0.0f);
         position = center + relative * scale;
-    }
+    });
     mesh.computeVertexNormals();
     mesh.updateBounds();
     return true;
@@ -391,14 +389,11 @@ bool stretchMesh(Mesh& mesh, const StretchParams& params)
     const float scale = std::max(1.0f + params.amount, 0.0f);
     const QVector3D center = params.center;
     QVector<QVector3D>& data = positions->data();
-    for (QVector3D& position : data) {
-        if (!finitePosition(position)) {
-            continue;
-        }
+    forEachFiniteVertex(data, [&](QVector3D& position) {
         setComponent(position, axis,
                      componentOf(center, axis) +
                          (componentOf(position, axis) - componentOf(center, axis)) * scale);
-    }
+    });
     mesh.computeVertexNormals();
     mesh.updateBounds();
     return true;
@@ -416,10 +411,7 @@ bool noiseMesh(Mesh& mesh, const NoiseParams& params)
     const NoiseField field(params.seed);
     const int octaves = std::clamp(params.octaves, 1, 8);
     QVector<QVector3D>& data = positions->data();
-    for (QVector3D& position : data) {
-        if (!finitePosition(position)) {
-            continue;
-        }
+    forEachFiniteVertex(data, [&](QVector3D& position) {
         const float x = field.fractal(position.x() * params.frequency,
                                       position.y() * params.frequency + 13.7f,
                                       position.z() * params.frequency + 71.3f, octaves);
@@ -431,10 +423,10 @@ bool noiseMesh(Mesh& mesh, const NoiseParams& params)
                                       position.z() * params.frequency, octaves);
         const QVector3D offset(x, y, z);
         if (!finitePosition(offset)) {
-            continue;
+            return;
         }
         position = position + offset * params.amount;
-    }
+    });
     mesh.computeVertexNormals();
     mesh.updateBounds();
     return true;

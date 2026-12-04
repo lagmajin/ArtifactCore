@@ -13,6 +13,14 @@ import Graphics.SurfaceColorContract;
 namespace ArtifactCore::Keying {
 namespace {
 
+// Per-thread scratch for the keyer passes. The matte and the RGBA output are
+// full-frame, so reusing them removes several tens of MB of allocation churn
+// per keyed frame.
+thread_local std::vector<float> tlsMorphResult;
+thread_local std::vector<float> tlsMatte;
+thread_local std::vector<float> tlsResult;
+thread_local std::vector<float> tlsValues;
+
 float finiteOr(float value, float fallback) {
     return std::isfinite(value) ? value : fallback;
 }
@@ -27,7 +35,8 @@ void morphology(std::vector<float>& matte, int width, int height,
                 int radius, bool erode)
 {
     if (radius <= 0) return;
-    std::vector<float> result(matte.size(), erode ? 1.0f : 0.0f);
+    std::vector<float>& result = tlsMorphResult;
+    result.assign(matte.size(), erode ? 1.0f : 0.0f);
     Parallel::ForTiles(width, height, 16, 16, [&](int x0, int y0, int x1, int y1) {
     for (int y = y0; y < y1; ++y) {
         for (int x = x0; x < x1; ++x) {
@@ -80,7 +89,8 @@ bool processIBK(const IBKBuffers& buffers, const IBKParams& inputParams) {
     const float despill = std::clamp(finiteOr(inputParams.despillStrength, 0.5f), 0.0f, 1.0f);
     const float gamma = std::max(1.0e-5f, finiteOr(inputParams.garbageMatteGamma, 1.0f));
     const float detail = std::clamp(finiteOr(inputParams.detailRecovery, 0.3f), 0.0f, 1.0f);
-    std::vector<float> matte(pixelCount, 0.0f);
+    std::vector<float>& matte = tlsMatte;
+    matte.assign(pixelCount, 0.0f);
 
     Parallel::ForTiles(buffers.width, buffers.height, 32, 32, [&](int x0, int y0, int x1, int y1) {
     for (int y = y0; y < y1; ++y) {
@@ -146,9 +156,12 @@ bool autoGenerateCleanPlate(const std::vector<ImageF32x4_RGBA>& frames,
             return false;
     }
 
-    std::vector<float> result(pixelCount * 4, 0.0f);
+    // Every pixel channel is written by the tiled loop below, so the reused
+    // buffer does not need to be zeroed.
+    std::vector<float>& result = tlsResult;
+    result.resize(pixelCount * 4);
     Parallel::ForTiles(width, height, 16, 16, [&](int x0, int y0, int x1, int y1) {
-    std::vector<float> values;
+    std::vector<float>& values = tlsValues;
     values.reserve(frames.size());
     for (int y = y0; y < y1; ++y) {
         for (int x = x0; x < x1; ++x) {

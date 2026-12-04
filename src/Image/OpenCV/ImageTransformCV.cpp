@@ -1,8 +1,7 @@
 module;
 
 #include <opencv2/opencv.hpp>
-module Image;
-import :ImageTransform;
+module Image.TransformCV;
 
 
 namespace ArtifactCore {

@@ -3,6 +3,7 @@ module;
 #include <algorithm>
 #include <cstddef>
 #include <cmath>
+#include <QString>
 #include <QVariant>
 #include <QColor>
 #include <QPointF>
@@ -1282,6 +1283,60 @@ void AbstractProperty::setExternalNormalizedValue(double normalized) {
     } else if (pImpl->m_type == PropertyType::Boolean) {
         setExternalOverride(normalized > 0.5);
     }
+}
+
+EnvelopeTrack EnvelopeTrack::makeAbsolute(QString targetPropertyPath,
+                                          RationalTime startTime,
+                                          RationalTime endTime,
+                                          EnvelopeMode mode,
+                                          double strength)
+{
+    EnvelopeTrack track;
+    track.targetPropertyPath = std::move(targetPropertyPath);
+    track.scope = EnvelopeScope::Absolute;
+    track.mode = mode;
+    track.startTime = startTime;
+    track.endTime = endTime;
+    track.strength = strength;
+    return track;
+}
+
+EnvelopeTrack EnvelopeTrack::makeEntry(QString targetPropertyPath,
+                                       RationalTime startTime,
+                                       RationalTime endTime,
+                                       EnvelopeMode mode,
+                                       double strength)
+{
+    EnvelopeTrack track = makeAbsolute(std::move(targetPropertyPath), startTime, endTime, mode, strength);
+    track.scope = EnvelopeScope::Entry;
+    return track;
+}
+
+EnvelopeTrack EnvelopeTrack::makeExit(QString targetPropertyPath,
+                                      RationalTime startTime,
+                                      RationalTime endTime,
+                                      EnvelopeMode mode,
+                                      double strength)
+{
+    EnvelopeTrack track = makeAbsolute(std::move(targetPropertyPath), startTime, endTime, mode, strength);
+    track.scope = EnvelopeScope::Exit;
+    return track;
+}
+
+EnvelopePreset EnvelopePreset::make(QString name,
+                                    QString targetPropertyPath,
+                                    std::vector<EnvelopeTrack> tracks)
+{
+    EnvelopePreset preset;
+    preset.name = std::move(name);
+    preset.targetPropertyPath = std::move(targetPropertyPath);
+    preset.tracks = std::move(tracks);
+    return preset;
+}
+
+void EnvelopePreset::addTrack(const EnvelopeTrack& track)
+{
+    tracks.push_back(track);
 }
 
 EnvelopePreset makeBlurInEnvelopePreset(QString targetPropertyPath,

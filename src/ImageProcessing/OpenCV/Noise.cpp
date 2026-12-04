@@ -11,6 +11,12 @@ import Math.Random;
 
 namespace ArtifactCore {
 
+namespace {
+// Reused per-thread grain field. Every element is assigned before it is read,
+// so this only removes the per-call allocation (up to 4 floats per pixel).
+thread_local std::vector<float> tlsGrainRandomValues;
+}
+
 cv::Mat addNoise(const cv::Mat& input, NoiseType type, float amount, bool monochrome, int seed) {
     if (input.empty()) return input;
 
@@ -68,7 +74,8 @@ cv::Mat addNoise(const cv::Mat& input, NoiseType type, float amount, bool monoch
         }
         case NoiseType::SaltAndPepper: {
             float prob = amount * 0.05f;
-            std::vector<float> randomValues(static_cast<size_t>(src.rows) * static_cast<size_t>(src.cols));
+            std::vector<float>& randomValues = tlsGrainRandomValues;
+            randomValues.resize(static_cast<size_t>(src.rows) * static_cast<size_t>(src.cols));
             for (float& value : randomValues) {
                 value = rng.range(-amount, amount) + amount;
             }
@@ -139,7 +146,8 @@ cv::Mat addNoise(const cv::Mat& input, NoiseType type, float amount, bool monoch
             const size_t pixelCount = static_cast<size_t>(src.rows) * static_cast<size_t>(src.cols);
             const size_t channelCount = static_cast<size_t>(std::min(ch, 3));
             const size_t randomStride = monochrome ? 1ull : 1ull + channelCount;
-            std::vector<float> randomValues(pixelCount * randomStride);
+            std::vector<float>& randomValues = tlsGrainRandomValues;
+            randomValues.resize(pixelCount * randomStride);
             for (size_t pixel = 0; pixel < pixelCount; ++pixel) {
                 randomValues[pixel * randomStride] = rng.gaussian(0.0f, amount);
                 if (!monochrome) {

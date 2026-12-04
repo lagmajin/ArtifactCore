@@ -10,7 +10,6 @@ module;
 
 module ImageProcessing.GlowCS;
 
-import Graphics;
 
 namespace ArtifactCore {
 

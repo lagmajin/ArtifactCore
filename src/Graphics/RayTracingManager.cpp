@@ -25,7 +25,6 @@ module;
 
 module Graphics.RayTracingManager;
 
-import Graphics;
 import Container.NamedVector;
 import IO.ImageImporter;
 import Image.Raw;

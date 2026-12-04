@@ -5,7 +5,6 @@ module;
 #include <QSize>
 #include <QSizeF>
 
-#include <opencv2/opencv.hpp>
 export module Utils.Size.Like;
 
 export namespace ArtifactCore {

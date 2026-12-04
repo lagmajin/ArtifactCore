@@ -1,6 +1,7 @@
 module;
 #include <array>
-#include <opencv2/opencv.hpp>
+#include <opencv2/core/mat.hpp>
+#include <opencv2/core/types.hpp>
 
 export module ArtifactCore.Tracking.PlanarTracker;
 

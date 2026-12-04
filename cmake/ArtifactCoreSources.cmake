@@ -273,6 +273,7 @@ set(ARTIFACTCORE_MODULE_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/../include/Geometry/Float4.ixx"
     "${CMAKE_CURRENT_LIST_DIR}/../include/Geometry/Fracture.ixx"
     "${CMAKE_CURRENT_LIST_DIR}/../include/Geometry/Interpolate.ixx"
+    "${CMAKE_CURRENT_LIST_DIR}/../include/Geometry/InterpolationTypes.ixx"
     "${CMAKE_CURRENT_LIST_DIR}/../include/Geometry/LayerAlignment.ixx"
     "${CMAKE_CURRENT_LIST_DIR}/../include/Geometry/LayerBoundsCalculator.ixx"
     "${CMAKE_CURRENT_LIST_DIR}/../include/Geometry/MeshDeform.ixx"
@@ -871,6 +872,7 @@ set(ARTIFACTCORE_MODULE_SOURCES
 )
 
 set(ARTIFACTCORE_IMPL_SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/../src/Core/ArtifactString.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../src/Serialization/ProjectSerializer.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../include/Image/CvMatPaintDevice.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../src/AI/APIKeyManager.cpp"

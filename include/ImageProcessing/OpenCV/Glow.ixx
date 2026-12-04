@@ -4,7 +4,8 @@ module;
 #include <array>
 #include <cstdint>
 #include "../../Define/DllExportMacro.hpp"
-#include <opencv2/opencv.hpp>
+#include <opencv2/core/mat.hpp>
+#include <opencv2/core/types.hpp>
 export module Glow;
 
 export namespace ArtifactCore {

@@ -5,36 +5,6 @@ module;
 #include "../Define/DllExportMacro.hpp"
 #include <cstdint>
 
-#include <iostream>
-#include <vector>
-#include <string>
-#include <map>
-#include <unordered_map>
-#include <set>
-#include <unordered_set>
-#include <memory>
-#include <algorithm>
-#include <cmath>
-#include <functional>
-#include <optional>
-#include <utility>
-#include <array>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <stdexcept>
-#include <type_traits>
-#include <variant>
-#include <any>
-#include <atomic>
-#include <queue>
-#include <deque>
-#include <list>
-#include <tuple>
-#include <numeric>
-#include <regex>
-#include <random>
 #include <QtCore/QString>
 #include <QtCore/QJsonObject>
 export module Frame.Rate;
@@ -75,12 +45,7 @@ export namespace ArtifactCore {
   // frame-domain animation storage. Invalid input preserves the caller's
   // explicit fallback instead of producing a zero scale.
   static std::int64_t storageScaleForFps(
-      double fps, std::int64_t fallback = 30) noexcept {
-   const std::int64_t safeFallback = std::max<std::int64_t>(1, fallback);
-   if (!std::isfinite(fps) || fps <= 0.0) return safeFallback;
-   return std::max<std::int64_t>(
-       1, static_cast<std::int64_t>(std::llround(fps)));
-  }
+      double fps, std::int64_t fallback = 30) noexcept;
 
   // Exact rational rate (e.g. 30000/1001). When set, framerate() reports the
   // converted value and timecode/rate math can avoid float drift.

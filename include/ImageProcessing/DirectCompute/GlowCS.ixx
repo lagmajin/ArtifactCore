@@ -5,7 +5,7 @@ module;
 #include <opencv2/core/mat.hpp>
 export module ImageProcessing.GlowCS;
 
-import Graphics;
+import Graphics.GPUcomputeContext;
 
 
 export namespace ArtifactCore {

@@ -4,7 +4,9 @@ module;
 #include <vector>
 #include <cmath>
 #include <algorithm> // For std::min
-#include <opencv2/opencv.hpp>
+#include <opencv2/core/mat.hpp>
+#include <opencv2/core/types.hpp>
+#include <opencv2/core/matx.hpp>
 export module Draw;
 
 export namespace ArtifactCore {

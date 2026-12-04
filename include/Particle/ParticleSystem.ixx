@@ -1,45 +1,18 @@
 module;
-#include "../Define/DllExportMacro.hpp"
-#include <cstdint>
-#include <vector>
-#include <memory>
-#include <functional>
-#include <random>
-#include <chrono>
-#include <string>
-#include <QVector2D>
-
-#include <iostream>
-#include <vector>
-#include <string>
-#include <map>
-#include <unordered_map>
-#include <set>
-#include <unordered_set>
-#include <memory>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
-#include <optional>
-#include <utility>
-#include <array>
-//#include <thread>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <stdexcept>
-#include <type_traits>
-#include <variant>
-#include <any>
-#include <atomic>
-///#include <queue>
-#include <deque>
-#include <list>
-#include <tuple>
-#include <numeric>
-#include <regex>
 #include <random>
+#include <string>
+#include <utility>
+#include <vector>
+#include "../Define/DllExportMacro.hpp"
+#include <QVector2D>
+
+//#include <thread>
+///#include <queue>
 export module Particle.System;
 
 import Particle;

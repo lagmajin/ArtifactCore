@@ -17,7 +17,6 @@ module;
 
 export module ImageProcessing.EmbossCS;
 
-import Image;
 
 export namespace ArtifactCore
 {

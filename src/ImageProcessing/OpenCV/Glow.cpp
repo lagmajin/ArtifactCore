@@ -10,7 +10,6 @@ module;
 
 module Glow;
 
-import Image;
 import Core.Parallel;
 import Math.Random;
 namespace ArtifactCore {

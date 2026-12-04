@@ -1,7 +1,6 @@
 module;
 class tst_QList;
 
-#include <memory>
 #include <QString>
 #include <QVector>
 #include <QVariant>
@@ -15,38 +14,9 @@ class tst_QList;
 #include <unordered_map>
 #include "../Define/DllExportMacro.hpp"
 
-#include <iostream>
 #include <vector>
 #include <string>
-#include <map>
-#include <unordered_map>
-#include <set>
-#include <unordered_set>
-#include <memory>
-#include <algorithm>
-#include <cmath>
-#include <functional>
-#include <optional>
-#include <utility>
-#include <array>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <stdexcept>
-#include <limits>
-#include <type_traits>
-#include <variant>
-#include <any>
-#include <atomic>
 #include <cstdint>
-#include <queue>
-#include <deque>
-#include <list>
-#include <tuple>
-#include <numeric>
-#include <regex>
-#include <random>
 export module Mesh;
 
 import Memory.SharedPtr;
@@ -231,6 +201,9 @@ export namespace ArtifactCore {
         QVector<int> getConnectedPolygons(int vertexIndex) const;
         // ある面に含まれる頂点インデックスを取得する
         QVector<int> getPolygonVertices(int polygonIndex) const;
+        // 上の const 参照版。コピーを避けるための読み取り専用ビューで、
+        // メッシュを変更すると無効になる。毎フレーム経路ではこちらを使う。
+        const QVector<int> &polygonVertices(int polygonIndex) const;
 
         // Explicit, CPU-side analysis of the original polygon indices. This
         // allocates temporary storage and must not be called per frame.

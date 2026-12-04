@@ -1,5 +1,3 @@
-module;
-#include <utility>
 export module Image;
 
 export import Image.PSDDocument;

@@ -1,9 +1,3 @@
-module;
-#include <utility>
-#include <QString>
-#include <QAbstractItemModel>
-#include <QtWidgets/qheaderview.h>
-
 export module Render;
 
 export import Render.Vector3D;

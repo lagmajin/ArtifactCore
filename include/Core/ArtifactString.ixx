@@ -1,10 +1,8 @@
 module;
 #include <cstddef>
 #include <cstring>
-#include <cstdlib>
 #include <cstdio>
 #include <utility>
-#include <new>
 #include <string>
 #include <string_view>
 
@@ -99,25 +97,7 @@ public:
         len_ = 0;
         data_[0] = '\0';
     }
-    String& append(const char* s, size_t len) {
-        if (!s || !len) {
-            return *this;
-        }
-
-        const bool alias = s >= data_ && s < data_ + len_;
-        const size_t aliasOffset = alias ? static_cast<size_t>(s - data_) : 0;
-        const size_t nl = len_ + len;
-        if (nl > cap_) {
-            grow(nl);
-        }
-        if (alias) {
-            s = data_ + aliasOffset;
-        }
-        std::memmove(data_ + len_, s, len);
-        len_ = nl;
-        data_[len_] = '\0';
-        return *this;
-    }
+    String& append(const char* s, size_t len);
     String& append(std::string_view s) {
         return append(s.data(), s.size());
     }
@@ -193,53 +173,14 @@ public:
     bool endsWith(std::string_view s) const { return s.size()<=len_&&std::memcmp(data_+len_-s.size(),s.data(),s.size())==0; }
     bool endsWith(StringView s) const { return s.length()<=len_&&std::memcmp(data_+len_-s.length(),s.data(),s.length())==0; }
     int count(char c) const { int n=0; for(size_t i=0;i<len_;++i)if(data_[i]==c)++n; return n; }
-    String& replace(size_t pos, size_t count, const char* s) {
-        if (pos > len_) {
-            return *this;
-        }
-        const size_t replLen = s ? std::strlen(s) : 0;
-        if (count > len_ - pos) {
-            count = len_ - pos;
-        }
-        const size_t tailLen = len_ - pos - count;
-        String out;
-        out.reserve(len_ - count + replLen);
-        out.append(data_, pos);
-        out.append(s, replLen);
-        out.append(data_ + pos + count, tailLen);
-        swap(out);
-        return *this;
-    }
-    String& replace(size_t pos, size_t count, std::string_view s) {
-        if (pos > len_) {
-            return *this;
-        }
-        if (count > len_ - pos) {
-            count = len_ - pos;
-        }
-        const size_t tailLen = len_ - pos - count;
-        String out;
-        out.reserve(len_ - count + s.size());
-        out.append(data_, pos);
-        out.append(s);
-        out.append(data_ + pos + count, tailLen);
-        swap(out);
-        return *this;
-    }
+    String& replace(size_t pos, size_t count, const char* s);
+    String& replace(size_t pos, size_t count, std::string_view s);
     String& replace(size_t pos, size_t count, const std::string& s) {
         return replace(pos, count, std::string_view(s));
     }
 
-    int toInt(bool* ok=nullptr) const {
-        if(!data_){if(ok)*ok=false;return 0;}
-        char* end=nullptr; long v=std::strtol(data_,&end,10);
-        if(ok)*ok=(end!=data_); return(int)v;
-    }
-    double toDouble(bool* ok=nullptr) const {
-        if(!data_){if(ok)*ok=false;return 0.0;}
-        char* end=nullptr; double v=std::strtod(data_,&end);
-        if(ok)*ok=(end!=data_); return v;
-    }
+    int toInt(bool* ok=nullptr) const;
+    double toDouble(bool* ok=nullptr) const;
 
     void swap(String& o) {
         if (this == &o) {
@@ -282,63 +223,13 @@ private:
         return data_ == small_;
     }
 
-    void releaseHeap() {
-        if (!isSmall()) {
-            ::operator delete(data_);
-        }
-        data_ = small_;
-        len_ = 0;
-        cap_ = kSmallCapacity;
-        small_[0] = '\0';
-    }
+    void releaseHeap();
 
-    void moveAssign(String& o) {
-        if (o.isSmall()) {
-            releaseHeap();
-            assign(o.data_, o.len_);
-            o.clear();
-            return;
-        }
+    void moveAssign(String& o);
 
-        releaseHeap();
-        data_ = o.data_;
-        len_ = o.len_;
-        cap_ = o.cap_;
-        o.initSmall();
-    }
+    void grow(size_t minCapacity);
 
-    void grow(size_t minCapacity) {
-        size_t newCapacity = cap_ ? cap_ * 2 : kSmallCapacity;
-        if (newCapacity < minCapacity) {
-            newCapacity = minCapacity;
-        }
-
-        char* newData = static_cast<char*>(::operator new(newCapacity + 1));
-        std::memmove(newData, data_, len_);
-        newData[len_] = '\0';
-
-        if (!isSmall()) {
-            ::operator delete(data_);
-        }
-
-        data_ = newData;
-        cap_ = newCapacity;
-    }
-
-    void assign(const char* s, size_t len) {
-        if (!s || !len) {
-            clear();
-            return;
-        }
-
-        if (len > cap_) {
-            grow(len);
-        }
-
-        std::memmove(data_, s, len);
-        len_ = len;
-        data_[len_] = '\0';
-    }
+    void assign(const char* s, size_t len);
 
     char small_[kSmallCapacity + 1] = {};
     char* data_ = small_;

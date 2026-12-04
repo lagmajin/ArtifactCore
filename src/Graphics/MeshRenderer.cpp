@@ -3366,6 +3366,8 @@ struct MeshRenderer::Impl {
     float meshletModel_[16] = {};
     Diligent::RefCntAutoPtr<Diligent::ITexture>               pBaseColorTexture_;
     Diligent::RefCntAutoPtr<Diligent::ITextureView>           pBaseColorTextureSRV_;
+    Diligent::RefCntAutoPtr<Diligent::ITextureView>
+        pBaseColorTextureViewOverrideSRV_;
     Diligent::RefCntAutoPtr<Diligent::ITexture>               pWhiteBaseColorTexture_;
     Diligent::RefCntAutoPtr<Diligent::ITextureView>           pWhiteBaseColorTextureSRV_;
     Diligent::RefCntAutoPtr<Diligent::ITexture>               pOpacityTexture_;
@@ -5184,7 +5186,9 @@ void MeshRenderer::prepare(IDeviceContext* pContext)
                 BUFFER_VIEW_SHADER_RESOURCE));
         }
         if (auto* texVar = activeSRB->GetVariableByName(SHADER_TYPE_PIXEL, "g_BaseColorTexture")) {
-            texVar->Set(pImpl_->pBaseColorTextureSRV_);
+            texVar->Set(pImpl_->pBaseColorTextureViewOverrideSRV_
+                            ? pImpl_->pBaseColorTextureViewOverrideSRV_
+                            : pImpl_->pBaseColorTextureSRV_);
         }
         if (auto* opacityVar = activeSRB->GetVariableByName(SHADER_TYPE_PIXEL, "g_OpacityTexture")) {
             opacityVar->Set(pImpl_->pOpacityTextureSRV_);
@@ -5262,7 +5266,9 @@ void MeshRenderer::prepare(IDeviceContext* pContext)
                                  ? pImpl_->pGoboProjectionTextureSRVs_[lightIndex]
                                  : pImpl_->pGoboTextureSRVs_[lightIndex]
                                  ? pImpl_->pGoboTextureSRVs_[lightIndex]
-                                 : pImpl_->pBaseColorTextureSRV_);
+                                 : pImpl_->pBaseColorTextureViewOverrideSRV_
+                                       ? pImpl_->pBaseColorTextureViewOverrideSRV_
+                                       : pImpl_->pBaseColorTextureSRV_);
             }
         }
         for (unsigned int index = 0;
@@ -5733,7 +5739,9 @@ void MeshRenderer::drawMaterialSlots(IDeviceContext* pContext, size_t instanceCo
                     pImpl_->materialSlotTextures[rangeIndex].baseColor;
                 baseColorVariable->Set(slotTexture.srv
                                            ? slotTexture.srv
-                                           : pImpl_->pBaseColorTextureSRV_);
+                                           : pImpl_->pBaseColorTextureViewOverrideSRV_
+                                                 ? pImpl_->pBaseColorTextureViewOverrideSRV_
+                                                 : pImpl_->pBaseColorTextureSRV_);
             }
             if (metallicRoughnessVariable) {
                 const auto& slotTexture =
@@ -5827,7 +5835,12 @@ void MeshRenderer::drawMaterialSlots(IDeviceContext* pContext, size_t instanceCo
             pContext->DrawIndexed(drawAttrs);
         }
         if (materialVariable) materialVariable->Set(pImpl_->pMaterialBuffer_);
-        if (baseColorVariable) baseColorVariable->Set(pImpl_->pBaseColorTextureSRV_);
+        if (baseColorVariable) {
+            baseColorVariable->Set(
+                pImpl_->pBaseColorTextureViewOverrideSRV_
+                    ? pImpl_->pBaseColorTextureViewOverrideSRV_
+                    : pImpl_->pBaseColorTextureSRV_);
+        }
         if (metallicRoughnessVariable) {
             metallicRoughnessVariable->Set(pImpl_->pMetallicRoughnessTextureSRV_);
         }
@@ -5895,7 +5908,9 @@ void MeshRenderer::drawShadowMaterialSlots(IDeviceContext* pContext, size_t inst
                 pImpl_->materialSlotTextures[rangeIndex].baseColor;
             baseColorVariable->Set(slotTexture.srv
                                        ? slotTexture.srv
-                                       : pImpl_->pBaseColorTextureSRV_);
+                                       : pImpl_->pBaseColorTextureViewOverrideSRV_
+                                             ? pImpl_->pBaseColorTextureViewOverrideSRV_
+                                             : pImpl_->pBaseColorTextureSRV_);
         }
         if (opacityVariable) {
             const auto& slotTexture =
@@ -6046,7 +6061,9 @@ void MeshRenderer::prepareShadow(IDeviceContext* pContext,
     }
     if (auto* baseColor = pImpl_->pShadowSRB_->GetVariableByName(
             SHADER_TYPE_PIXEL, "g_BaseColorTexture")) {
-        baseColor->Set(pImpl_->pBaseColorTextureSRV_);
+        baseColor->Set(pImpl_->pBaseColorTextureViewOverrideSRV_
+                           ? pImpl_->pBaseColorTextureViewOverrideSRV_
+                           : pImpl_->pBaseColorTextureSRV_);
     }
     if (auto* opacity = pImpl_->pShadowSRB_->GetVariableByName(
             SHADER_TYPE_PIXEL, "g_OpacityTexture")) {
@@ -6494,6 +6511,15 @@ void MeshRenderer::setBaseColorUvSet(int uvSet)
     prepared_ = false;
     pImpl_->materialConstants_.baseColorTextureUvTransform[3] =
         uvSet == 1 ? 1.0f : 0.0f;
+}
+
+void MeshRenderer::setBaseColorTextureView(Diligent::ITextureView* view)
+{
+    if (pImpl_->pBaseColorTextureViewOverrideSRV_.RawPtr() == view) {
+        return;
+    }
+    prepared_ = false;
+    pImpl_->pBaseColorTextureViewOverrideSRV_ = view;
 }
 
 void MeshRenderer::setPbrMapUvSets(int metallicRoughnessUvSet,

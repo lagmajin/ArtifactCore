@@ -7,7 +7,6 @@ module;
 export module Generator:Image;
 
 import Image.ImageF32x4_RGBA;
-import Size;
 
 export namespace ArtifactCore {
 

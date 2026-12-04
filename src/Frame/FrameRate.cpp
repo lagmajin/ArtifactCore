@@ -5,6 +5,7 @@ module;
 #include <QString>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <utility>
 module Frame.Rate;
 
@@ -118,6 +119,15 @@ FrameRate::FrameRate(FrameRate&& framerate) noexcept : impl_(framerate.impl_)
 FrameRate::~FrameRate()
 {
  delete impl_;
+}
+
+std::int64_t FrameRate::storageScaleForFps(
+    double fps, std::int64_t fallback) noexcept
+{
+ const std::int64_t safeFallback = std::max<std::int64_t>(1, fallback);
+ if (!std::isfinite(fps) || fps <= 0.0) return safeFallback;
+ return std::max<std::int64_t>(
+     1, static_cast<std::int64_t>(std::llround(fps)));
 }
 
 void FrameRate::setFrameRate(float frame)

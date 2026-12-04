@@ -10,7 +10,7 @@ module;
 export module Animation.Transform3D;
 
 import Time.Rational;
-import Math.Interpolate;
+import Math.Interpolation.Types;
 import Property.Abstract;
 import Memory.SharedPtr;
 

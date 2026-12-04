@@ -27,7 +27,7 @@ import Container.NamedVector;
 import Memory.SharedPtr;
 import Time.Rational;
 import Animation.Value;
-import Math.Interpolate;
+import Math.Interpolation.Types;
 import Frame.Position;
 import Frame.Rate;
 import Serialization.JsonAdapter;

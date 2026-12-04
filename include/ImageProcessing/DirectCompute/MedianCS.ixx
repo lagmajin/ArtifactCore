@@ -11,7 +11,6 @@ module;
 
 export module ImageProcessing.MedianCS;
 
-import Image;
 
 export namespace ArtifactCore {
 using namespace Diligent;

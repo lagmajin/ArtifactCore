@@ -17,7 +17,6 @@ module;
 
 export module ImageProcessing.ChromaKeyCS;
 
-import Image;
 
 export namespace ArtifactCore
 {

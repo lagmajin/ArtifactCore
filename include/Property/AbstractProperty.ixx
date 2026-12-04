@@ -1,53 +1,20 @@
 module;
+#include <cstddef>
+#include <optional>
+#include <string_view>
+#include <type_traits>
+#include <vector>
 
 #include <QString>
 #include <QVariant>
 #include <QColor>
-#include <cstddef>
-#include <string_view>
-#include <vector>
 #include "../Define/DllExportMacro.hpp"
-#include <iostream>
-#include <vector>
-#include <string>
-#include <map>
-#include <unordered_map>
-#include <set>
-#include <unordered_set>
-#include <memory>
-#include <algorithm>
-#include <cmath>
-#include <functional>
-#include <optional>
-#include <utility>
-#include <array>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <stdexcept>
-#include <type_traits>
-#include <variant>
-#include <any>
-#include <atomic>
-#include <queue>
-#include <deque>
-#include <list>
-#include <tuple>
-#include <numeric>
-#include <regex>
 export module Property.Abstract;
 
-import Color.Float;
-import Utils.String.UniString;
-import Frame.Position;
-import Property.Types;
 import Math.Interpolate;
 
 import Script.Expression.Evaluator;
-import Script.Expression.Value;
 import Time.Rational;
-import Audio.Modulation.Router;
 
 export namespace ArtifactCore {
 
@@ -86,39 +53,19 @@ struct EnvelopeTrack {
                                       RationalTime startTime,
                                       RationalTime endTime,
                                       EnvelopeMode mode = EnvelopeMode::Override,
-                                      double strength = 1.0)
-    {
-        EnvelopeTrack track;
-        track.targetPropertyPath = std::move(targetPropertyPath);
-        track.scope = EnvelopeScope::Absolute;
-        track.mode = mode;
-        track.startTime = startTime;
-        track.endTime = endTime;
-        track.strength = strength;
-        return track;
-    }
+                                      double strength = 1.0);
 
     static EnvelopeTrack makeEntry(QString targetPropertyPath,
                                    RationalTime startTime,
                                    RationalTime endTime,
                                    EnvelopeMode mode = EnvelopeMode::Override,
-                                   double strength = 1.0)
-    {
-        EnvelopeTrack track = makeAbsolute(std::move(targetPropertyPath), startTime, endTime, mode, strength);
-        track.scope = EnvelopeScope::Entry;
-        return track;
-    }
+                                   double strength = 1.0);
 
     static EnvelopeTrack makeExit(QString targetPropertyPath,
                                   RationalTime startTime,
                                   RationalTime endTime,
                                   EnvelopeMode mode = EnvelopeMode::Override,
-                                  double strength = 1.0)
-    {
-        EnvelopeTrack track = makeAbsolute(std::move(targetPropertyPath), startTime, endTime, mode, strength);
-        track.scope = EnvelopeScope::Exit;
-        return track;
-    }
+                                  double strength = 1.0);
 };
 
 struct EnvelopePreset {
@@ -128,19 +75,9 @@ struct EnvelopePreset {
 
     static EnvelopePreset make(QString name,
                                QString targetPropertyPath,
-                               std::vector<EnvelopeTrack> tracks)
-    {
-        EnvelopePreset preset;
-        preset.name = std::move(name);
-        preset.targetPropertyPath = std::move(targetPropertyPath);
-        preset.tracks = std::move(tracks);
-        return preset;
-    }
+                               std::vector<EnvelopeTrack> tracks);
 
-    void addTrack(const EnvelopeTrack& track)
-    {
-        tracks.push_back(track);
-    }
+    void addTrack(const EnvelopeTrack& track);
 };
 
 EnvelopePreset makeBlurInEnvelopePreset(QString targetPropertyPath,

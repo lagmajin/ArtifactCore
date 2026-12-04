@@ -50,6 +50,12 @@ struct SegmentPixels {
     bool valid = false;
 };
 
+// Per-thread scratch for the mask passes; avoids three full-frame allocations
+// on every repaired frame.
+thread_local std::vector<float> tlsWireMask;
+thread_local std::vector<float> tlsWireNormalX;
+thread_local std::vector<float> tlsWireNormalY;
+
 } // namespace
 
 bool processWireRemove(const WireRemoveBuffers& buffers,
@@ -101,11 +107,14 @@ bool processWireRemove(const WireRemoveBuffers& buffers,
 
     const float innerRadius = p.width * 0.5f;
     const float outerRadius = innerRadius + p.feather;
-    std::vector<float> mask(pixelCount, 0.0f);
+    std::vector<float>& mask = tlsWireMask;
+    mask.assign(pixelCount, 0.0f);
     // Nearest-segment normal per pixel for the side-average fill. Defaults
     // to horizontal so mask-only pixels still fill sanely.
-    std::vector<float> normalX(pixelCount, 1.0f);
-    std::vector<float> normalY(pixelCount, 0.0f);
+    std::vector<float>& normalX = tlsWireNormalX;
+    normalX.assign(pixelCount, 1.0f);
+    std::vector<float>& normalY = tlsWireNormalY;
+    normalY.assign(pixelCount, 0.0f);
     if (activeCount > 0) {
         Parallel::ForTiles(w, h, 16, 16, [&](int x0, int y0, int x1, int y1) {
             for (int y = y0; y < y1; ++y) {

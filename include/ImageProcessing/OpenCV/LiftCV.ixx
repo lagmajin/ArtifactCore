@@ -1,7 +1,8 @@
 module;
 #include <utility>
 #include "../../Define/DllExportMacro.hpp"
-#include <opencv2/opencv.hpp>
+#include <opencv2/core/mat.hpp>
+#include <opencv2/core/matx.hpp>
 export module LiftCV;
 
 export namespace ArtifactCore {

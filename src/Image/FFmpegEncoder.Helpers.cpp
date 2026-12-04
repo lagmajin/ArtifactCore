@@ -12,7 +12,6 @@ module;
 #include <libswscale/swscale.h>
 module Encoder.FFmpegEncoder:Impl;
 
-import Image;
 import Encoder.FFmpegEncoder;
 
 namespace ArtifactCore {

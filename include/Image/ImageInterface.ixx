@@ -1,6 +1,3 @@
-module;
-#include <utility>
-
 export module ImageInterface;
 
 export namespace ArtifactCore

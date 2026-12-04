@@ -30,6 +30,11 @@ cv::Mat channelLuma(const cv::Mat& bgra) {
         channels[0] * 0.0722f;
 }
 
+// Per-thread scratch for the mask passes; avoids two full-frame allocations
+// (one float per pixel each) on every repaired frame.
+thread_local std::vector<float> tlsRepairMask;
+thread_local std::vector<float> tlsTemporalWeight;
+
 } // namespace
 
 bool processFilmRepair(const FilmRepairBuffers& buffers,
@@ -73,10 +78,12 @@ bool processFilmRepair(const FilmRepairBuffers& buffers,
     const cv::Mat medianLuma = medianChannels[2] * 0.2126f +
         medianChannels[1] * 0.7152f + medianChannels[0] * 0.0722f;
 
-    std::vector<float> mask(pixelCount, 0.0f);
+    std::vector<float>& mask = tlsRepairMask;
+    mask.assign(pixelCount, 0.0f);
     // Per-pixel temporal weight: drives neighbor-average fill when
     // temporalRepair is enabled, otherwise stays zero (median fill).
-    std::vector<float> temporalWeight(pixelCount, 0.0f);
+    std::vector<float>& temporalWeight = tlsTemporalWeight;
+    temporalWeight.assign(pixelCount, 0.0f);
     if (!p.namedMaskOnly) {
         Parallel::ForTiles(w, h, 32, 32, [&](int x0, int y0, int x1, int y1) {
             for (int y = y0; y < y1; ++y) {

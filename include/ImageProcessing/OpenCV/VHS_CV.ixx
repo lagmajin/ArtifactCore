@@ -1,7 +1,7 @@
 module;
 #include <utility>
 #include "../../Define/DllExportMacro.hpp"
-#include <opencv2/opencv.hpp>
+#include <opencv2/core/mat.hpp>
 export module VHS_CV;
 
 export namespace ArtifactCore {

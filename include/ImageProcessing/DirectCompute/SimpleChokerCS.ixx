@@ -17,7 +17,6 @@ module;
 
 export module ImageProcessing.SimpleChokerCS;
 
-import Image;
 
 export namespace ArtifactCore
 {

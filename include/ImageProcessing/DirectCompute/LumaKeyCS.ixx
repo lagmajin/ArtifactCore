@@ -11,7 +11,6 @@ module;
 
 export module ImageProcessing.LumaKeyCS;
 
-import Image;
 
 export namespace ArtifactCore {
 using namespace Diligent;

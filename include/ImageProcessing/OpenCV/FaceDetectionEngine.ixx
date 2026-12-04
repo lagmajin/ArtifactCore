@@ -7,7 +7,7 @@ module;
 #include <memory>
 #include <vector>
 
-#include <opencv2/opencv.hpp>
+#include <opencv2/core/mat.hpp>
 #include <opencv2/objdetect.hpp>
 export module ArtifactCore.ImageProcessing.FaceDetection;
 

@@ -8,7 +8,7 @@ module;
 
 module Layer2D;
 
-import Image;
+import Image.ImageF32x4_RGBA;
 import Layer.Blend;
 import Layer.Matte;
 import Memory.TrackedPtr;

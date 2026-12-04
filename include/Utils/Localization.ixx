@@ -7,7 +7,6 @@ module;
 
 export module Core.Localization;
 
-import Utils.String.UniString;
 import Core.ArtifactString;
 
 export namespace ArtifactCore {

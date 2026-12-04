@@ -17,7 +17,6 @@ module;
 
 export module ImageProcessing.BroadcastColorsCS;
 
-import Image;
 
 export namespace ArtifactCore
 {

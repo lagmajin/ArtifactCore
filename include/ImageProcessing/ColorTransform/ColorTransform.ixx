@@ -6,7 +6,7 @@ export module ColorTransform;
 export import :ColorTransformCV;
 
 
-import Image;
+import Image.ImageF32x4_RGBA;
 
 export namespace ArtifactCore {
 

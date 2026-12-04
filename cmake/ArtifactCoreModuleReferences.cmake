@@ -2,6 +2,7 @@
 # Keep this file in sync with ArtifactCoreSources.cmake when adding module implementations.
 
 set(ARTIFACTCORE_IMPLEMENTATION_MODULE_REFERENCES
+    "src/Core/ArtifactString.cpp|Core.ArtifactString|include/Core/ArtifactString.ixx"
     "src/AI/CloudAgent.cpp|Core.AI.CloudAgent|include/AI/ICloudAIAgent.ixx"
     "src/AI/APIKeyManager.cpp|Core.AI.APIKeyManager|include/AI/APIKeyManager.ixx"
     "src/AI/LlamaLocalAgent.cpp|Core.AI.LlamaAgent|include/AI/LlamaLocalAgent.ixx"
@@ -245,7 +246,7 @@ set(ARTIFACTCORE_IMPLEMENTATION_MODULE_REFERENCES
     "src/Image/ImageF32x4_RGBA.cpp|Image.ImageF32x4_RGBA|include/Image/ImageF32x4_RGBA.ixx"
     "src/Image/ImageF32x4_With_Cache.cpp|Image.ImageF32x4RGBAWithCache|include/Image/ImageF32x4_With_Cache.ixx"
     "src/Image/ImageYUV420.cpp|Image.ImageYUV420|include/Image/ImageYUV420.ixx"
-    "src/Image/OpenCV/ImageTransformCV.cpp|Image|include/Image/Image.ixx"
+    "src/Image/OpenCV/ImageTransformCV.cpp|Image.TransformCV|include/Image/Transform/ImageTransformCV.ixx"
     "src/Image/PNGImage.cpp|Image.Png|include/Image/PNGImage.ixx"
     "src/Image/OpenEXR.cpp|Image.OpenEXR|include/Image/OpenEXR.ixx"
     "src/Image/PSDDocument.cpp|Image.PSDDocument|include/Image/PSDDocument.ixx"
@@ -856,7 +857,6 @@ set(ARTIFACTCORE_IMPLEMENTATION_IMPORTED_MODULE_REFERENCES
     "src/Geometry/MeshImporter.cpp|Mesh|include/Mesh/Mesh.ixx"
     "src/Geometry/MeshImporter.cpp|Utils.String.UniString|include/Utils/UniString.ixx"
     "src/Diagnostics/Logger.cpp|Utils.Optional|include/Utils/Optional.ixx"
-    "src/Graphics/RayTracingManager.cpp|Graphics:GraphicsHelper|include/Graphics/Shader/HLSL/GraphicsHelper.ixx"
     "src/Utils/ExplorerUtils.cpp|Utils.String.UniString|include/Utils/UniString.ixx"
     "src/Image/FFmpegEncoder.cpp|Encoder.FFmpegEncoder:Impl|src/Image/FFmpegEncoder.Helpers.cpp"
     "src/Render/MeshToVolume.cpp|Render.Vector3D|include/Render/Vector3D.ixx"

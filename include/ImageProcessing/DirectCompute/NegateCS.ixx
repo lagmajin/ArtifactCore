@@ -40,7 +40,6 @@ module;
 #include <opencv2/core/mat.hpp>
 export module ImageProcessing.NegateCS;
 
-import Image;
 
 export namespace ArtifactCore
 {

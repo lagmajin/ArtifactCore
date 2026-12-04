@@ -1,6 +1,3 @@
-module;
-#include <utility>
-
 export module Gravity;
 
 // GravityForce is fully defined in Particle.System;

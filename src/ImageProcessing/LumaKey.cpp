@@ -20,6 +20,11 @@ float lumaFinite(float value, float fallback) {
     return std::isfinite(value) ? value : fallback;
 }
 
+// Per-thread scratch for the matte passes; avoids two full alpha-plane
+// allocations on every keyed frame.
+thread_local std::vector<float> tlsMatte;
+thread_local std::vector<float> tlsEdgeResult;
+
 } // namespace
 
 bool processLumaKey(const LumaKeyBuffers& buffers, const LumaKeyParams& inputParams) {
@@ -51,7 +56,8 @@ bool processLumaKey(const LumaKeyBuffers& buffers, const LumaKeyParams& inputPar
     p.matteBlur = std::clamp(lumaFinite(p.matteBlur, 0.0f), 0.0f, 2.0f);
     p.viewMode = std::clamp(p.viewMode, 0, 1);
 
-    std::vector<float> matte(pixelCount);
+    std::vector<float>& matte = tlsMatte;
+    matte.resize(pixelCount);
     Parallel::ForTiles(w, h, 32, 32, [&](int x0, int y0, int x1, int y1) {
         for (int y = y0; y < y1; ++y) {
             for (int x = x0; x < x1; ++x) {
@@ -89,7 +95,8 @@ bool processLumaKey(const LumaKeyBuffers& buffers, const LumaKeyParams& inputPar
     if (needChoke) {
         const int radius = std::clamp(static_cast<int>(std::abs(p.choke) * 3.0f + 0.5f), 1, 3);
         const bool erode = p.choke > 0.0f;
-        std::vector<float> result(pixelCount);
+        std::vector<float>& result = tlsEdgeResult;
+        result.resize(pixelCount);
         Parallel::ForTiles(w, h, 16, 16, [&](int x0, int y0, int x1, int y1) {
             for (int y = y0; y < y1; ++y) {
                 for (int x = x0; x < x1; ++x) {
@@ -111,7 +118,8 @@ bool processLumaKey(const LumaKeyBuffers& buffers, const LumaKeyParams& inputPar
     }
     if (needBlur) {
         const float t = std::clamp(p.matteBlur * 0.5f, 0.0f, 1.0f);
-        std::vector<float> result(pixelCount);
+        std::vector<float>& result = tlsEdgeResult;
+        result.resize(pixelCount);
         Parallel::ForTiles(w, h, 16, 16, [&](int x0, int y0, int x1, int y1) {
             for (int y = y0; y < y1; ++y) {
                 for (int x = x0; x < x1; ++x) {

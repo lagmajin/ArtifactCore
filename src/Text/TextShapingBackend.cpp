@@ -34,7 +34,6 @@ import Container.NamedVector;
 import Container.Debug;
 import Text.LayoutContract;
 import Text.Style;
-import Utils.String.UniString;
 
 namespace ArtifactCore {
 

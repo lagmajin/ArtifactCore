@@ -12,7 +12,6 @@ module;
 
 module ImageProcessing.ThresholdCS;
 
-import Image;
 
 namespace ArtifactCore {
 using namespace Diligent;

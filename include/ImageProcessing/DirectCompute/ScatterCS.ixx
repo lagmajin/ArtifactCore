@@ -17,7 +17,6 @@ module;
 
 export module ImageProcessing.ScatterCS;
 
-import Image;
 
 export namespace ArtifactCore
 {

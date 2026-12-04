@@ -24,7 +24,7 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 module Encoder.FFmpegEncoder;
-import Image;
+import Image.ImageF32x4_RGBA;
 import Time.Code;
 
 namespace {

@@ -91,6 +91,11 @@ void despillPixel(float& r, float& g, float& b, float kr, float kg, float kb,
     b = std::max(0.0f, b);
 }
 
+// Per-thread scratch for the edge-finishing passes. Reusing it removes two
+// full alpha-plane allocations (one float per pixel) on every keyed frame.
+thread_local std::vector<float> tlsMatte;
+thread_local std::vector<float> tlsEdgeResult;
+
 } // namespace
 
 ChromaKeyGpuParams ChromaKeyGpuParams::fromParams(
@@ -231,14 +236,16 @@ bool processChromaKey(const ChromaKeyBuffers& buffers, const ChromaKeyParams& in
     if (!needsPostprocess)
         return true;
 
-    std::vector<float> matte(pixelCount);
+    std::vector<float>& matte = tlsMatte;
+    matte.resize(pixelCount);
     for (std::size_t i = 0; i < pixelCount; ++i)
         matte[i] = buffers.dst[i * 4 + 3];
 
     if (needChoke) {
         const int radius = std::clamp(static_cast<int>(std::abs(p.choke) * 3.0f + 0.5f), 1, 3);
         const bool erode = p.choke > 0.0f;
-        std::vector<float> result(pixelCount);
+        std::vector<float>& result = tlsEdgeResult;
+        result.resize(pixelCount);
         Parallel::ForTiles(w, h, 16, 16, [&](int x0, int y0, int x1, int y1) {
             for (int y = y0; y < y1; ++y) {
                 for (int x = x0; x < x1; ++x) {
@@ -260,7 +267,8 @@ bool processChromaKey(const ChromaKeyBuffers& buffers, const ChromaKeyParams& in
 
     if (needBlur) {
         const float t = std::clamp(p.matteBlur * 0.5f, 0.0f, 1.0f);
-        std::vector<float> result(pixelCount);
+        std::vector<float>& result = tlsEdgeResult;
+        result.resize(pixelCount);
         Parallel::ForTiles(w, h, 16, 16, [&](int x0, int y0, int x1, int y1) {
             for (int y = y0; y < y1; ++y) {
                 for (int x = x0; x < x1; ++x) {
@@ -366,6 +374,13 @@ bool processChromaKey(const ChromaKeyBuffers& buffers, const ChromaKeyParams& in
 
 namespace ArtifactCore {
 
+namespace {
+// The in-place entry points need a read-only snapshot because the keyer reads
+// neighbours. Reuse one per thread instead of allocating a full RGBA frame
+// (4 floats per pixel) on every call.
+thread_local std::vector<float> tlsKeySnapshot;
+}
+
 static float colorDist(const float3& a, const float3& b) {
     float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
     return std::sqrt(dx*dx + dy*dy + dz*dz) * 0.57735f;
@@ -385,7 +400,8 @@ void ChromaKey::process(float4* buffer, int width, int height, const ChromaKeySe
     // In-place forward needs a snapshot because the new keyer requires
     // distinct src/dst (edge finishing reads neighbours).
     const std::size_t count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
-    std::vector<float> snapshot(count);
+    std::vector<float>& snapshot = tlsKeySnapshot;
+    snapshot.resize(count);
     std::copy_n(reinterpret_cast<const float*>(buffer), count, snapshot.data());
     buffers.src = snapshot.data();
     Keying::processChromaKey(buffers, params);
@@ -407,7 +423,8 @@ void ChromaKey::process(ImageF32x4_RGBA& image, const ChromaKeySettings& setting
     buffers.alphaMode = image.colorDescriptor().alphaMode;
     const std::size_t count = static_cast<std::size_t>(width) *
                               static_cast<std::size_t>(height) * 4;
-    std::vector<float> snapshot(count);
+    std::vector<float>& snapshot = tlsKeySnapshot;
+    snapshot.resize(count);
     std::copy_n(data, count, snapshot.data());
     buffers.src = snapshot.data();
     Keying::processChromaKey(buffers, params);

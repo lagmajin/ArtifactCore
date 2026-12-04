@@ -1,11 +1,7 @@
 module;
 #include "../Define/DllExportMacro.hpp"
- 
-#include <utility>
 
 export module Color.Float;
-
-import Color.TransferFunction;
 
 export namespace ArtifactCore {
 

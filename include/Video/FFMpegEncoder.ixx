@@ -9,7 +9,7 @@ export module Encoder.FFmpegEncoder;
 
 //import EncoderSettings;
 
-import Image;
+import Image.ImageF32x4_RGBA;
 
 
 export namespace ArtifactCore {

@@ -866,6 +866,14 @@ Mesh::Meshlet buildMeshletFromIndexRange(const Mesh::RenderData& renderData,
         return QVector<int>();
     }
 
+    const QVector<int> &Mesh::polygonVertices(int polygonIndex) const {
+        static const QVector<int> empty;
+        if (polygonIndex >= 0 && polygonIndex < impl_->polygons.size()) {
+            return impl_->polygons[polygonIndex];
+        }
+        return empty;
+    }
+
     // スキニング用のウェイト構造体 (最大4ボーン)
     struct BoneWeight {
         int boneIndices[4] = {0, 0, 0, 0};

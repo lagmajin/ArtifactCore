@@ -1,6 +1,3 @@
-module;
-#include <utility>
-
 export module Drug;
 
 // DragForce is fully defined in Particle.System;
