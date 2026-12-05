@@ -4908,6 +4908,14 @@ target_sources(ArtifactCoreMeshImport
     PRIVATE "${_artifact_mesh_importer_impl}"
     PUBLIC FILE_SET CXX_MODULES FILES "${_artifact_mesh_importer_module}")
 target_link_libraries(ArtifactCoreMeshImport PUBLIC ArtifactCore)
+if(TARGET Diligent-AssetLoader)
+    target_link_libraries(ArtifactCoreMeshImport PRIVATE Diligent-AssetLoader)
+    target_include_directories(ArtifactCoreMeshImport PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../libs/DiligentEngine/DiligentTools/AssetLoader/interface"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../libs/DiligentEngine/DiligentTools/ThirdParty/tinygltf")
+else()
+    message(FATAL_ERROR "ArtifactCore GLTF import requires Diligent-AssetLoader")
+endif()
 target_compile_options(ArtifactCoreMeshImport PRIVATE
     "$<TARGET_PROPERTY:ArtifactCore,COMPILE_OPTIONS>")
 

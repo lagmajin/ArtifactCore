@@ -8,6 +8,7 @@ module;
 #include <unordered_map>
 #include <utility>
 #include <cstring>
+#include <limits>
 
 #define TINYOBJLOADER_IMPLEMENTATION
 #include "ufbx.h"
@@ -19,12 +20,14 @@ module;
 #include <QIODevice>
 #include <QHash>
 #include <QByteArray>
+#include <QMatrix3x3>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QJsonValue>
 #include <QMatrix4x4>
+#include <QQuaternion>
 #include <QRegularExpression>
 #include <QString>
 #include <QStringView>
@@ -36,6 +39,12 @@ module;
 #include <QVector4D>
 #include <QVector>
 #include <tinyobjloader/tiny_obj_loader.h>
+#define TINYGLTF_NO_STB_IMAGE
+#define TINYGLTF_NO_STB_IMAGE_WRITE
+#include <tiny_gltf.h>
+#undef TINYGLTF_NO_STB_IMAGE
+#undef TINYGLTF_NO_STB_IMAGE_WRITE
+#include <GLTFDocument.hpp>
 #ifdef ARTIFACT_WITH_OPENUSD
 // Qt defines `emit` as an empty keyword macro. OpenUSD includes oneTBB's
 // profiling API, where `emit()` is a member function, so remove the macro
@@ -1133,6 +1142,784 @@ public:
                       [&](const QString& p) { setLastOpacityTexture(p); },
                       "opacity texture");
       }
+    }
+  }
+
+  SharedPtr<Mesh> loadWithGltf(const QString& path) {
+    lastBackend_ = MeshImporter::Backend::Gltf;
+    lastError_.clear();
+    lastBaseColorTexture_.clear();
+    lastMetallicRoughnessTexture_.clear();
+    lastNormalTexture_.clear();
+    lastEmissionTexture_.clear();
+    lastOcclusionTexture_.clear();
+    lastOpacityTexture_.clear();
+    lastClearcoatRoughnessTexture_.clear();
+    importedPbrMaterials_.clear();
+    importedCameras_.clear();
+    importedLights_.clear();
+    sourceMeshes_.clear();
+    hasLastMetallicFactor_ = false;
+    hasLastRoughnessFactor_ = false;
+    hasLastClearcoatFactor_ = false;
+    hasLastClearcoatRoughnessFactor_ = false;
+    hasLastTransmissionFactor_ = false;
+    hasLastIorFactor_ = false;
+    hasLastSheenFactor_ = false;
+    hasLastSheenRoughnessFactor_ = false;
+
+    const auto fail = [&](const QString& reason) -> SharedPtr<Mesh> {
+      lastError_ = QStringLiteral("glTF: %1").arg(reason);
+      qWarning() << "glTF import failed:" << path << lastError_;
+      return nullptr;
+    };
+
+    const QByteArray pathUtf8 = path.toUtf8();
+    Diligent::GLTF::DocumentLoadInfo loadInfo;
+    loadInfo.FileName = pathUtf8.constData();
+    loadInfo.DecodeImages = false;
+    loadInfo.ResolveExternalPaths = true;
+
+    try {
+      Diligent::GLTF::Document document{loadInfo};
+      const tinygltf::Model& model = document.GetModel();
+      if (model.meshes.empty()) {
+        return fail(QStringLiteral("document contains no meshes"));
+      }
+
+      const auto linearToSrgb = [](float value) {
+        const float linear = std::clamp(value, 0.0f, 1.0f);
+        return linear <= 0.0031308f
+            ? linear * 12.92f
+            : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+      };
+      const auto componentCountForType = [](int type) {
+        switch (type) {
+          case TINYGLTF_TYPE_SCALAR: return 1;
+          case TINYGLTF_TYPE_VEC2: return 2;
+          case TINYGLTF_TYPE_VEC3: return 3;
+          case TINYGLTF_TYPE_VEC4: return 4;
+          default: return 0;
+        }
+      };
+      const auto componentSizeForType = [](int type) {
+        switch (type) {
+          case TINYGLTF_COMPONENT_TYPE_BYTE:
+          case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE: return 1;
+          case TINYGLTF_COMPONENT_TYPE_SHORT:
+          case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT: return 2;
+          case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+          case TINYGLTF_COMPONENT_TYPE_FLOAT: return 4;
+          default: return 0;
+        }
+      };
+      const auto decodeAccessor = [&](int accessorIndex, int requiredComponents,
+                                      QVector<float>* output,
+                                      QString* error) {
+        if (accessorIndex < 0 ||
+            accessorIndex >= static_cast<int>(model.accessors.size())) {
+          *error = QStringLiteral("attribute accessor index is out of range");
+          return false;
+        }
+        const tinygltf::Accessor& accessor =
+            model.accessors[static_cast<std::size_t>(accessorIndex)];
+        if (accessor.sparse.isSparse || accessor.bufferView < 0 ||
+            accessor.bufferView >= static_cast<int>(model.bufferViews.size())) {
+          *error = QStringLiteral("sparse or bufferless accessors are not supported");
+          return false;
+        }
+        const int components = componentCountForType(accessor.type);
+        const int componentSize = componentSizeForType(accessor.componentType);
+        if (components == 0 || componentSize == 0 ||
+            (requiredComponents > 0 && components != requiredComponents) ||
+            accessor.count > static_cast<std::size_t>(
+                std::numeric_limits<int>::max() / components)) {
+          *error = QStringLiteral("unsupported accessor type or size");
+          return false;
+        }
+        const tinygltf::BufferView& view =
+            model.bufferViews[static_cast<std::size_t>(accessor.bufferView)];
+        if (view.buffer < 0 ||
+            view.buffer >= static_cast<int>(model.buffers.size())) {
+          *error = QStringLiteral("buffer view points outside the document");
+          return false;
+        }
+        const tinygltf::Buffer& buffer =
+            model.buffers[static_cast<std::size_t>(view.buffer)];
+        const int stride = accessor.ByteStride(view);
+        const std::size_t elementSize =
+            static_cast<std::size_t>(components * componentSize);
+        if (stride < static_cast<int>(elementSize) ||
+            view.byteOffset > buffer.data.size() ||
+            view.byteLength > buffer.data.size() - view.byteOffset ||
+            accessor.byteOffset > view.byteLength) {
+          *error = QStringLiteral("accessor byte range is invalid");
+          return false;
+        }
+        const std::size_t available = view.byteLength - accessor.byteOffset;
+        if (accessor.count > 0 &&
+            (elementSize > available ||
+             accessor.count - 1 >
+                 (available - elementSize) / static_cast<std::size_t>(stride))) {
+          *error = QStringLiteral("accessor data exceeds its buffer view");
+          return false;
+        }
+        const std::size_t valueCount = accessor.count *
+            static_cast<std::size_t>(components);
+        output->resize(static_cast<qsizetype>(valueCount));
+        const unsigned char* data = buffer.data.data() + view.byteOffset +
+                                    accessor.byteOffset;
+        const auto convertComponent = [&](const unsigned char* source) {
+          switch (accessor.componentType) {
+            case TINYGLTF_COMPONENT_TYPE_FLOAT: {
+              float value = 0.0f;
+              std::memcpy(&value, source, sizeof(value));
+              return value;
+            }
+            case TINYGLTF_COMPONENT_TYPE_BYTE: {
+              std::int8_t value = 0;
+              std::memcpy(&value, source, sizeof(value));
+              return accessor.normalized
+                  ? std::max(-1.0f, static_cast<float>(value) / 127.0f)
+                  : static_cast<float>(value);
+            }
+            case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE: {
+              std::uint8_t value = 0;
+              std::memcpy(&value, source, sizeof(value));
+              return accessor.normalized
+                  ? static_cast<float>(value) / 255.0f
+                  : static_cast<float>(value);
+            }
+            case TINYGLTF_COMPONENT_TYPE_SHORT: {
+              std::int16_t value = 0;
+              std::memcpy(&value, source, sizeof(value));
+              return accessor.normalized
+                  ? std::max(-1.0f, static_cast<float>(value) / 32767.0f)
+                  : static_cast<float>(value);
+            }
+            case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT: {
+              std::uint16_t value = 0;
+              std::memcpy(&value, source, sizeof(value));
+              return accessor.normalized
+                  ? static_cast<float>(value) / 65535.0f
+                  : static_cast<float>(value);
+            }
+            case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT: {
+              std::uint32_t value = 0;
+              std::memcpy(&value, source, sizeof(value));
+              return accessor.normalized
+                  ? static_cast<float>(static_cast<double>(value) /
+                                       4294967295.0)
+                  : static_cast<float>(value);
+            }
+            default: return 0.0f;
+          }
+        };
+        for (std::size_t element = 0; element < accessor.count; ++element) {
+          for (int component = 0; component < components; ++component) {
+            const std::size_t sourceOffset = element *
+                static_cast<std::size_t>(stride) +
+                static_cast<std::size_t>(component * componentSize);
+            const float value = convertComponent(data + sourceOffset);
+            if (!std::isfinite(value)) {
+              *error = QStringLiteral("accessor contains a non-finite value");
+              return false;
+            }
+            (*output)[static_cast<qsizetype>(element * components + component)] =
+                value;
+          }
+        }
+        return true;
+      };
+
+      QVector<QString> texturePaths(
+          static_cast<qsizetype>(model.textures.size()));
+      QVector<quint8> texturePathResolved(
+          static_cast<qsizetype>(model.textures.size()), 0);
+      QString textureError;
+      const auto texturePath = [&](int textureIndex) -> QString {
+        if (textureIndex < 0 ||
+            textureIndex >= static_cast<int>(model.textures.size())) {
+          return {};
+        }
+        if (texturePathResolved[textureIndex]) {
+          return texturePaths[textureIndex];
+        }
+        texturePathResolved[textureIndex] = 1;
+        Diligent::GLTF::TextureSourceInfo source;
+        if (!document.GetTextureSourceInfo(
+                static_cast<Diligent::Uint32>(textureIndex), source)) {
+          textureError = QStringLiteral("texture source is invalid");
+          return {};
+        }
+        if (!source.URI.empty()) {
+          const QString resolved = QString::fromUtf8(source.URI.c_str());
+          if (QFileInfo(resolved).isFile()) {
+            texturePaths[textureIndex] = QDir::cleanPath(resolved);
+            return texturePaths[textureIndex];
+          }
+          textureError = QStringLiteral("external texture is missing: %1")
+                             .arg(resolved);
+          return {};
+        }
+        if (!source.pData || source.DataSize == 0 ||
+            source.DataSize > static_cast<Diligent::Uint64>(
+                std::numeric_limits<qint64>::max()) ||
+            source.ImageIndex < 0 ||
+            source.ImageIndex >= static_cast<int>(model.images.size())) {
+          textureError = QStringLiteral("embedded texture data is invalid");
+          return {};
+        }
+        if (!embeddedTextureDirectory_) {
+          embeddedTextureDirectory_ = new QTemporaryDir(
+              QDir::tempPath() + QStringLiteral("/ArtifactModelTextures-XXXXXX"));
+          if (!embeddedTextureDirectory_->isValid()) {
+            delete embeddedTextureDirectory_;
+            embeddedTextureDirectory_ = nullptr;
+            textureError = QStringLiteral("cannot create embedded texture cache");
+            return {};
+          }
+        }
+        const tinygltf::Image& image =
+            model.images[static_cast<std::size_t>(source.ImageIndex)];
+        QString suffix;
+        const QString mimeType = QString::fromStdString(image.mimeType)
+                                     .toLower();
+        if (mimeType == QStringLiteral("image/png")) suffix = QStringLiteral("png");
+        else if (mimeType == QStringLiteral("image/jpeg")) suffix = QStringLiteral("jpg");
+        else if (mimeType == QStringLiteral("image/webp")) suffix = QStringLiteral("webp");
+        else if (mimeType == QStringLiteral("image/ktx2")) suffix = QStringLiteral("ktx2");
+        else {
+          textureError = QStringLiteral("unsupported embedded texture type: %1")
+                             .arg(mimeType);
+          return {};
+        }
+        const QString outputPath = embeddedTextureDirectory_->filePath(
+            QStringLiteral("gltf-image-%1.%2").arg(source.ImageIndex).arg(suffix));
+        QFile output(outputPath);
+        if (!output.open(QIODevice::WriteOnly) ||
+            output.write(static_cast<const char*>(source.pData),
+                         static_cast<qint64>(source.DataSize)) !=
+                static_cast<qint64>(source.DataSize)) {
+          textureError = QStringLiteral("cannot extract embedded texture");
+          return {};
+        }
+        texturePaths[textureIndex] = outputPath;
+        return outputPath;
+      };
+
+      const auto assignTexture = [&](int textureIndex, int texCoord,
+                                     UniString* destination,
+                                     MeshImporter::ImportedPbrTextureTransform* uv) {
+        if (!destination || !uv || textureIndex < 0) return;
+        const QString resolved = texturePath(textureIndex);
+        if (resolved.isEmpty()) return;
+        *destination = UniString::fromQString(resolved);
+        uv->uvSet = std::clamp(texCoord, 0, 1);
+        uv->hasTransform = uv->uvSet != 0;
+      };
+
+      importedPbrMaterials_.reserve(std::max<std::size_t>(
+          1, model.materials.size()));
+      for (const tinygltf::Material& sourceMaterial : model.materials) {
+        MeshImporter::ImportedPbrMaterial material;
+        material.name = UniString::fromQString(
+            QString::fromStdString(sourceMaterial.name));
+        material.hasBaseColor = true;
+        material.hasMetallic = true;
+        material.hasRoughness = true;
+        const auto& pbr = sourceMaterial.pbrMetallicRoughness;
+        if (pbr.baseColorFactor.size() >= 4) {
+          for (int component = 0; component < 3; ++component) {
+            material.baseColor[component] = linearToSrgb(static_cast<float>(
+                pbr.baseColorFactor[static_cast<std::size_t>(component)]));
+          }
+          material.baseColor[3] = static_cast<float>(pbr.baseColorFactor[3]);
+        }
+        material.metallic = std::clamp(
+            static_cast<float>(pbr.metallicFactor), 0.0f, 1.0f);
+        material.roughness = std::clamp(
+            static_cast<float>(pbr.roughnessFactor), 0.0f, 1.0f);
+        assignTexture(pbr.baseColorTexture.index,
+                      pbr.baseColorTexture.texCoord,
+                      &material.baseColorTexture, &material.baseColorUv);
+        assignTexture(pbr.metallicRoughnessTexture.index,
+                      pbr.metallicRoughnessTexture.texCoord,
+                      &material.metallicRoughnessTexture,
+                      &material.metallicRoughnessUv);
+        assignTexture(sourceMaterial.normalTexture.index,
+                      sourceMaterial.normalTexture.texCoord,
+                      &material.normalTexture, &material.normalUv);
+        assignTexture(sourceMaterial.occlusionTexture.index,
+                      sourceMaterial.occlusionTexture.texCoord,
+                      &material.occlusionTexture, &material.occlusionUv);
+        assignTexture(sourceMaterial.emissiveTexture.index,
+                      sourceMaterial.emissiveTexture.texCoord,
+                      &material.emissionTexture, &material.emissionUv);
+        if (sourceMaterial.emissiveFactor.size() >= 3) {
+          material.hasEmissionColor = true;
+          for (int component = 0; component < 3; ++component) {
+            material.emissionColor[component] = linearToSrgb(
+                static_cast<float>(sourceMaterial.emissiveFactor[
+                    static_cast<std::size_t>(component)]));
+          }
+        }
+        importedPbrMaterials_.push_back(std::move(material));
+      }
+      if (importedPbrMaterials_.empty()) {
+        importedPbrMaterials_.emplace_back();
+      }
+      if (!importedPbrMaterials_.empty()) {
+        const auto& first = importedPbrMaterials_.front();
+        lastBaseColorTexture_ = first.baseColorTexture.toQString();
+        lastMetallicRoughnessTexture_ =
+            first.metallicRoughnessTexture.toQString();
+        lastNormalTexture_ = first.normalTexture.toQString();
+        lastEmissionTexture_ = first.emissionTexture.toQString();
+        lastOcclusionTexture_ = first.occlusionTexture.toQString();
+        hasLastMetallicFactor_ = first.hasMetallic;
+        lastMetallicFactor_ = first.metallic;
+        hasLastRoughnessFactor_ = first.hasRoughness;
+        lastRoughnessFactor_ = first.roughness;
+      }
+      if (!textureError.isEmpty()) return fail(textureError);
+
+      struct MeshInstance {
+        int meshIndex = -1;
+        QMatrix4x4 transform;
+      };
+      QVector<MeshInstance> meshInstances;
+      QString traversalError;
+      const auto nodeTransform = [](const tinygltf::Node& node) {
+        QMatrix4x4 transform;
+        if (node.matrix.size() == 16) {
+          for (int column = 0; column < 4; ++column) {
+            for (int row = 0; row < 4; ++row) {
+              transform(row, column) = static_cast<float>(
+                  node.matrix[static_cast<std::size_t>(column * 4 + row)]);
+            }
+          }
+          return transform;
+        }
+        transform.setToIdentity();
+        if (node.translation.size() == 3) {
+          transform.translate(
+              static_cast<float>(node.translation[0]),
+              static_cast<float>(node.translation[1]),
+              static_cast<float>(node.translation[2]));
+        }
+        if (node.rotation.size() == 4) {
+          QQuaternion rotation(
+              static_cast<float>(node.rotation[3]),
+              static_cast<float>(node.rotation[0]),
+              static_cast<float>(node.rotation[1]),
+              static_cast<float>(node.rotation[2]));
+          if (rotation.lengthSquared() > 1.0e-12f) {
+            transform.rotate(rotation.normalized());
+          }
+        }
+        if (node.scale.size() == 3) {
+          transform.scale(
+              static_cast<float>(node.scale[0]),
+              static_cast<float>(node.scale[1]),
+              static_cast<float>(node.scale[2]));
+        }
+        return transform;
+      };
+      QVector<quint8> visiting(static_cast<qsizetype>(model.nodes.size()), 0);
+      const auto visitNode = [&](auto&& self, int nodeIndex,
+                                 const QMatrix4x4& parentTransform) -> bool {
+        if (nodeIndex < 0 ||
+            nodeIndex >= static_cast<int>(model.nodes.size())) {
+          traversalError = QStringLiteral("node index is out of range");
+          return false;
+        }
+        if (visiting[nodeIndex]) {
+          traversalError = QStringLiteral("node hierarchy contains a cycle");
+          return false;
+        }
+        visiting[nodeIndex] = 1;
+        const tinygltf::Node& node =
+            model.nodes[static_cast<std::size_t>(nodeIndex)];
+        const QMatrix4x4 world = parentTransform * nodeTransform(node);
+        if (node.mesh >= 0) {
+          if (node.mesh >= static_cast<int>(model.meshes.size())) {
+            traversalError = QStringLiteral("node mesh index is out of range");
+            visiting[nodeIndex] = 0;
+            return false;
+          }
+          meshInstances.push_back({node.mesh, world});
+        }
+        for (const int child : node.children) {
+          if (!self(self, child, world)) {
+            visiting[nodeIndex] = 0;
+            return false;
+          }
+        }
+        visiting[nodeIndex] = 0;
+        return true;
+      };
+      QMatrix4x4 identity;
+      if (!model.scenes.empty()) {
+        int sceneIndex = model.defaultScene;
+        if (sceneIndex < 0 || sceneIndex >= static_cast<int>(model.scenes.size())) {
+          sceneIndex = 0;
+        }
+        for (const int rootNode :
+             model.scenes[static_cast<std::size_t>(sceneIndex)].nodes) {
+          if (!visitNode(visitNode, rootNode, identity)) {
+            return fail(traversalError);
+          }
+        }
+      } else if (!model.nodes.empty()) {
+        QVector<quint8> isChild(static_cast<qsizetype>(model.nodes.size()), 0);
+        for (const tinygltf::Node& node : model.nodes) {
+          for (const int child : node.children) {
+            if (child >= 0 && child < isChild.size()) isChild[child] = 1;
+          }
+        }
+        for (int nodeIndex = 0; nodeIndex < isChild.size(); ++nodeIndex) {
+          if (!isChild[nodeIndex] && !visitNode(visitNode, nodeIndex, identity)) {
+            return fail(traversalError);
+          }
+        }
+      }
+      if (meshInstances.isEmpty() && model.nodes.empty()) {
+        for (int meshIndex = 0;
+             meshIndex < static_cast<int>(model.meshes.size()); ++meshIndex) {
+          meshInstances.push_back({meshIndex, identity});
+        }
+      }
+      if (meshInstances.isEmpty()) {
+        return fail(QStringLiteral("active scene contains no mesh instances"));
+      }
+
+      struct DecodedPrimitive {
+        QVector<QVector3D> positions;
+        QVector<QVector3D> normals;
+        QVector<QVector2D> uv0;
+        QVector<QVector2D> uv1;
+        QVector<QVector4D> tangents;
+        QVector<QVector4D> colors;
+        QVector<std::uint32_t> triangleIndices;
+        int materialIndex = 0;
+      };
+      QVector<DecodedPrimitive> primitives;
+      QString decodeError;
+      bool hasUv1 = false;
+      bool hasTangents = false;
+      for (const MeshInstance& instance : meshInstances) {
+        const tinygltf::Mesh& sourceMesh =
+            model.meshes[static_cast<std::size_t>(instance.meshIndex)];
+        for (const tinygltf::Primitive& sourcePrimitive : sourceMesh.primitives) {
+          const int mode = sourcePrimitive.mode < 0
+              ? TINYGLTF_MODE_TRIANGLES : sourcePrimitive.mode;
+          if (mode != TINYGLTF_MODE_TRIANGLES &&
+              mode != TINYGLTF_MODE_TRIANGLE_STRIP &&
+              mode != TINYGLTF_MODE_TRIANGLE_FAN) {
+            continue;
+          }
+          const auto positionAttribute =
+              sourcePrimitive.attributes.find("POSITION");
+          if (positionAttribute == sourcePrimitive.attributes.end()) continue;
+          QVector<float> positionValues;
+          if (!decodeAccessor(positionAttribute->second, 3,
+                              &positionValues, &decodeError)) {
+            return fail(decodeError);
+          }
+          const qsizetype vertexCount = positionValues.size() / 3;
+          if (vertexCount == 0) continue;
+
+          DecodedPrimitive decoded;
+          decoded.positions.reserve(vertexCount);
+          for (qsizetype vertex = 0; vertex < vertexCount; ++vertex) {
+            const qsizetype offset = vertex * 3;
+            const QVector3D position(positionValues[offset],
+                                     positionValues[offset + 1],
+                                     positionValues[offset + 2]);
+            decoded.positions.push_back(instance.transform.map(position));
+          }
+
+          const auto readVectorAttribute = [&](const char* semantic,
+                                               int components,
+                                               QVector<float>* values) {
+            const auto attribute = sourcePrimitive.attributes.find(semantic);
+            if (attribute == sourcePrimitive.attributes.end()) return true;
+            if (!decodeAccessor(attribute->second, components, values,
+                                &decodeError)) {
+              return false;
+            }
+            return values->size() == vertexCount * components;
+          };
+          QVector<float> normalValues;
+          if (!readVectorAttribute("NORMAL", 3, &normalValues)) {
+            return fail(decodeError.isEmpty()
+                ? QStringLiteral("NORMAL count does not match POSITION")
+                : decodeError);
+          }
+          QVector<float> uvValues;
+          if (!readVectorAttribute("TEXCOORD_0", 2, &uvValues)) {
+            return fail(decodeError.isEmpty()
+                ? QStringLiteral("TEXCOORD_0 count does not match POSITION")
+                : decodeError);
+          }
+          QVector<float> uv1Values;
+          if (!readVectorAttribute("TEXCOORD_1", 2, &uv1Values)) {
+            return fail(decodeError.isEmpty()
+                ? QStringLiteral("TEXCOORD_1 count does not match POSITION")
+                : decodeError);
+          }
+          QVector<float> tangentValues;
+          if (!readVectorAttribute("TANGENT", 4, &tangentValues)) {
+            return fail(decodeError.isEmpty()
+                ? QStringLiteral("TANGENT count does not match POSITION")
+                : decodeError);
+          }
+          QVector<float> colorValues;
+          const auto colorAttribute =
+              sourcePrimitive.attributes.find("COLOR_0");
+          int colorComponents = 0;
+          if (colorAttribute != sourcePrimitive.attributes.end()) {
+            if (colorAttribute->second < 0 || colorAttribute->second >=
+                    static_cast<int>(model.accessors.size())) {
+              return fail(QStringLiteral("COLOR_0 accessor index is out of range"));
+            }
+            colorComponents = componentCountForType(model.accessors[
+                static_cast<std::size_t>(colorAttribute->second)].type);
+            if ((colorComponents != 3 && colorComponents != 4) ||
+                !decodeAccessor(colorAttribute->second, colorComponents,
+                                &colorValues, &decodeError) ||
+                colorValues.size() != vertexCount * colorComponents) {
+              return fail(decodeError.isEmpty()
+                  ? QStringLiteral("COLOR_0 data is invalid") : decodeError);
+            }
+          }
+
+          QVector<float> indexValues;
+          if (sourcePrimitive.indices >= 0) {
+            if (!decodeAccessor(sourcePrimitive.indices, 1,
+                                &indexValues, &decodeError)) {
+              return fail(decodeError);
+            }
+          } else {
+            indexValues.resize(vertexCount);
+            for (qsizetype index = 0; index < vertexCount; ++index) {
+              indexValues[index] = static_cast<float>(index);
+            }
+          }
+          QVector<std::uint32_t> indices;
+          indices.reserve(indexValues.size());
+          for (const float index : indexValues) {
+            if (index < 0.0f || index >= static_cast<float>(vertexCount) ||
+                std::floor(index) != index) {
+              return fail(QStringLiteral("primitive index is out of range"));
+            }
+            indices.push_back(static_cast<std::uint32_t>(index));
+          }
+          if (mode == TINYGLTF_MODE_TRIANGLES) {
+            if (indices.size() % 3 != 0) {
+              return fail(QStringLiteral("triangle index count is not divisible by three"));
+            }
+            decoded.triangleIndices = indices;
+          } else if (mode == TINYGLTF_MODE_TRIANGLE_STRIP) {
+            for (qsizetype index = 2; index < indices.size(); ++index) {
+              if ((index & 1) == 0) {
+                decoded.triangleIndices.push_back(indices[index - 2]);
+                decoded.triangleIndices.push_back(indices[index - 1]);
+              } else {
+                decoded.triangleIndices.push_back(indices[index - 1]);
+                decoded.triangleIndices.push_back(indices[index - 2]);
+              }
+              decoded.triangleIndices.push_back(indices[index]);
+            }
+          } else {
+            for (qsizetype index = 2; index < indices.size(); ++index) {
+              decoded.triangleIndices.push_back(indices[0]);
+              decoded.triangleIndices.push_back(indices[index - 1]);
+              decoded.triangleIndices.push_back(indices[index]);
+            }
+          }
+          if (decoded.triangleIndices.isEmpty()) continue;
+          if (instance.transform.determinant() < 0.0f) {
+            for (qsizetype index = 0;
+                 index + 2 < decoded.triangleIndices.size(); index += 3) {
+              std::swap(decoded.triangleIndices[index + 1],
+                        decoded.triangleIndices[index + 2]);
+            }
+          }
+
+          const QMatrix3x3 normalMatrix = instance.transform.normalMatrix();
+          if (!normalValues.isEmpty()) {
+            decoded.normals.reserve(vertexCount);
+            for (qsizetype vertex = 0; vertex < vertexCount; ++vertex) {
+              const qsizetype offset = vertex * 3;
+              QVector3D normal(
+                  normalValues[offset], normalValues[offset + 1],
+                  normalValues[offset + 2]);
+              normal = QVector3D(
+                  normalMatrix(0, 0) * normal.x() +
+                      normalMatrix(0, 1) * normal.y() +
+                      normalMatrix(0, 2) * normal.z(),
+                  normalMatrix(1, 0) * normal.x() +
+                      normalMatrix(1, 1) * normal.y() +
+                      normalMatrix(1, 2) * normal.z(),
+                  normalMatrix(2, 0) * normal.x() +
+                      normalMatrix(2, 1) * normal.y() +
+                      normalMatrix(2, 2) * normal.z());
+              if (normal.lengthSquared() > 1.0e-12f) normal.normalize();
+              decoded.normals.push_back(normal);
+            }
+          } else {
+            decoded.normals.fill(QVector3D(), vertexCount);
+            for (qsizetype index = 0;
+                 index + 2 < decoded.triangleIndices.size(); index += 3) {
+              const auto a = decoded.triangleIndices[index];
+              const auto b = decoded.triangleIndices[index + 1];
+              const auto c = decoded.triangleIndices[index + 2];
+              const QVector3D faceNormal = QVector3D::crossProduct(
+                  decoded.positions[b] - decoded.positions[a],
+                  decoded.positions[c] - decoded.positions[a]);
+              decoded.normals[a] += faceNormal;
+              decoded.normals[b] += faceNormal;
+              decoded.normals[c] += faceNormal;
+            }
+            for (QVector3D& normal : decoded.normals) {
+              if (normal.lengthSquared() > 1.0e-12f) normal.normalize();
+              else normal = QVector3D(0.0f, 1.0f, 0.0f);
+            }
+          }
+          if (!uvValues.isEmpty()) {
+            decoded.uv0.reserve(vertexCount);
+            for (qsizetype vertex = 0; vertex < vertexCount; ++vertex) {
+              decoded.uv0.push_back(QVector2D(
+                  uvValues[vertex * 2], uvValues[vertex * 2 + 1]));
+            }
+          }
+          if (!uv1Values.isEmpty()) {
+            decoded.uv1.reserve(vertexCount);
+            for (qsizetype vertex = 0; vertex < vertexCount; ++vertex) {
+              decoded.uv1.push_back(QVector2D(
+                  uv1Values[vertex * 2], uv1Values[vertex * 2 + 1]));
+            }
+            hasUv1 = true;
+          }
+          if (!tangentValues.isEmpty()) {
+            decoded.tangents.reserve(vertexCount);
+            for (qsizetype vertex = 0; vertex < vertexCount; ++vertex) {
+              const qsizetype offset = vertex * 4;
+              QVector3D tangent = instance.transform.mapVector(QVector3D(
+                  tangentValues[offset], tangentValues[offset + 1],
+                  tangentValues[offset + 2]));
+              tangent -= decoded.normals[vertex] *
+                  QVector3D::dotProduct(decoded.normals[vertex], tangent);
+              if (tangent.lengthSquared() > 1.0e-12f) tangent.normalize();
+              else tangent = QVector3D(1.0f, 0.0f, 0.0f);
+              const float transformHandedness =
+                  instance.transform.determinant() < 0.0f ? -1.0f : 1.0f;
+              const float handedness =
+                  (tangentValues[offset + 3] < 0.0f ? -1.0f : 1.0f) *
+                  transformHandedness;
+              decoded.tangents.push_back(QVector4D(tangent, handedness));
+            }
+            hasTangents = true;
+          }
+          if (colorComponents > 0) {
+            decoded.colors.reserve(vertexCount);
+            for (qsizetype vertex = 0; vertex < vertexCount; ++vertex) {
+              const qsizetype offset = vertex * colorComponents;
+              decoded.colors.push_back(QVector4D(
+                  colorValues[offset], colorValues[offset + 1],
+                  colorValues[offset + 2],
+                  colorComponents == 4 ? colorValues[offset + 3] : 1.0f));
+            }
+          }
+          decoded.materialIndex = sourcePrimitive.material >= 0 &&
+                  sourcePrimitive.material <
+                      static_cast<int>(importedPbrMaterials_.size())
+              ? sourcePrimitive.material : 0;
+          primitives.push_back(std::move(decoded));
+        }
+      }
+      if (primitives.isEmpty()) {
+        return fail(QStringLiteral("active scene contains no triangle primitives"));
+      }
+
+      std::size_t totalVertexCount = 0;
+      for (const DecodedPrimitive& primitive : primitives) {
+        totalVertexCount += static_cast<std::size_t>(primitive.positions.size());
+        if (totalVertexCount > static_cast<std::size_t>(
+                std::numeric_limits<int>::max())) {
+          return fail(QStringLiteral("mesh exceeds the vertex-count limit"));
+        }
+      }
+      auto mesh = makeShared<Mesh>();
+      mesh->setVertexCount(static_cast<int>(totalVertexCount));
+      auto positionAttribute =
+          mesh->vertexAttributes().add<QVector3D>("position");
+      auto normalAttribute =
+          mesh->vertexAttributes().add<QVector3D>("normal");
+      auto uvAttribute = mesh->vertexAttributes().add<QVector2D>("uv");
+      auto colorAttribute = mesh->vertexAttributes().add<QVector4D>("color");
+      auto uv1Attribute = hasUv1
+          ? mesh->vertexAttributes().add<QVector2D>("uv1")
+          : SharedPtr<MeshAttribute<QVector2D>>{};
+      auto tangentAttribute = hasTangents
+          ? mesh->vertexAttributes().add<QVector4D>("tangent")
+          : SharedPtr<MeshAttribute<QVector4D>>{};
+
+      int vertexOffset = 0;
+      int indexOffset = 0;
+      for (const DecodedPrimitive& primitive : primitives) {
+        const int primitiveVertexCount = primitive.positions.size();
+        for (int vertex = 0; vertex < primitiveVertexCount; ++vertex) {
+          (*positionAttribute)[vertexOffset + vertex] =
+              primitive.positions[vertex];
+          (*normalAttribute)[vertexOffset + vertex] =
+              primitive.normals[vertex];
+          (*uvAttribute)[vertexOffset + vertex] = vertex < primitive.uv0.size()
+              ? primitive.uv0[vertex] : QVector2D();
+          (*colorAttribute)[vertexOffset + vertex] =
+              vertex < primitive.colors.size()
+                  ? primitive.colors[vertex]
+                  : QVector4D(1.0f, 1.0f, 1.0f, 1.0f);
+          if (uv1Attribute) {
+            (*uv1Attribute)[vertexOffset + vertex] =
+                vertex < primitive.uv1.size()
+                    ? primitive.uv1[vertex]
+                    : (vertex < primitive.uv0.size()
+                        ? primitive.uv0[vertex] : QVector2D());
+          }
+          if (tangentAttribute) {
+            (*tangentAttribute)[vertexOffset + vertex] =
+                vertex < primitive.tangents.size()
+                    ? primitive.tangents[vertex]
+                    : QVector4D(1.0f, 0.0f, 0.0f, 1.0f);
+          }
+        }
+        const int firstIndex = indexOffset;
+        for (qsizetype index = 0;
+             index + 2 < primitive.triangleIndices.size(); index += 3) {
+          QVector<int> triangle;
+          triangle.reserve(3);
+          triangle.push_back(vertexOffset + static_cast<int>(
+              primitive.triangleIndices[index]));
+          triangle.push_back(vertexOffset + static_cast<int>(
+              primitive.triangleIndices[index + 1]));
+          triangle.push_back(vertexOffset + static_cast<int>(
+              primitive.triangleIndices[index + 2]));
+          mesh->addPolygon(triangle);
+          indexOffset += 3;
+        }
+        if (indexOffset > firstIndex) {
+          mesh->addMaterialSlot(firstIndex, indexOffset - firstIndex,
+                                primitive.materialIndex);
+        }
+        vertexOffset += primitiveVertexCount;
+      }
+      mesh->updateBounds();
+      return mesh;
+    } catch (const std::exception& exception) {
+      return fail(QString::fromUtf8(exception.what()));
     }
   }
 
@@ -3692,8 +4479,7 @@ SharedPtr<Mesh> MeshImporter::importMeshFromFile(const UniString &path) {
   impl_->lastBackend_ = MeshImporter::Backend::None;
   impl_->lastError_.clear();
   impl_->lastBaseColorTexture_.clear();
-  if (ext != QStringLiteral("fbx") && ext != QStringLiteral("gltf") &&
-      ext != QStringLiteral("glb") && impl_->cachedUfbxScene_) {
+  if (ext != QStringLiteral("fbx") && impl_->cachedUfbxScene_) {
     ufbx_free_scene(impl_->cachedUfbxScene_);
     impl_->cachedUfbxScene_ = nullptr;
     impl_->cachedUfbxPath_.clear();
@@ -3724,7 +4510,7 @@ SharedPtr<Mesh> MeshImporter::importMeshFromFile(const UniString &path) {
   }
 
   if (ext == QStringLiteral("gltf") || ext == QStringLiteral("glb")) {
-    return impl_->loadWithUfbx(qpath);
+    return impl_->loadWithGltf(qpath);
   }
 
   if (ext == QStringLiteral("pmd")) {
@@ -3791,8 +4577,19 @@ SharedPtr<Mesh> MeshImporter::importMeshFromFileAtTime(
     const UniString& path, const double time, const int clipIndex) {
   const QString qpath = path.toQString();
   const QString ext = QFileInfo(qpath).suffix().toLower();
-  if (ext == QStringLiteral("fbx") || ext == QStringLiteral("gltf") ||
-      ext == QStringLiteral("glb")) {
+  if (ext == QStringLiteral("gltf") || ext == QStringLiteral("glb")) {
+    if (impl_->cachedUfbxScene_) {
+      ufbx_free_scene(impl_->cachedUfbxScene_);
+      impl_->cachedUfbxScene_ = nullptr;
+      impl_->cachedUfbxPath_.clear();
+    }
+#ifdef ARTIFACT_WITH_OPENUSD
+    impl_->cachedUsdStage_ = nullptr;
+    impl_->cachedUsdPath_.clear();
+#endif
+    return impl_->loadWithGltf(qpath);
+  }
+  if (ext == QStringLiteral("fbx")) {
     return impl_->loadWithUfbx(qpath, time, clipIndex);
   }
 #ifdef ARTIFACT_WITH_OPENUSD

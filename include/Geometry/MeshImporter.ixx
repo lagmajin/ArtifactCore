@@ -24,7 +24,8 @@ public:
         Usdz,
         Stl,
         Ply,
-        Las
+        Las,
+        Gltf
     };
 private:
     class Impl;
