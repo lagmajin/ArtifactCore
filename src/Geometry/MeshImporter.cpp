@@ -3713,11 +3713,14 @@ SharedPtr<Mesh> MeshImporter::importMeshFromFile(const UniString &path) {
   }
 
   if (ext == QStringLiteral("obj")) {
-    if (auto mesh = impl_->loadWithUfbx(qpath)) {
+    // TinyObjLoader owns Wavefront MTL interpretation, including the PBR
+    // map extensions below. Prefer it for OBJ so a geometry-only ufbx parse
+    // cannot hide the material textures; retain ufbx as a format fallback.
+    if (auto mesh = impl_->loadWithTinyObj(qpath)) {
       return mesh;
     }
-    qWarning() << "ufbx fallback to tinyobjloader for OBJ:" << qpath;
-    return impl_->loadWithTinyObj(qpath);
+    qWarning() << "tinyobjloader fallback to ufbx for OBJ:" << qpath;
+    return impl_->loadWithUfbx(qpath);
   }
 
   if (ext == QStringLiteral("gltf") || ext == QStringLiteral("glb")) {
