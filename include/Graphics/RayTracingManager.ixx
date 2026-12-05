@@ -209,6 +209,10 @@ struct RTRayCamera {
     // The image-space vertical direction is derived from this vector.
     float up[3] = {0.0f, 1.0f, 0.0f};
     float verticalFovDegrees = 57.523f;
+    // Orthographic cameras keep the same origin/target/up basis and use this
+    // vertical image span instead of the perspective field of view.
+    bool orthographic = false;
+    float orthographicHeight = 2.0f;
     // Diagnostic output is intended for acceptance captures. Beauty remains
     // the default used by normal renderer callers.
     RTRayOutputMode outputMode = RTRayOutputMode::Beauty;
@@ -260,6 +264,10 @@ public:
                                          const Diligent::float4x4& transform) = 0;
     virtual bool hasBLAS(const UniString& id) const = 0;
     virtual bool setInstanceActive(const UniString& id, bool active) = 0;
+    // Bracket a composition scene traversal so inactive layers are removed
+    // from the next TLAS build and all per-layer changes can be committed once.
+    virtual bool beginSceneCollection() = 0;
+    virtual bool finishSceneCollection(IDeviceContext* pContext) = 0;
     virtual bool buildBLAS(IDeviceContext* pContext) = 0;
     virtual bool buildTLAS(IDeviceContext* pContext) = 0;
     virtual bool ensurePipelineAndSBT(IDeviceContext* pContext) = 0;

@@ -86,8 +86,16 @@ void RTWarmup_RayGen()
     float2 screen = float2((uv.x * 2.0f - 1.0f) * aspect,
                            uv.y * 2.0f - 1.0f) * halfHeight;
     RayDesc ray;
-    ray.Origin = g_CameraOrigin.xyz;
-    ray.Direction = normalize(forward + right * screen.x + up * screen.y);
+    if (g_CameraParams.z > 0.5f) {
+        halfHeight = max(g_CameraParams.w, 1.0e-4f) * 0.5f;
+        screen = float2((uv.x * 2.0f - 1.0f) * aspect,
+                        uv.y * 2.0f - 1.0f) * halfHeight;
+        ray.Origin = g_CameraOrigin.xyz + right * screen.x + up * screen.y;
+        ray.Direction = forward;
+    } else {
+        ray.Origin = g_CameraOrigin.xyz;
+        ray.Direction = normalize(forward + right * screen.x + up * screen.y);
+    }
     ray.TMin = 0.001f;
     ray.TMax = 10000.0f;
     Payload payload = (Payload)0;
@@ -2400,6 +2408,8 @@ public:
         environmentRotationRadians_ = 0.0f;
         environmentSettingsUploaded_ = false;
         sbtHitGroupBound_ = false;
+        sceneCollectionActive_ = false;
+        sceneBuildRequested_ = false;
         pDevice_.Release();
         caps_ = {};
     }
@@ -2478,6 +2488,9 @@ public:
         node.dirty = geometryContentChanged || hadPendingGeometryWork;
         node.requiresRebuild = topologyChanged || node.requiresRebuild;
         node.active = true;
+        if (sceneCollectionActive_) {
+            node.seenInSceneCollection = true;
+        }
         if (topologyChanged) {
             node.pBLAS = std::move(replacementBLAS);
             node.built = false;
@@ -3041,6 +3054,9 @@ public:
         const bool transformChanged =
             std::memcmp(current.Data(), transform.Data(), sizeof(float) * 16) != 0;
         const bool wasInactive = !it->second.active;
+        if (sceneCollectionActive_) {
+            it->second.seenInSceneCollection = true;
+        }
         if (!transformChanged && !wasInactive) {
             return false;
         }
@@ -3057,14 +3073,47 @@ public:
     bool setInstanceActive(const UniString& id, bool active) override {
         const auto it = blasMap_.find(id.toQString().toStdWString());
         if (it == blasMap_.end()) return false;
+        if (sceneCollectionActive_) {
+            it->second.seenInSceneCollection = active;
+        }
         if (it->second.active == active) return false;
         it->second.active = active;
         return true;
     }
 
+    bool beginSceneCollection() override {
+        if (!rtSupported_ || sceneCollectionActive_) return false;
+        sceneCollectionActive_ = true;
+        sceneBuildRequested_ = false;
+        for (auto& [name, node] : blasMap_) {
+            node.seenInSceneCollection = false;
+        }
+        return true;
+    }
+
+    bool finishSceneCollection(IDeviceContext* pContext) override {
+        if (!sceneCollectionActive_) return caps_.tlasBuilt;
+        sceneCollectionActive_ = false;
+        for (auto& [name, node] : blasMap_) {
+            if (node.active != node.seenInSceneCollection) {
+                node.active = node.seenInSceneCollection;
+                sceneBuildRequested_ = true;
+            }
+        }
+        if (sceneBuildRequested_) {
+            sceneBuildRequested_ = false;
+            return buildTLAS(pContext);
+        }
+        return caps_.tlasBuilt;
+    }
+
     bool buildTLAS(IDeviceContext* pContext) override {
-        caps_.lastBuildSucceeded = false;
         if (!rtSupported_ || !pDevice_ || !pContext || !pTLAS_) return false;
+        if (sceneCollectionActive_) {
+            sceneBuildRequested_ = true;
+            return true;
+        }
+        caps_.lastBuildSucceeded = false;
 
         if (!buildBLAS(pContext)) {
             caps_.lastBuildSucceeded = false;
@@ -3133,6 +3182,7 @@ public:
         attribs.BLASTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
         pContext->BuildTLAS(attribs);
         sbtHitGroupBound_ = false;
+        caps_.sbtBound = false;
         ++caps_.tlasBuildCount;
         caps_.tlasBuilt = true;
         tlasInstanceCount_ = instanceCount;
@@ -3357,6 +3407,9 @@ public:
 
     bool traceCamera(IDeviceContext* pContext, Uint32 width, Uint32 height,
                      const RTRayCamera& camera) override {
+        if (sceneCollectionActive_ && !finishSceneCollection(pContext)) {
+            return false;
+        }
         if (!rtSupported_ || !pDevice_ || !caps_.tlasBuilt) {
             return false;
         }
@@ -3364,7 +3417,11 @@ public:
             return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
         };
         if (!finiteVector(camera.origin) || !finiteVector(camera.target) ||
-            !finiteVector(camera.up) || !std::isfinite(camera.verticalFovDegrees)) {
+            !finiteVector(camera.up) || !std::isfinite(camera.verticalFovDegrees) ||
+            !std::isfinite(camera.orthographicHeight)) {
+            return false;
+        }
+        if (camera.orthographic && camera.orthographicHeight <= 0.0f) {
             return false;
         }
         const float forward[3] = {camera.target[0] - camera.origin[0],
@@ -3414,10 +3471,21 @@ public:
             rebuildResourceBinding();
         }
 
+        if (!sbtHitGroupBound_ && !ensurePipelineAndSBT(pContext)) {
+            return false;
+        }
+
         if (!pRayTracingPSO_ || !pRayTracingSRB_ || !pSBT_ || !sbtHitGroupBound_ || !pContext) {
             return false;
         }
 
+        // Dynamic constant buffers are discarded by Diligent at every frame
+        // boundary. Refresh the cached lighting blocks before each trace so
+        // the next frame never binds an out-of-date allocation.
+        if (!updateEnvironmentSettings(pContext) ||
+            !updateSceneLightsBuffer(pContext)) {
+            return false;
+        }
         if (!updateCameraBuffer(pContext, camera)) return false;
         pContext->SetPipelineState(pRayTracingPSO_);
         pContext->CommitShaderResources(pRayTracingSRB_, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
@@ -3497,6 +3565,7 @@ private:
         bool built = false;
         bool requiresRebuild = false;
         bool active = true;
+        bool seenInSceneCollection = false;
         bool alphaTestEnabled = false;
         std::vector<float> shadingVertices;
         std::vector<float> shadingNormals;
@@ -4059,7 +4128,8 @@ private:
             outputMode <= static_cast<Uint32>(RTRayOutputMode::PrimaryVisibility)
                 ? outputMode
                 : static_cast<Uint32>(RTRayOutputMode::Beauty));
-        constants.params[2] = constants.params[3] = 0.0f;
+        constants.params[2] = camera.orthographic ? 1.0f : 0.0f;
+        constants.params[3] = std::max(camera.orthographicHeight, 1.0e-4f);
         void* mapped = nullptr;
         pContext->MapBuffer(pRayCameraBuffer_, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
         if (!mapped) return false;
@@ -4568,6 +4638,8 @@ private:
     float environmentIntensity_ = 1.0f;
     float environmentRotationRadians_ = 0.0f;
     bool environmentSettingsUploaded_ = false;
+    bool sceneCollectionActive_ = false;
+    bool sceneBuildRequested_ = false;
     RTSceneLightsConstants sceneLightsConstants_{};
     RayTracingCapabilities caps_;
     bool rtSupported_ = false;

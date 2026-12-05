@@ -381,12 +381,20 @@ bool loadLinearTexture(ArtifactCore::GpuContext& context, const QString& path,
     Diligent::TextureData initData;
     initData.pSubResources = subResources.data();
     initData.NumSubresources = static_cast<Diligent::Uint32>(subResources.size());
-    device->CreateTexture(texDesc, &initData, &texture);
-    if (!texture) {
+    Diligent::RefCntAutoPtr<Diligent::ITexture> loadedTexture;
+    device->CreateTexture(texDesc, &initData, &loadedTexture);
+    if (!loadedTexture) {
         return false;
     }
-    textureSRV = texture->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE);
-    return textureSRV.RawPtr() != nullptr;
+    Diligent::RefCntAutoPtr<Diligent::ITextureView> loadedTextureSRV;
+    loadedTextureSRV = loadedTexture->GetDefaultView(
+        Diligent::TEXTURE_VIEW_SHADER_RESOURCE);
+    if (!loadedTextureSRV) {
+        return false;
+    }
+    texture = std::move(loadedTexture);
+    textureSRV = std::move(loadedTextureSRV);
+    return true;
 }
 
 bool loadSrgbTexture(ArtifactCore::GpuContext& context, const QString& path,
@@ -481,13 +489,20 @@ bool loadSrgbTexture(ArtifactCore::GpuContext& context, const QString& path,
     initialData.pSubResources = subResources.data();
     initialData.NumSubresources =
         static_cast<Diligent::Uint32>(subResources.size());
-    device->CreateTexture(desc, &initialData, &texture);
-    if (!texture) {
+    Diligent::RefCntAutoPtr<Diligent::ITexture> loadedTexture;
+    device->CreateTexture(desc, &initialData, &loadedTexture);
+    if (!loadedTexture) {
         return false;
     }
-    textureSRV = texture->GetDefaultView(
+    Diligent::RefCntAutoPtr<Diligent::ITextureView> loadedTextureSRV;
+    loadedTextureSRV = loadedTexture->GetDefaultView(
         Diligent::TEXTURE_VIEW_SHADER_RESOURCE);
-    return textureSRV.RawPtr() != nullptr;
+    if (!loadedTextureSRV) {
+        return false;
+    }
+    texture = std::move(loadedTexture);
+    textureSRV = std::move(loadedTextureSRV);
+    return true;
 }
 
 bool loadEmissionTexture(ArtifactCore::GpuContext& context, const QString& path,
@@ -591,10 +606,16 @@ bool loadEmissionTexture(ArtifactCore::GpuContext& context, const QString& path,
     Diligent::TextureData initialData;
     initialData.pSubResources = subresources.data();
     initialData.NumSubresources = static_cast<Diligent::Uint32>(subresources.size());
-    device->CreateTexture(desc, &initialData, &texture);
-    if (!texture) return false;
-    textureSRV = texture->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE);
-    return textureSRV.RawPtr() != nullptr;
+    Diligent::RefCntAutoPtr<Diligent::ITexture> loadedTexture;
+    device->CreateTexture(desc, &initialData, &loadedTexture);
+    if (!loadedTexture) return false;
+    Diligent::RefCntAutoPtr<Diligent::ITextureView> loadedTextureSRV;
+    loadedTextureSRV = loadedTexture->GetDefaultView(
+        Diligent::TEXTURE_VIEW_SHADER_RESOURCE);
+    if (!loadedTextureSRV) return false;
+    texture = std::move(loadedTexture);
+    textureSRV = std::move(loadedTextureSRV);
+    return true;
 }
 
 bool loadOpacityTexture(ArtifactCore::GpuContext& context, const QString& path,
@@ -646,13 +667,20 @@ bool loadOpacityTexture(ArtifactCore::GpuContext& context, const QString& path,
     initialData.pSubResources = subResources.data();
     initialData.NumSubresources =
         static_cast<Diligent::Uint32>(subResources.size());
-    device->CreateTexture(desc, &initialData, &texture);
-    if (!texture) {
+    Diligent::RefCntAutoPtr<Diligent::ITexture> loadedTexture;
+    device->CreateTexture(desc, &initialData, &loadedTexture);
+    if (!loadedTexture) {
         return false;
     }
-    textureSRV = texture->GetDefaultView(
+    Diligent::RefCntAutoPtr<Diligent::ITextureView> loadedTextureSRV;
+    loadedTextureSRV = loadedTexture->GetDefaultView(
         Diligent::TEXTURE_VIEW_SHADER_RESOURCE);
-    return textureSRV.RawPtr() != nullptr;
+    if (!loadedTextureSRV) {
+        return false;
+    }
+    texture = std::move(loadedTexture);
+    textureSRV = std::move(loadedTextureSRV);
+    return true;
 }
 
 float rawEnvironmentChannel(const ArtifactCore::RawImage& image,
@@ -3113,14 +3141,6 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
 
 float4 PSMain(PSInput In) : SV_Target {
     // __ARTIFACT_MATERIAL_GRAPH_DISPATCH__
-    float closureWeight = 1.0f;
-    bool sceneLinearOutput = false;
-    float4 outputColor = EvaluateMeshGraphClosure(
-        In, 0u, closureWeight, sceneLinearOutput);
-    if (sceneLinearOutput) {
-        outputColor.rgb = sceneLinearToMeshOutput(outputColor.rgb);
-    }
-    return outputColor;
 }
 )";
 
@@ -6499,10 +6519,14 @@ void MeshRenderer::setBaseColorTexture(const QString& path)
     initData.pSubResources = subResources.data();
     initData.NumSubresources = static_cast<Uint32>(subResources.size());
 
-    pDevice->CreateTexture(texDesc, &initData, &pImpl_->pBaseColorTexture_);
-    if (pImpl_->pBaseColorTexture_) {
-        pImpl_->pBaseColorTextureSRV_ =
-            pImpl_->pBaseColorTexture_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    Diligent::RefCntAutoPtr<Diligent::ITexture> loadedTexture;
+    pDevice->CreateTexture(texDesc, &initData, &loadedTexture);
+    if (loadedTexture) {
+        Diligent::RefCntAutoPtr<Diligent::ITextureView> loadedTextureSRV;
+        loadedTextureSRV = loadedTexture->GetDefaultView(
+            TEXTURE_VIEW_SHADER_RESOURCE);
+        pImpl_->pBaseColorTexture_ = std::move(loadedTexture);
+        pImpl_->pBaseColorTextureSRV_ = std::move(loadedTextureSRV);
     }
 }
 
@@ -6568,12 +6592,16 @@ void MeshRenderer::clearBaseColorTexture()
     TextureData initData;
     initData.pSubResources = &subRes;
     initData.NumSubresources = 1;
-    pDevice->CreateTexture(texDesc, &initData, &pImpl_->pBaseColorTexture_);
-    if (pImpl_->pBaseColorTexture_) {
-        pImpl_->pBaseColorTextureSRV_ =
-            pImpl_->pBaseColorTexture_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    Diligent::RefCntAutoPtr<Diligent::ITexture> whiteTexture;
+    pDevice->CreateTexture(texDesc, &initData, &whiteTexture);
+    if (whiteTexture) {
+        Diligent::RefCntAutoPtr<Diligent::ITextureView> whiteTextureSRV;
+        whiteTextureSRV = whiteTexture->GetDefaultView(
+            TEXTURE_VIEW_SHADER_RESOURCE);
+        pImpl_->pBaseColorTexture_ = std::move(whiteTexture);
+        pImpl_->pBaseColorTextureSRV_ = whiteTextureSRV;
         pImpl_->pWhiteBaseColorTexture_ = pImpl_->pBaseColorTexture_;
-        pImpl_->pWhiteBaseColorTextureSRV_ = pImpl_->pBaseColorTextureSRV_;
+        pImpl_->pWhiteBaseColorTextureSRV_ = std::move(whiteTextureSRV);
     }
 }
 
@@ -6630,10 +6658,14 @@ void MeshRenderer::clearEmissionTexture()
     TextureData initData;
     initData.pSubResources = &subRes;
     initData.NumSubresources = 1;
-    pDevice->CreateTexture(texDesc, &initData, &pImpl_->pEmissionTexture_);
-    if (pImpl_->pEmissionTexture_) {
-        pImpl_->pEmissionTextureSRV_ =
-            pImpl_->pEmissionTexture_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    Diligent::RefCntAutoPtr<Diligent::ITexture> whiteTexture;
+    pDevice->CreateTexture(texDesc, &initData, &whiteTexture);
+    if (whiteTexture) {
+        Diligent::RefCntAutoPtr<Diligent::ITextureView> whiteTextureSRV;
+        whiteTextureSRV = whiteTexture->GetDefaultView(
+            TEXTURE_VIEW_SHADER_RESOURCE);
+        pImpl_->pEmissionTexture_ = std::move(whiteTexture);
+        pImpl_->pEmissionTextureSRV_ = std::move(whiteTextureSRV);
     }
 }
 
@@ -7601,10 +7633,14 @@ void MeshRenderer::setOpacityTexture(const QString& path)
     initData.pSubResources = subResources.data();
     initData.NumSubresources = static_cast<Uint32>(subResources.size());
 
-    pDevice->CreateTexture(texDesc, &initData, &pImpl_->pOpacityTexture_);
-    if (pImpl_->pOpacityTexture_) {
-        pImpl_->pOpacityTextureSRV_ =
-            pImpl_->pOpacityTexture_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    Diligent::RefCntAutoPtr<Diligent::ITexture> loadedTexture;
+    pDevice->CreateTexture(texDesc, &initData, &loadedTexture);
+    if (loadedTexture) {
+        Diligent::RefCntAutoPtr<Diligent::ITextureView> loadedTextureSRV;
+        loadedTextureSRV = loadedTexture->GetDefaultView(
+            TEXTURE_VIEW_SHADER_RESOURCE);
+        pImpl_->pOpacityTexture_ = std::move(loadedTexture);
+        pImpl_->pOpacityTextureSRV_ = std::move(loadedTextureSRV);
     }
 }
 
@@ -7638,10 +7674,14 @@ void MeshRenderer::clearOpacityTexture()
     TextureData initData;
     initData.pSubResources = &subRes;
     initData.NumSubresources = 1;
-    pDevice->CreateTexture(texDesc, &initData, &pImpl_->pOpacityTexture_);
-    if (pImpl_->pOpacityTexture_) {
-        pImpl_->pOpacityTextureSRV_ =
-            pImpl_->pOpacityTexture_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    Diligent::RefCntAutoPtr<Diligent::ITexture> whiteTexture;
+    pDevice->CreateTexture(texDesc, &initData, &whiteTexture);
+    if (whiteTexture) {
+        Diligent::RefCntAutoPtr<Diligent::ITextureView> whiteTextureSRV;
+        whiteTextureSRV = whiteTexture->GetDefaultView(
+            TEXTURE_VIEW_SHADER_RESOURCE);
+        pImpl_->pOpacityTexture_ = std::move(whiteTexture);
+        pImpl_->pOpacityTextureSRV_ = std::move(whiteTextureSRV);
     }
 }
 
