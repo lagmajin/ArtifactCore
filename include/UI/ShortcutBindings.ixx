@@ -187,7 +187,41 @@ enum class ShortcutId {
     // Project View (Workspace.Project). Appended after the original list so the
     // persisted ordinals above stay stable.
     ProjectRevealInExplorer = 169,
-    Count = 170
+    // Layer Editor (Layer Solo View). These were fixed keys inside
+    // LayerEditor*InputController; they are registered here so the panel obeys
+    // the same user-editable binding contract as the composition viewport.
+    LayerEditorFitToViewport = 170,
+    LayerEditorResetView = 171,
+    LayerEditorZoom100 = 172,
+    LayerEditorZoomIn = 173,
+    LayerEditorZoomOut = 174,
+    LayerEditorPanLeft = 175,
+    LayerEditorPanRight = 176,
+    LayerEditorPanUp = 177,
+    LayerEditorPanDown = 178,
+    LayerEditorToggleVisible = 179,
+    LayerEditorToggleLock = 180,
+    LayerEditorToggleSolo = 181,
+    LayerEditorToggleProportional = 182,
+    LayerEditorUndoView = 183,
+    LayerEditorRedoView = 184,
+    LayerEditorSurfaceEdit = 185,
+    LayerEditorSurfaceInspect = 186,
+    LayerEditorSurfaceImpact = 187,
+    LayerEditorDisplayColor = 188,
+    LayerEditorDisplayAlpha = 189,
+    LayerEditorDisplayMask = 190,
+    LayerEditorDisplayWireframe = 191,
+    // Modal transform inside the Layer Editor. G/R/S are Blender-reserved
+    // semantics, so they stay the defaults but are still editable.
+    LayerEditorModalGrab = 192,
+    LayerEditorModalRotate = 193,
+    LayerEditorModalScale = 194,
+    LayerEditorModalInset = 195,
+    LayerEditorShapeExtrude = 196,
+    LayerEditorShapeToggleClosed = 197,
+    LayerEditorShapeSelectAll = 198,
+    Count = 199
 };
 
 QString shortcutDisplayName(ShortcutId id);

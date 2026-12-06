@@ -153,6 +153,10 @@ void LocalizationManager::setLanguage(LocaleLanguage lang) {
             case QLocale::Portuguese: lang = LocaleLanguage::Portuguese; break;
             case QLocale::Russian: lang = LocaleLanguage::Russian; break;
             case QLocale::Arabic: lang = LocaleLanguage::Arabic; break;
+            case QLocale::Italian: lang = LocaleLanguage::Italian; break;
+            case QLocale::Dutch: lang = LocaleLanguage::Dutch; break;
+            case QLocale::Polish: lang = LocaleLanguage::Polish; break;
+            case QLocale::Turkish: lang = LocaleLanguage::Turkish; break;
             default:
                 lang = LocaleLanguage::English;
                 break;
@@ -177,6 +181,10 @@ void LocalizationManager::setLanguageCode(const QString& code) {
     if (normalized.startsWith(QStringLiteral("pt"))) return setLanguage(LocaleLanguage::Portuguese);
     if (normalized.startsWith(QStringLiteral("ru"))) return setLanguage(LocaleLanguage::Russian);
     if (normalized.startsWith(QStringLiteral("ar"))) return setLanguage(LocaleLanguage::Arabic);
+    if (normalized.startsWith(QStringLiteral("it"))) return setLanguage(LocaleLanguage::Italian);
+    if (normalized.startsWith(QStringLiteral("nl"))) return setLanguage(LocaleLanguage::Dutch);
+    if (normalized.startsWith(QStringLiteral("pl"))) return setLanguage(LocaleLanguage::Polish);
+    if (normalized.startsWith(QStringLiteral("tr"))) return setLanguage(LocaleLanguage::Turkish);
     setLanguage(LocaleLanguage::English);
 }
 
@@ -196,6 +204,10 @@ QString LocalizationManager::languageCode() const {
         case LocaleLanguage::Portuguese: return "pt";
         case LocaleLanguage::Russian: return "ru";
         case LocaleLanguage::Arabic: return "ar";
+        case LocaleLanguage::Italian: return "it";
+        case LocaleLanguage::Dutch: return "nl";
+        case LocaleLanguage::Polish: return "pl";
+        case LocaleLanguage::Turkish: return "tr";
         case LocaleLanguage::English: return "en";
         default: return "en";
     }
@@ -220,6 +232,10 @@ QStringList LocalizationManager::availableLocales() const {
             case LocaleLanguage::Portuguese: code = QStringLiteral("pt"); break;
             case LocaleLanguage::Russian: code = QStringLiteral("ru"); break;
             case LocaleLanguage::Arabic: code = QStringLiteral("ar"); break;
+            case LocaleLanguage::Italian: code = QStringLiteral("it"); break;
+            case LocaleLanguage::Dutch: code = QStringLiteral("nl"); break;
+            case LocaleLanguage::Polish: code = QStringLiteral("pl"); break;
+            case LocaleLanguage::Turkish: code = QStringLiteral("tr"); break;
             case LocaleLanguage::Auto: break;
         }
         if (!code.isEmpty()) {
@@ -237,6 +253,10 @@ QStringList LocalizationManager::availableLocales() const {
     appendIfLoaded(LocaleLanguage::Portuguese);
     appendIfLoaded(LocaleLanguage::Russian);
     appendIfLoaded(LocaleLanguage::Arabic);
+    appendIfLoaded(LocaleLanguage::Italian);
+    appendIfLoaded(LocaleLanguage::Dutch);
+    appendIfLoaded(LocaleLanguage::Polish);
+    appendIfLoaded(LocaleLanguage::Turkish);
     return result;
 }
 
@@ -264,6 +284,14 @@ int LocalizationManager::translationCount(const QString& localeCode) const {
         lang = LocaleLanguage::Russian;
     } else if (normalized.startsWith(QStringLiteral("ar"))) {
         lang = LocaleLanguage::Arabic;
+    } else if (normalized.startsWith(QStringLiteral("it"))) {
+        lang = LocaleLanguage::Italian;
+    } else if (normalized.startsWith(QStringLiteral("nl"))) {
+        lang = LocaleLanguage::Dutch;
+    } else if (normalized.startsWith(QStringLiteral("pl"))) {
+        lang = LocaleLanguage::Polish;
+    } else if (normalized.startsWith(QStringLiteral("tr"))) {
+        lang = LocaleLanguage::Turkish;
     }
     const auto it = impl_->translations_.find(lang);
     return it == impl_->translations_.end() ? 0 : static_cast<int>(it->second.size());
@@ -382,6 +410,10 @@ bool LocalizationManager::loadFromDirectory(const QString& dirPath) {
         else if (baseName == "pt") lang = LocaleLanguage::Portuguese;
         else if (baseName == "ru") lang = LocaleLanguage::Russian;
         else if (baseName == "ar") lang = LocaleLanguage::Arabic;
+        else if (baseName == "it") lang = LocaleLanguage::Italian;
+        else if (baseName == "nl") lang = LocaleLanguage::Dutch;
+        else if (baseName == "pl") lang = LocaleLanguage::Polish;
+        else if (baseName == "tr") lang = LocaleLanguage::Turkish;
         else if (baseName == "en") lang = LocaleLanguage::English;
         else continue; // サポート外の言語
 

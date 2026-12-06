@@ -312,8 +312,16 @@ public:
 
         // ビットレート設定
         if (codecId == AV_CODEC_ID_H264 || codecId == AV_CODEC_ID_HEVC || codecId == AV_CODEC_ID_VP9) {
-            codecCtx_->global_quality = settings.crf * FF_QP2LAMBDA;
-            codecCtx_->flags |= AV_CODEC_FLAG_QSCALE;
+            if (settings.rateControlMode == RateControlMode::Bitrate) {
+                // Bitrate mode: the caller's bitrate is authoritative. global_quality
+                // must stay unset or libavcodec treats the encode as constant quality.
+                codecCtx_->bit_rate = std::max(1, settings.bitrateKbps) * 1000;
+                codecCtx_->rc_max_rate = codecCtx_->bit_rate;
+                codecCtx_->rc_buffer_size = codecCtx_->bit_rate * 2;
+            } else {
+                codecCtx_->global_quality = settings.crf * FF_QP2LAMBDA;
+                codecCtx_->flags |= AV_CODEC_FLAG_QSCALE;
+            }
         } else {
             codecCtx_->bit_rate = settings.bitrateKbps * 1000;
         }
@@ -330,7 +338,12 @@ public:
             av_opt_set(codecCtx_->priv_data, "profile", settings.profile.toUtf8().constData(), 0);
         } else if (codecId == AV_CODEC_ID_VP9) {
             av_opt_set(codecCtx_->priv_data, "preset", settings.preset.toUtf8().constData(), 0);
-            av_opt_set_int(codecCtx_->priv_data, "crf", settings.crf, 0);
+            // libvpx treats crf == 0 as "no constraint", so leaving it set would
+            // keep the encode in constant-quality mode. bit_rate (what -b:v sets)
+            // is the documented target in bitrate mode.
+            if (settings.rateControlMode == RateControlMode::Crf) {
+                av_opt_set_int(codecCtx_->priv_data, "crf", settings.crf, 0);
+            }
         } else if (codecId == AV_CODEC_ID_PRORES) {
             // FFmpeg's public headers do not expose named ProRes profile constants.
             // Keep the values defined by FFmpeg's ProRes encoder option contract:

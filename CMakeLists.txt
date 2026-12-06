@@ -952,6 +952,18 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY OBJECT_DEPENDS
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Artifact.ShaderNode.Core.ifc"
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.Parallel.ifc")
+        if(ARTIFACT_COMPILER_CLANG_CL)
+            # Asset.Database and AssetType are provided by the split asset
+            # target rather than ArtifactCore's own module file set. Expose
+            # those PCMs explicitly to this implementation unit without
+            # creating a target-level dependency cycle back to ArtifactCore.
+            set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
+                "-fmodule-file=Asset.Database=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/Asset.Database.pcm"
+                "-fmodule-file=AssetType=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/AssetType.pcm")
+            set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY OBJECT_DEPENDS
+                "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/include/Asset/AssetDatabase.ixx.obj"
+                "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/include/Asset/AssetType.ixx.obj")
+        endif()
     elseif(_artifact_impl_relative STREQUAL "src/ImageProcessing/NoiseImageGenerator.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
             "/reference;Generator=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Generator.ifc"

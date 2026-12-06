@@ -27,6 +27,7 @@ module IO.ImageExporter;
 import Image.ExportOptions;
 import Image.Utils;
 import Image.MultiChannelImage;
+import Image.ImageF32x4_RGBA;
 import Memory.SharedPtr;
 import Core.Parallel;
 import Color.TransferFunction;
@@ -519,6 +520,43 @@ ImageExportResult ImageExporter::write(const QImage& image, const QString& fileP
     }
 
     return ImageExportResult{true, {}, {}};
+}
+
+ImageExportResult ImageExporter::write(const ImageF32x4_RGBA& image, const QString& filePath, const ImageExportOptions& options)
+{
+    if (filePath.isEmpty()) {
+        return makeError("validate", "Output path is empty.");
+    }
+    if (image.isEmpty()) {
+        return makeError("validate", "Input image is empty.");
+    }
+
+    const float* pixels = image.rgba32fData();
+    if (!pixels) {
+        return makeError("validate", "Input image has no pixel storage.");
+    }
+
+    // rgba32fData() is canonical B,G,R,A and tightly packed, so the OIIO buffer
+    // is filled channel by channel instead of aliasing the CV_32FC4 storage.
+    // The caller keeps the float precision: nothing here rounds to 8-bit.
+    const int width = image.width();
+    const int height = image.height();
+    const std::size_t pixelCount = static_cast<std::size_t>(width) *
+                                   static_cast<std::size_t>(height);
+    std::vector<float> rgba(pixelCount * 4u);
+    for (std::size_t i = 0; i < pixelCount; ++i) {
+        const std::size_t src = i * 4u;
+        const std::size_t dst = i * 4u;
+        rgba[dst + 0] = pixels[src + 2];
+        rgba[dst + 1] = pixels[src + 1];
+        rgba[dst + 2] = pixels[src + 0];
+        rgba[dst + 3] = pixels[src + 3];
+    }
+
+    OIIO::ImageSpec spec(width, height, 4, OIIO::TypeDesc::FLOAT);
+    spec.channelnames = {"R", "G", "B", "A"};
+    OIIO::ImageBuf buffer(spec, rgba.data());
+    return write(buffer, filePath, options);
 }
 
 ImageExportResult ImageExporter::write(const OIIO::ImageBuf& image, const QString& filePath, const ImageExportOptions& options)

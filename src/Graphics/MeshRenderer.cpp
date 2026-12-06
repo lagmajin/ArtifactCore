@@ -1575,6 +1575,14 @@ Texture2D g_GoboTexture4 : register(t11);
 Texture2D g_GoboTexture5 : register(t12);
 Texture2D g_GoboTexture6 : register(t13);
 Texture2D g_GoboTexture7 : register(t14);
+Texture2D g_IesLut0 : register(t27);
+Texture2D g_IesLut1 : register(t28);
+Texture2D g_IesLut2 : register(t29);
+Texture2D g_IesLut3 : register(t30);
+Texture2D g_IesLut4 : register(t31);
+Texture2D g_IesLut5 : register(t32);
+Texture2D g_IesLut6 : register(t33);
+Texture2D g_IesLut7 : register(t34);
 TextureCube g_IrradianceMap : register(t15);
 TextureCube g_PrefilteredEnvironment : register(t16);
 Texture2D g_BrdfLut : register(t17);
@@ -1590,6 +1598,7 @@ Texture2D g_AnisotropyTexture : register(t26);
 SamplerState g_BaseColorSampler : register(s0);
 SamplerComparisonState g_ShadowSampler : register(s1);
 SamplerState g_GoboSampler : register(s2);
+SamplerState g_IesSampler : register(s3);
 
 float4 sampleGobo(uint lightIndex, float2 uv) {
     switch (lightIndex) {
@@ -1601,6 +1610,23 @@ float4 sampleGobo(uint lightIndex, float2 uv) {
         case 5u: return g_GoboTexture5.Sample(g_GoboSampler, uv);
         case 6u: return g_GoboTexture6.Sample(g_GoboSampler, uv);
         default: return g_GoboTexture7.Sample(g_GoboSampler, uv);
+    }
+}
+
+// IES LUT: U = horizontal angle (0..360 deg azimuth), V = vertical angle
+// (0..180 deg from the light forward axis) to match the builder's
+// row=vertical / column=horizontal layout. Only R is authored; the caller
+// normalizes the profile to 0..1 so a missing LUT (flag 0) is a no-op.
+float sampleIesLut(uint lightIndex, float2 uv) {
+    switch (lightIndex) {
+        case 0u: return g_IesLut0.SampleLevel(g_IesSampler, uv, 0.0).r;
+        case 1u: return g_IesLut1.SampleLevel(g_IesSampler, uv, 0.0).r;
+        case 2u: return g_IesLut2.SampleLevel(g_IesSampler, uv, 0.0).r;
+        case 3u: return g_IesLut3.SampleLevel(g_IesSampler, uv, 0.0).r;
+        case 4u: return g_IesLut4.SampleLevel(g_IesSampler, uv, 0.0).r;
+        case 5u: return g_IesLut5.SampleLevel(g_IesSampler, uv, 0.0).r;
+        case 6u: return g_IesLut6.SampleLevel(g_IesSampler, uv, 0.0).r;
+        default: return g_IesLut7.SampleLevel(g_IesSampler, uv, 0.0).r;
     }
 }
 
@@ -2799,6 +2825,32 @@ float4 EvaluateMeshGraphClosure(PSInput In, uint graphClosureIndex,
                     float outerCos = light.AttenuationSpot.w;
                     attenuation *= saturate((spotCos - outerCos) /
                                             max(innerCos - outerCos, 1e-4));
+                    // IES profile modulates the analytic cone when a LUT is
+                    // bound (AreaSize.w doubles as the bound flag; it is
+                    // unused for Spot). Angles are measured from the light's
+                    // forward axis so a rotated Spot rotates its profile.
+                    if (light.AreaSize.w > 0.5) {
+                        float3 iesForward = normalize(light.DirectionIntensity.xyz);
+                        float3 iesToSurface = normalize(In.WorldPosition -
+                                                        light.PositionType.xyz);
+                        float iesVertical = acos(clamp(dot(iesToSurface, iesForward),
+                                                       -1.0, 1.0)) *
+                                            57.2957795;
+                        float3 iesUp = abs(iesForward.y) > 0.98
+                            ? float3(0.0, 0.0, 1.0)
+                            : float3(0.0, 1.0, 0.0);
+                        float3 iesRight = normalize(cross(iesUp, iesForward));
+                        iesUp = normalize(cross(iesForward, iesRight));
+                        float iesHorizontal = atan2(
+                            dot(iesToSurface, iesUp),
+                            dot(iesToSurface, iesRight)) * 57.2957795;
+                        if (iesHorizontal < 0.0) iesHorizontal += 360.0;
+                        // The LUT builder stores row = vertical angle,
+                        // column = horizontal angle, so U is horizontal.
+                        attenuation *= sampleIesLut(
+                            lightIndex,
+                            float2(iesHorizontal / 360.0, iesVertical / 180.0));
+                    }
                     if (light.GoboInfo.w > 0.5) {
                         float3 goboAxis = normalize(light.DirectionIntensity.xyz);
                         float3 goboUp = abs(goboAxis.y) > 0.98
@@ -3421,6 +3473,7 @@ struct MeshRenderer::Impl {
     Diligent::RefCntAutoPtr<Diligent::ISampler>               pBaseColorSampler_;
     Diligent::RefCntAutoPtr<Diligent::ISampler>               pShadowSampler_;
     Diligent::RefCntAutoPtr<Diligent::ISampler>               pGoboSampler_;
+    Diligent::RefCntAutoPtr<Diligent::ISampler>               pIesSampler_;
     Diligent::RefCntAutoPtr<Diligent::ITextureView>           pShadowMapSRV_;
     Diligent::RefCntAutoPtr<Diligent::ITexture>               pShadowFallbackTexture_;
     Diligent::RefCntAutoPtr<Diligent::ITextureView>           pShadowFallbackSRV_;
@@ -3442,6 +3495,28 @@ struct MeshRenderer::Impl {
     std::array<QString, MaxSceneLights> goboTexturePaths_;
     std::array<std::string, MaxSceneLights> goboProjectionSourceKeys_;
     std::array<std::uint64_t, MaxSceneLights> goboProjectionRevisions_{};
+    std::array<std::string, MaxSceneLights> iesLightProfilePaths_;
+    // Path-keyed LUT registry. Resolution happens in setSceneLights by
+    // matching each slot's Light::iesProfilePath(), so a binding made before
+    // or after the light array is built produces the same result.
+    struct IesLutBinding {
+        std::string path;
+        Diligent::ITextureView* srv = nullptr;
+        bool occupied = false;
+    };
+    std::array<IesLutBinding, MaxSceneLights> iesLutBindings_;
+
+    Diligent::ITextureView* iesLutForPath(const std::string& path) const {
+        if (path.empty()) {
+            return nullptr;
+        }
+        for (const auto& binding : iesLutBindings_) {
+            if (binding.occupied && binding.path == path) {
+                return binding.srv;
+            }
+        }
+        return nullptr;
+    }
     
     // Instance data buffer
     Diligent::RefCntAutoPtr<Diligent::IBuffer>                pInstanceBuffer_;
@@ -3923,6 +3998,20 @@ void MeshRenderer::createBuffers()
         samplerDesc.ComparisonFunc = COMPARISON_FUNC_ALWAYS;
         pDevice->CreateSampler(samplerDesc, &pImpl_->pGoboSampler_);
     }
+    if (!pImpl_->pIesSampler_) {
+        // IES azimuth wraps at 0/360, so U must wrap or the seam between the
+        // last and first horizontal plane would clamp instead of interpolate.
+        // V (vertical angle) is 0..180 and stays clamped.
+        SamplerDesc samplerDesc;
+        samplerDesc.MinFilter = FILTER_TYPE_LINEAR;
+        samplerDesc.MagFilter = FILTER_TYPE_LINEAR;
+        samplerDesc.MipFilter = FILTER_TYPE_LINEAR;
+        samplerDesc.AddressU = TEXTURE_ADDRESS_WRAP;
+        samplerDesc.AddressV = TEXTURE_ADDRESS_CLAMP;
+        samplerDesc.AddressW = TEXTURE_ADDRESS_CLAMP;
+        samplerDesc.ComparisonFunc = COMPARISON_FUNC_ALWAYS;
+        pDevice->CreateSampler(samplerDesc, &pImpl_->pIesSampler_);
+    }
 
     if (!pImpl_->pBaseColorTexture_) {
         const Uint8 whitePixel[4] = {255, 255, 255, 255};
@@ -4358,7 +4447,7 @@ void MeshRenderer::createPSO()
     // Resource layout
     PSOCreateInfo.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
     
-    constexpr size_t FixedVariableCount = 30u;
+    constexpr size_t FixedVariableCount = 38u;
     static const std::array<ShaderResourceVariableDesc, FixedVariableCount> FixedVars = {{
         {SHADER_TYPE_VERTEX, "g_Instances", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {SHADER_TYPE_PIXEL, "MaterialParams", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
@@ -4377,6 +4466,14 @@ void MeshRenderer::createPSO()
         {SHADER_TYPE_PIXEL, "g_GoboTexture5", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {SHADER_TYPE_PIXEL, "g_GoboTexture6", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {SHADER_TYPE_PIXEL, "g_GoboTexture7", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {SHADER_TYPE_PIXEL, "g_IesLut0", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {SHADER_TYPE_PIXEL, "g_IesLut1", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {SHADER_TYPE_PIXEL, "g_IesLut2", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {SHADER_TYPE_PIXEL, "g_IesLut3", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {SHADER_TYPE_PIXEL, "g_IesLut4", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {SHADER_TYPE_PIXEL, "g_IesLut5", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {SHADER_TYPE_PIXEL, "g_IesLut6", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {SHADER_TYPE_PIXEL, "g_IesLut7", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {SHADER_TYPE_PIXEL, "g_IrradianceMap", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {SHADER_TYPE_PIXEL, "g_PrefilteredEnvironment", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {SHADER_TYPE_PIXEL, "g_SheenPrefilteredEnvironment", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
@@ -4577,6 +4674,9 @@ void MeshRenderer::createPSO()
         }
         if (auto* var = pso->GetStaticVariableByName(SHADER_TYPE_PIXEL, "g_GoboSampler")) {
             var->Set(pImpl_->pGoboSampler_);
+        }
+        if (auto* var = pso->GetStaticVariableByName(SHADER_TYPE_PIXEL, "g_IesSampler")) {
+            var->Set(pImpl_->pIesSampler_);
         }
         pso->CreateShaderResourceBinding(&srb, true);
         if (srb) {
@@ -5289,6 +5389,23 @@ void MeshRenderer::prepare(IDeviceContext* pContext)
                                  : pImpl_->pBaseColorTextureViewOverrideSRV_
                                        ? pImpl_->pBaseColorTextureViewOverrideSRV_
                                        : pImpl_->pBaseColorTextureSRV_);
+            }
+        }
+        static constexpr std::array<const char*, Impl::MaxSceneLights> iesNames = {
+            "g_IesLut0", "g_IesLut1", "g_IesLut2", "g_IesLut3",
+            "g_IesLut4", "g_IesLut5", "g_IesLut6", "g_IesLut7"};
+        for (size_t lightIndex = 0; lightIndex < iesNames.size(); ++lightIndex) {
+            if (auto* iesVar = activeSRB->GetVariableByName(
+                    SHADER_TYPE_PIXEL, iesNames[lightIndex])) {
+                // Resolve by the packed slot's profile path; sameness with the
+                // registry is what the shader flag (areaSize.w) already
+                // validated in setSceneLights. Falls back to linear white so
+                // the SRV stays valid when the flag is 0.
+                const std::string& profilePath =
+                    pImpl_->iesLightProfilePaths_[lightIndex];
+                Diligent::ITextureView* srv =
+                    pImpl_->iesLutForPath(profilePath);
+                iesVar->Set(srv ? srv : pImpl_->pLinearWhiteTextureSRV_.RawPtr());
             }
         }
         for (unsigned int index = 0;
@@ -6179,6 +6296,7 @@ void MeshRenderer::setSceneLights(const std::vector<Light>& lights)
 
         const size_t packedLightIndex = pImpl_->sceneLighting_.lightingMeta[0]++;
         auto& gpuLight = pImpl_->sceneLighting_.lights[packedLightIndex];
+        pImpl_->iesLightProfilePaths_[packedLightIndex] = light.iesProfilePath();
         const auto position = light.position();
         const auto direction = light.direction();
         const auto color = light.color();
@@ -6205,6 +6323,12 @@ void MeshRenderer::setSceneLights(const std::vector<Light>& lights)
         gpuLight.areaSize[0] = light.areaWidth().value;
         gpuLight.areaSize[1] = light.areaHeight().value;
         gpuLight.areaSize[2] = static_cast<float>(light.areaShape());
+        // Resolve the IES LUT by profile path so the flag is independent of
+        // when the caller bound the texture relative to this array rebuild.
+        gpuLight.areaSize[3] =
+            (light.type() == LightType::Spot &&
+             pImpl_->iesLutForPath(light.iesProfilePath()) != nullptr)
+                ? 1.0f : 0.0f;
         const QString goboPath = QString::fromStdString(light.goboTexturePath());
         const bool shouldLoadGobo = light.type() == LightType::Spot &&
             !goboPath.isEmpty();
@@ -6275,6 +6399,60 @@ void MeshRenderer::clearGoboProjectionTexture(std::size_t sceneLightIndex)
             static_cast<int>(light.positionType[3])) == LightType::Spot;
         pImpl_->sceneLighting_.lights[sceneLightIndex].goboInfo[3] =
             isSpot && pImpl_->pGoboTextureSRVs_[sceneLightIndex] ? 1.0f : 0.0f;
+    }
+}
+
+void MeshRenderer::setIesLutTexture(const IesLutTextureInput& input)
+{
+    if (!input.isValid()) {
+        return;
+    }
+    prepared_ = false;
+    // One registry entry per distinct profile path. Re-binding the same path
+    // just refreshes the SRV; several Spot lights may share it.
+    Impl::IesLutBinding* freeSlot = nullptr;
+    for (auto& binding : pImpl_->iesLutBindings_) {
+        if (binding.occupied && binding.path == input.sourceKey) {
+            binding.srv = input.srv;
+            freeSlot = nullptr;
+            break;
+        }
+        if (!binding.occupied && !freeSlot) {
+            freeSlot = &binding;
+        }
+    }
+    if (freeSlot) {
+        freeSlot->path = input.sourceKey;
+        freeSlot->srv = input.srv;
+        freeSlot->occupied = true;
+    }
+    // Refresh the GPU flag for any packed slot that already references it.
+    for (std::size_t slot = 0;
+         slot < pImpl_->sceneLighting_.lightingMeta[0]; ++slot) {
+        auto& gpuLight = pImpl_->sceneLighting_.lights[slot];
+        if (static_cast<int>(gpuLight.positionType[3] + 0.5f) !=
+            static_cast<int>(LightType::Spot)) {
+            continue;
+        }
+        if (pImpl_->iesLutForPath(pImpl_->iesLightProfilePaths_[slot])) {
+            gpuLight.areaSize[3] = 1.0f;
+        }
+    }
+}
+
+void MeshRenderer::clearIesLutTexture(const std::string& sourceKey)
+{
+    prepared_ = false;
+    for (auto& binding : pImpl_->iesLutBindings_) {
+        if (binding.occupied && binding.path == sourceKey) {
+            binding = Impl::IesLutBinding{};
+        }
+    }
+    for (std::size_t slot = 0;
+         slot < pImpl_->sceneLighting_.lightingMeta[0]; ++slot) {
+        if (pImpl_->iesLightProfilePaths_[slot] == sourceKey) {
+            pImpl_->sceneLighting_.lights[slot].areaSize[3] = 0.0f;
+        }
     }
 }
 

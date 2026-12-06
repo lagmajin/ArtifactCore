@@ -284,4 +284,54 @@ public:
 // Factory/Singleton accessor for the core
 std::unique_ptr<IRayTracingManager> createRayTracingManager();
 
+// RT denoiser contract. The denoiser is deliberately separate from
+// IRayTracingManager: callers feed it the noisy RT radiance plus
+// auxiliary targets (normal / view-Z / motion vector) and receive
+// either denoised output or an explicit fallback signal, in which
+// case the raw RT output is used unchanged.
+enum class RTDenoiserMethod : Uint32 {
+    None = 0,
+    Reblur = 1,
+    Relax = 2,
+};
+
+struct RTDenoiserSettings {
+    RTDenoiserMethod method = RTDenoiserMethod::None;
+};
+
+struct RTDenoiserFrameInputs {
+    ITextureView* radiance = nullptr;
+    ITextureView* normal = nullptr;
+    ITextureView* viewZ = nullptr;
+    ITextureView* motionVector = nullptr;
+    ITextureView* denoisedOut = nullptr;
+    Uint32 width = 0;
+    Uint32 height = 0;
+    // True on the first frame after a camera cut / resize / scene
+    // change; implementations must drop temporal history.
+    bool cameraCut = false;
+};
+
+enum class RTDenoiserResult : Uint32 {
+    Denoised = 0,
+    FallbackRawOutput = 1,
+    InvalidInputs = 2,
+};
+
+class IRayTracingDenoiser {
+public:
+    virtual ~IRayTracingDenoiser() = default;
+    virtual bool initialize(IRenderDevice* pDevice) = 0;
+    virtual void destroy() = 0;
+    // False until a backend implementation is compiled in; callers
+    // must treat FallbackRawOutput as the normal path meanwhile.
+    virtual bool isAvailable() const = 0;
+    virtual RTDenoiserResult denoise(IDeviceContext* pContext,
+                                     const RTDenoiserFrameInputs& inputs,
+                                     const RTDenoiserSettings& settings) = 0;
+    virtual void resetHistory() = 0;
+};
+
+std::unique_ptr<IRayTracingDenoiser> createRayTracingDenoiser();
+
 } // namespace ArtifactCore

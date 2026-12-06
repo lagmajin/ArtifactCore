@@ -361,6 +361,64 @@ QString shortcutIdKey(ShortcutId id)
         return QStringLiteral("ExpressionToggleWordWrap");
     case ShortcutId::ProjectRevealInExplorer:
         return QStringLiteral("ProjectRevealInExplorer");
+    case ShortcutId::LayerEditorFitToViewport:
+        return QStringLiteral("LayerEditorFitToViewport");
+    case ShortcutId::LayerEditorResetView:
+        return QStringLiteral("LayerEditorResetView");
+    case ShortcutId::LayerEditorZoom100:
+        return QStringLiteral("LayerEditorZoom100");
+    case ShortcutId::LayerEditorZoomIn:
+        return QStringLiteral("LayerEditorZoomIn");
+    case ShortcutId::LayerEditorZoomOut:
+        return QStringLiteral("LayerEditorZoomOut");
+    case ShortcutId::LayerEditorPanLeft:
+        return QStringLiteral("LayerEditorPanLeft");
+    case ShortcutId::LayerEditorPanRight:
+        return QStringLiteral("LayerEditorPanRight");
+    case ShortcutId::LayerEditorPanUp:
+        return QStringLiteral("LayerEditorPanUp");
+    case ShortcutId::LayerEditorPanDown:
+        return QStringLiteral("LayerEditorPanDown");
+    case ShortcutId::LayerEditorToggleVisible:
+        return QStringLiteral("LayerEditorToggleVisible");
+    case ShortcutId::LayerEditorToggleLock:
+        return QStringLiteral("LayerEditorToggleLock");
+    case ShortcutId::LayerEditorToggleSolo:
+        return QStringLiteral("LayerEditorToggleSolo");
+    case ShortcutId::LayerEditorToggleProportional:
+        return QStringLiteral("LayerEditorToggleProportional");
+    case ShortcutId::LayerEditorUndoView:
+        return QStringLiteral("LayerEditorUndoView");
+    case ShortcutId::LayerEditorRedoView:
+        return QStringLiteral("LayerEditorRedoView");
+    case ShortcutId::LayerEditorSurfaceEdit:
+        return QStringLiteral("LayerEditorSurfaceEdit");
+    case ShortcutId::LayerEditorSurfaceInspect:
+        return QStringLiteral("LayerEditorSurfaceInspect");
+    case ShortcutId::LayerEditorSurfaceImpact:
+        return QStringLiteral("LayerEditorSurfaceImpact");
+    case ShortcutId::LayerEditorDisplayColor:
+        return QStringLiteral("LayerEditorDisplayColor");
+    case ShortcutId::LayerEditorDisplayAlpha:
+        return QStringLiteral("LayerEditorDisplayAlpha");
+    case ShortcutId::LayerEditorDisplayMask:
+        return QStringLiteral("LayerEditorDisplayMask");
+    case ShortcutId::LayerEditorDisplayWireframe:
+        return QStringLiteral("LayerEditorDisplayWireframe");
+    case ShortcutId::LayerEditorModalGrab:
+        return QStringLiteral("LayerEditorModalGrab");
+    case ShortcutId::LayerEditorModalRotate:
+        return QStringLiteral("LayerEditorModalRotate");
+    case ShortcutId::LayerEditorModalScale:
+        return QStringLiteral("LayerEditorModalScale");
+    case ShortcutId::LayerEditorModalInset:
+        return QStringLiteral("LayerEditorModalInset");
+    case ShortcutId::LayerEditorShapeExtrude:
+        return QStringLiteral("LayerEditorShapeExtrude");
+    case ShortcutId::LayerEditorShapeToggleClosed:
+        return QStringLiteral("LayerEditorShapeToggleClosed");
+    case ShortcutId::LayerEditorShapeSelectAll:
+        return QStringLiteral("LayerEditorShapeSelectAll");
     case ShortcutId::Count:
         break;
     }
@@ -713,6 +771,64 @@ QString shortcutDisplayName(ShortcutId id)
         return QStringLiteral("Expression Toggle Word Wrap");
     case ShortcutId::ProjectRevealInExplorer:
         return QStringLiteral("Project Reveal In Explorer");
+    case ShortcutId::LayerEditorFitToViewport:
+        return QStringLiteral("Layer Editor Fit To Viewport");
+    case ShortcutId::LayerEditorResetView:
+        return QStringLiteral("Layer Editor Reset View");
+    case ShortcutId::LayerEditorZoom100:
+        return QStringLiteral("Layer Editor Zoom 100%");
+    case ShortcutId::LayerEditorZoomIn:
+        return QStringLiteral("Layer Editor Zoom In");
+    case ShortcutId::LayerEditorZoomOut:
+        return QStringLiteral("Layer Editor Zoom Out");
+    case ShortcutId::LayerEditorPanLeft:
+        return QStringLiteral("Layer Editor Pan Left");
+    case ShortcutId::LayerEditorPanRight:
+        return QStringLiteral("Layer Editor Pan Right");
+    case ShortcutId::LayerEditorPanUp:
+        return QStringLiteral("Layer Editor Pan Up");
+    case ShortcutId::LayerEditorPanDown:
+        return QStringLiteral("Layer Editor Pan Down");
+    case ShortcutId::LayerEditorToggleVisible:
+        return QStringLiteral("Layer Editor Toggle Visibility");
+    case ShortcutId::LayerEditorToggleLock:
+        return QStringLiteral("Layer Editor Toggle Lock");
+    case ShortcutId::LayerEditorToggleSolo:
+        return QStringLiteral("Layer Editor Toggle Solo");
+    case ShortcutId::LayerEditorToggleProportional:
+        return QStringLiteral("Layer Editor Toggle Proportional Editing");
+    case ShortcutId::LayerEditorUndoView:
+        return QStringLiteral("Layer Editor Undo View");
+    case ShortcutId::LayerEditorRedoView:
+        return QStringLiteral("Layer Editor Redo View");
+    case ShortcutId::LayerEditorSurfaceEdit:
+        return QStringLiteral("Layer Editor Surface Edit");
+    case ShortcutId::LayerEditorSurfaceInspect:
+        return QStringLiteral("Layer Editor Surface Inspect");
+    case ShortcutId::LayerEditorSurfaceImpact:
+        return QStringLiteral("Layer Editor Surface Impact");
+    case ShortcutId::LayerEditorDisplayColor:
+        return QStringLiteral("Layer Editor Display Color");
+    case ShortcutId::LayerEditorDisplayAlpha:
+        return QStringLiteral("Layer Editor Display Alpha");
+    case ShortcutId::LayerEditorDisplayMask:
+        return QStringLiteral("Layer Editor Display Mask");
+    case ShortcutId::LayerEditorDisplayWireframe:
+        return QStringLiteral("Layer Editor Display Wireframe");
+    case ShortcutId::LayerEditorModalGrab:
+        return QStringLiteral("Layer Editor Grab");
+    case ShortcutId::LayerEditorModalRotate:
+        return QStringLiteral("Layer Editor Rotate");
+    case ShortcutId::LayerEditorModalScale:
+        return QStringLiteral("Layer Editor Scale");
+    case ShortcutId::LayerEditorModalInset:
+        return QStringLiteral("Layer Editor Inset");
+    case ShortcutId::LayerEditorShapeExtrude:
+        return QStringLiteral("Layer Editor Extrude Shape");
+    case ShortcutId::LayerEditorShapeToggleClosed:
+        return QStringLiteral("Layer Editor Toggle Path Closed");
+    case ShortcutId::LayerEditorShapeSelectAll:
+        return QStringLiteral("Layer Editor Select All Shape Vertices");
     case ShortcutId::Count:
         break;
     }
@@ -896,6 +1012,37 @@ std::array<ShortcutId, static_cast<std::size_t>(ShortcutId::Count)> allShortcutI
         ShortcutId::ExpressionToggleLineNumbers,
         ShortcutId::ExpressionToggleWordWrap,
         ShortcutId::ProjectRevealInExplorer,
+        // Layer Editor IDs, appended in enum order so the ordinal-based row
+        // lookup in the settings table stays aligned.
+        ShortcutId::LayerEditorFitToViewport,
+        ShortcutId::LayerEditorResetView,
+        ShortcutId::LayerEditorZoom100,
+        ShortcutId::LayerEditorZoomIn,
+        ShortcutId::LayerEditorZoomOut,
+        ShortcutId::LayerEditorPanLeft,
+        ShortcutId::LayerEditorPanRight,
+        ShortcutId::LayerEditorPanUp,
+        ShortcutId::LayerEditorPanDown,
+        ShortcutId::LayerEditorToggleVisible,
+        ShortcutId::LayerEditorToggleLock,
+        ShortcutId::LayerEditorToggleSolo,
+        ShortcutId::LayerEditorToggleProportional,
+        ShortcutId::LayerEditorUndoView,
+        ShortcutId::LayerEditorRedoView,
+        ShortcutId::LayerEditorSurfaceEdit,
+        ShortcutId::LayerEditorSurfaceInspect,
+        ShortcutId::LayerEditorSurfaceImpact,
+        ShortcutId::LayerEditorDisplayColor,
+        ShortcutId::LayerEditorDisplayAlpha,
+        ShortcutId::LayerEditorDisplayMask,
+        ShortcutId::LayerEditorDisplayWireframe,
+        ShortcutId::LayerEditorModalGrab,
+        ShortcutId::LayerEditorModalRotate,
+        ShortcutId::LayerEditorModalScale,
+        ShortcutId::LayerEditorModalInset,
+        ShortcutId::LayerEditorShapeExtrude,
+        ShortcutId::LayerEditorShapeToggleClosed,
+        ShortcutId::LayerEditorShapeSelectAll,
     };
 }
 
@@ -1101,6 +1248,41 @@ void ShortcutBindings::resetToDefaults()
     // Keep this unbound by default; R is reserved for the standard rotate
     // operation and already has other context-sensitive assignments.
     defaults_[index(ShortcutId::ProjectRevealInExplorer)] = QKeySequence();
+    // Layer Editor. These reproduce the fixed keys that previously lived in
+    // LayerEditorViewKeyInputController / LayerEditorKeyInputController, so
+    // migrating to these IDs must not change what the panel does by default.
+    // Context is the Layer Solo View, so key overlap with composition-view
+    // bindings is intentional and resolved by widget focus.
+    defaults_[index(ShortcutId::LayerEditorFitToViewport)] = QKeySequence(Qt::Key_F);
+    defaults_[index(ShortcutId::LayerEditorResetView)] = QKeySequence(Qt::Key_R);
+    defaults_[index(ShortcutId::LayerEditorZoom100)] = QKeySequence(Qt::Key_1);
+    defaults_[index(ShortcutId::LayerEditorZoomIn)] = QKeySequence(Qt::Key_Plus);
+    defaults_[index(ShortcutId::LayerEditorZoomOut)] = QKeySequence(Qt::Key_Minus);
+    defaults_[index(ShortcutId::LayerEditorPanLeft)] = QKeySequence(Qt::Key_Left);
+    defaults_[index(ShortcutId::LayerEditorPanRight)] = QKeySequence(Qt::Key_Right);
+    defaults_[index(ShortcutId::LayerEditorPanUp)] = QKeySequence(Qt::Key_Up);
+    defaults_[index(ShortcutId::LayerEditorPanDown)] = QKeySequence(Qt::Key_Down);
+    defaults_[index(ShortcutId::LayerEditorToggleVisible)] = QKeySequence(Qt::ALT | Qt::Key_V);
+    defaults_[index(ShortcutId::LayerEditorToggleLock)] = QKeySequence(Qt::ALT | Qt::Key_L);
+    defaults_[index(ShortcutId::LayerEditorToggleSolo)] = QKeySequence(Qt::ALT | Qt::Key_S);
+    defaults_[index(ShortcutId::LayerEditorToggleProportional)] = QKeySequence(Qt::Key_O);
+    defaults_[index(ShortcutId::LayerEditorUndoView)] = QKeySequence(Qt::CTRL | Qt::Key_Z);
+    defaults_[index(ShortcutId::LayerEditorRedoView)] =
+        QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z, Qt::CTRL | Qt::Key_Y);
+    defaults_[index(ShortcutId::LayerEditorSurfaceEdit)] = QKeySequence(Qt::ALT | Qt::Key_1);
+    defaults_[index(ShortcutId::LayerEditorSurfaceInspect)] = QKeySequence(Qt::ALT | Qt::Key_2);
+    defaults_[index(ShortcutId::LayerEditorSurfaceImpact)] = QKeySequence(Qt::ALT | Qt::Key_3);
+    defaults_[index(ShortcutId::LayerEditorDisplayColor)] = QKeySequence(Qt::ALT | Qt::Key_C);
+    defaults_[index(ShortcutId::LayerEditorDisplayAlpha)] = QKeySequence(Qt::ALT | Qt::Key_A);
+    defaults_[index(ShortcutId::LayerEditorDisplayMask)] = QKeySequence(Qt::ALT | Qt::Key_M);
+    defaults_[index(ShortcutId::LayerEditorDisplayWireframe)] = QKeySequence(Qt::ALT | Qt::Key_W);
+    defaults_[index(ShortcutId::LayerEditorModalGrab)] = QKeySequence(Qt::Key_G);
+    defaults_[index(ShortcutId::LayerEditorModalRotate)] = QKeySequence(Qt::Key_R);
+    defaults_[index(ShortcutId::LayerEditorModalScale)] = QKeySequence(Qt::Key_S);
+    defaults_[index(ShortcutId::LayerEditorModalInset)] = QKeySequence(Qt::Key_I);
+    defaults_[index(ShortcutId::LayerEditorShapeExtrude)] = QKeySequence(Qt::Key_E);
+    defaults_[index(ShortcutId::LayerEditorShapeToggleClosed)] = QKeySequence(Qt::Key_F);
+    defaults_[index(ShortcutId::LayerEditorShapeSelectAll)] = QKeySequence(Qt::Key_A);
 
     overrides_.fill(QKeySequence());
 }

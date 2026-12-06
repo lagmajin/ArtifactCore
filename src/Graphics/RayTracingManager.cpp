@@ -4649,4 +4649,32 @@ std::unique_ptr<IRayTracingManager> createRayTracingManager() {
     return std::make_unique<RayTracingManager>();
 }
 
+// Fallback denoiser used until the NRD backend adapter (D3D12/Vulkan
+// dispatch through Diligent) is compiled in. It never touches the
+// input textures: valid frames report FallbackRawOutput so callers
+// use the raw RT radiance, matching the milestone contract.
+namespace {
+class NullRayTracingDenoiser final : public IRayTracingDenoiser {
+public:
+    bool initialize(IRenderDevice* /*pDevice*/) override { return true; }
+    void destroy() override {}
+    bool isAvailable() const override { return false; }
+    RTDenoiserResult denoise(IDeviceContext* /*pContext*/,
+                             const RTDenoiserFrameInputs& inputs,
+                             const RTDenoiserSettings& /*settings*/) override
+    {
+        if (!inputs.radiance || !inputs.denoisedOut ||
+            inputs.width == 0 || inputs.height == 0) {
+            return RTDenoiserResult::InvalidInputs;
+        }
+        return RTDenoiserResult::FallbackRawOutput;
+    }
+    void resetHistory() override {}
+};
+} // namespace
+
+std::unique_ptr<IRayTracingDenoiser> createRayTracingDenoiser() {
+    return std::make_unique<NullRayTracingDenoiser>();
+}
+
 } // namespace ArtifactCore

@@ -44,6 +44,17 @@ public:
         bool isValid() const noexcept { return !sourceKey.empty() && srv != nullptr; }
     };
 
+    // Runtime-only 2D LUT for a spot light's IES photometric profile. The LUT
+    // is prebuilt by the caller (vertical angle on U, horizontal angle on V,
+    // intensity in R), so Core stays free of the IES parser dependency.
+    struct IesLutTextureInput {
+        std::string sourceKey;
+        Diligent::ITextureView* srv = nullptr;
+        std::uint64_t revision = 0;
+
+        bool isValid() const noexcept { return !sourceKey.empty() && srv != nullptr; }
+    };
+
     // GPU ABI for the mesh-shader path. Keep these types free of Qt/Diligent
     // containers so the same layout can be mirrored in HLSL.
     struct MeshletGpu {
@@ -247,6 +258,14 @@ public:
     void setGoboProjectionTexture(std::size_t sceneLightIndex,
                                   const GoboProjectionTextureInput& input);
     void clearGoboProjectionTexture(std::size_t sceneLightIndex);
+    // Binds a prebuilt IES photometric LUT to every packed scene-light slot
+    // whose Light::iesProfilePath() equals sourceKey. Keying by path rather
+    // than slot index keeps the binding valid when the caller re-filters the
+    // scene light array (light linking) and the packed order changes.
+    // The shader multiplies Spot attenuation by the LUT sample, so a light
+    // with no matching LUT keeps its analytic cone falloff unchanged.
+    void setIesLutTexture(const IesLutTextureInput& input);
+    void clearIesLutTexture(const std::string& sourceKey);
     // Set the depth texture and light transform consumed by the material pass.
     // Passing nullptr disables shadow comparison without changing the lights.
     void setShadowMap(ITextureView* shadowMap, const float* lightViewProjection,

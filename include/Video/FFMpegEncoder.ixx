@@ -21,6 +21,13 @@ export namespace ArtifactCore {
         HLG_BT2020,
     };
 
+    // ビット配分の決め方。Crf は従来の固定品質（bitrateKbps を無視）、
+    // Bitrate は bitrateKbps を実際のレート制御に使う。
+    enum class RateControlMode {
+        Crf,
+        Bitrate,
+    };
+
     // FFmpeg エンコーダー設定
     struct FFmpegEncoderSettings {
         int width = 1920;
@@ -29,6 +36,7 @@ export namespace ArtifactCore {
         long long startTimeCodeFrame = 0;
         bool dropFrame = false;
         int bitrateKbps = 8000;
+        RateControlMode rateControlMode = RateControlMode::Crf;
         QString videoCodec = "h264";
         QString container = "mp4";
         // 明示的なピクセルフォーマット（例: yuva420p / yuva444p10le / rgba）。

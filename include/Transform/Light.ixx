@@ -90,6 +90,14 @@ export namespace ArtifactCore
   bool goboInvert() const { return goboInvert_; }
   void setGoboInvert(bool enabled);
 
+  // Optional IES LM-63 photometric profile for Spot lights. Data-only for now:
+  // the path travels with the light contract and is serialized with the layer,
+  // but the shading path does not sample it yet. Parsing lives in
+  // ArtifactCoreLight, which depends on ArtifactCore, so this contract carries
+  // only the path.
+  const std::string& iesProfilePath() const { return iesProfilePath_; }
+  void setIesProfilePath(std::string path);
+
   // --- Shadows (renderer-neutral contract) ---
   // castsShadows selects this light as a shadow-map caster in the app layer.
   // shadowSoftness 0 = hard single tap, >0 = 3x3 PCF blend in the PBR shader
@@ -140,6 +148,7 @@ export namespace ArtifactCore
   float goboIntensity_ = 1.0f;
   float goboRotation_ = 0.0f;
   bool goboInvert_ = false;
+  std::string iesProfilePath_;
   bool castsShadows_ = true;
   float shadowSoftness_ = 0.0f;
   bool enabled_ = true;

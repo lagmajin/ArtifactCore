@@ -24,6 +24,7 @@ module;
 module Artifact.ShaderNode.Core;
 
 import Core.ArtifactString;
+import Container.Debug;
 import Container.NamedVector;
 import Core.ArtifactHashMap;
 
@@ -2564,7 +2565,7 @@ namespace ShaderNode {
                 }
             }
             QJsonObject params;
-            matWriteParams(node.get(), params);
+            matWriteParams(node, params);
             entry[QStringLiteral("params")] = params;
             nodeArray.push_back(entry);
         }
@@ -3089,7 +3090,7 @@ namespace ShaderNode {
             }
             nodeState->second = 2u;
             order.push_back(frame->node);
-            traversal.removeLast();
+            traversal.popBack();
         }
 
         ArtifactCore::NamedVector<std::pair<std::string, const ShaderNodeBase*>>
@@ -5847,7 +5848,8 @@ namespace ShaderNode {
                         block += "        graphPbrWeight = 0.0f;\n";
                     } else if (const auto* emission =
                                    dynamic_cast<const EmissionNode*>(closure.node)) {
-                        const std::string emit = sanitizeShaderId(emission->id);
+                        const std::string emissionId =
+                            sanitizeShaderId(emission->id);
                         block += "        graphBaseColor = float4(0.0f,0.0f,0.0f,1.0f);\n";
                         block += "        graphMetallic = 0.0f;\n";
                         block += "        graphRoughness = 1.0f;\n";
@@ -5858,7 +5860,7 @@ namespace ShaderNode {
                         block += "        graphPbrWeight = 0.0f;\n";
                         block += std::format(
                             "        graphClosureEmission = {0}_closureEmission;\n",
-                            emit);
+                            emissionId);
                     } else {
                         block += "        graphBaseColor = float4(0.8f,0.8f,0.8f,1.0f);\n";
                         block += "        graphMetallic = 0.0f;\n";
@@ -5899,7 +5901,7 @@ namespace ShaderNode {
         }
 
         result.ok = true;
-        if (outputs.size() > 1 && result.error.empty()) {
+        if (outputCount > 1u && result.error.empty()) {
             result.error = "warning: multiple Material Output nodes, using first";
         }
         for (unsigned int index = 0;

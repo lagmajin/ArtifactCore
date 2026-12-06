@@ -2,13 +2,14 @@ module;
 #include <string>
 #include <string_view>
 #include <vector>
-#include <fstream>
-#include <sstream>
 #include <cstring>
 #include <cstdlib>
 #include <cmath>
 #include <algorithm>
 #include <stdexcept>
+#include <QFile>
+#include <QIODevice>
+#include <QString>
 
 module Light.IESProfile;
 
@@ -117,10 +118,17 @@ IESProfile IESParser::parse(std::string_view content) const {
 }
 
 IESProfile IESParser::parseFile(const std::string& filePath) const {
-    std::ifstream f(filePath, std::ios::binary);
-    if (!f) return {};
-    std::stringstream ss; ss << f.rdbuf();
-    return parse(ss.str());
+    // Qt handles the UTF-8 -> UTF-16 conversion the Win32 file APIs need.
+    // std::ifstream with a UTF-8 std::string silently fails on non-ASCII
+    // paths (a Japanese folder name, for example), which would disable the
+    // profile without any diagnostic.
+    QFile file(QString::fromStdString(filePath));
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    const QByteArray bytes = file.readAll();
+    file.close();
+    if (bytes.isEmpty()) return {};
+    return parse(std::string_view(bytes.constData(),
+                                  static_cast<std::size_t>(bytes.size())));
 }
 
 // ─── Sample ───

@@ -128,6 +128,11 @@ void Light::setGoboInvert(bool enabled)
  goboInvert_ = enabled;
 }
 
+void Light::setIesProfilePath(std::string path)
+{
+ iesProfilePath_ = std::move(path);
+}
+
 // --- Shadows ---
 
 void Light::setCastsShadows(bool enabled)

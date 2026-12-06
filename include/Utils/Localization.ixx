@@ -26,6 +26,10 @@ enum class LocaleLanguage {
     Portuguese,          // pt
     Russian,              // ru
     Arabic,              // ar
+    Italian,             // it
+    Dutch,               // nl
+    Polish,              // pl
+    Turkish,             // tr
     Auto                 // システム設定に従う
 };
 
