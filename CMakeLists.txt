@@ -3999,8 +3999,15 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
         set(_artifact_owner_target_dir "ArtifactCoreAI.dir")
     elseif(_artifact_interface_relative MATCHES "^include/Configuration/")
         set(_artifact_owner_target_dir "ArtifactCoreConfiguration.dir")
+    elseif(_artifact_interface_relative MATCHES "^include/Geometry/MeshImporter\\.ixx$")
+        # MeshImporter は ArtifactCoreMeshImport ライブラリへ分離済み
+        # （CORE_MODULES から除外）。依存先も分離先ターゲットの dir を指す。
+        set(_artifact_owner_target_dir "ArtifactCoreMeshImport.dir")
     endif()
-    set_property(SOURCE "${_artifact_impl_file}" PROPERTY OBJECT_DEPENDS
+    # 同一実装ファイルへ複数の参照エントリ（所有モジュール＋import）があるため、
+    # 上書きではなく蓄積する。上書きすると最後のエントリ以外（特に所有
+    # インタフェース）の依存が消え、Ninja で BMI 未生成のままコンパイルされる。
+    set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY OBJECT_DEPENDS
         "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${_artifact_owner_target_dir}/${_artifact_interface_relative}.obj")
     if(_artifact_impl_relative STREQUAL "src/Geometry/Procedural3DGenerators.cpp")
         # The earlier source-specific dependency is replaced by the generic
