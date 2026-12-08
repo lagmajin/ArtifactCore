@@ -2430,6 +2430,8 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
         set(_artifact_dependency_target_dir "ArtifactCoreAudio.dir")
     elseif(_artifact_interface_relative MATCHES "^include/Composition/")
         set(_artifact_dependency_target_dir "ArtifactCoreComposition.dir")
+    elseif(_artifact_interface_relative STREQUAL "include/Event/EventBus.ixx")
+        set(_artifact_dependency_target_dir "ArtifactCore.dir")
     elseif(_artifact_interface_relative MATCHES "^include/Event/")
         set(_artifact_dependency_target_dir "ArtifactCoreEvent.dir")
     elseif(_artifact_interface_relative MATCHES "^include/Media/")
@@ -2456,8 +2458,11 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
         set(_artifact_dependency_target_dir "ArtifactCoreLight.dir")
     elseif(_artifact_interface_relative MATCHES "^include/Plugin/")
         set(_artifact_dependency_target_dir "ArtifactCorePlugin.dir")
-    elseif(_artifact_interface_relative MATCHES "^include/IO/")
+    elseif(_artifact_interface_relative STREQUAL "include/IO/IO.ixx" OR
+           _artifact_interface_relative STREQUAL "include/IO/VectorExport.ixx")
         set(_artifact_dependency_target_dir "ArtifactCoreShape.dir")
+    elseif(_artifact_interface_relative MATCHES "^include/IO/")
+        set(_artifact_dependency_target_dir "ArtifactCore.dir")
     elseif(_artifact_interface_relative MATCHES "^include/Text/")
         set(_artifact_dependency_target_dir "ArtifactCoreText.dir")
     elseif(_artifact_interface_relative STREQUAL "include/Simulation/PyroSimulation.ixx")
@@ -2617,10 +2622,16 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
         # so their owner lists are not available during this early reference
         # pass.  Resolve the established AI/configuration module directories
         # here; the remaining modules belong to the aggregate Core target.
-        if(_artifact_import_provider_relative MATCHES "^include/AI/")
+        if(_artifact_import_provider_relative STREQUAL "src/Audio/QtAudioBackend.cppm")
+            set(_artifact_import_provider_target_dir "ArtifactCoreAudio.dir")
+        elseif(_artifact_import_provider_relative STREQUAL "src/Image/FFmpegEncoder.Helpers.cpp")
+            set(_artifact_import_provider_target_dir "ArtifactCoreVideo.dir")
+        elseif(_artifact_import_provider_relative MATCHES "^include/AI/")
             set(_artifact_import_provider_target_dir "ArtifactCoreAI.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Composition/")
             set(_artifact_import_provider_target_dir "ArtifactCoreComposition.dir")
+        elseif(_artifact_import_provider_relative STREQUAL "include/Event/EventBus.ixx")
+            set(_artifact_import_provider_target_dir "ArtifactCore.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Event/")
             set(_artifact_import_provider_target_dir "ArtifactCoreEvent.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Media/")
@@ -2652,8 +2663,11 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
             set(_artifact_import_provider_target_dir "ArtifactCoreLight.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Plugin/")
             set(_artifact_import_provider_target_dir "ArtifactCorePlugin.dir")
-        elseif(_artifact_import_provider_relative MATCHES "^include/IO/")
+        elseif(_artifact_import_provider_relative STREQUAL "include/IO/IO.ixx" OR
+               _artifact_import_provider_relative STREQUAL "include/IO/VectorExport.ixx")
             set(_artifact_import_provider_target_dir "ArtifactCoreShape.dir")
+        elseif(_artifact_import_provider_relative MATCHES "^include/IO/")
+            set(_artifact_import_provider_target_dir "ArtifactCore.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Shape/")
             set(_artifact_import_provider_target_dir "ArtifactCoreShape.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Text/")
@@ -2724,8 +2738,12 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
             set(_artifact_import_provider_target_dir "ArtifactCoreVST3.dir")
         endif()
 
+        # CMake names MSVC IFC files for module partitions with '-' in place
+        # of the ':' separator used in the import name.
+        string(REPLACE ":" "-" _artifact_import_ifc_module_name
+            "${_artifact_import_module_name}")
         set(_artifact_import_ifc
-            "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${_artifact_import_provider_target_dir}/${_artifact_import_module_name}.ifc")
+            "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${_artifact_import_provider_target_dir}/${_artifact_import_ifc_module_name}.ifc")
         get_source_file_property(_artifact_import_compile_options
             "${_artifact_import_consumer_file}" COMPILE_OPTIONS)
         set(_artifact_import_already_referenced OFF)

@@ -238,6 +238,7 @@ set(ARTIFACTCORE_IMPLEMENTATION_MODULE_REFERENCES
     "src/Image/Cryptomatte/CryptoPixel.cpp|Image.Cryptomatte.Pixel|include/Image/Cryptomatte/CryptoPixel.ixx"
     "src/Image/CvMatPaintEngine.cpp|Image.CvMatPaintEngine|include/Image/CvMatPaintEngine.ixx"
     "src/Image/DeepImageBuffer.cpp|Image.DeepImageBuffer|include/Image/DeepImageBuffer.ixx"
+    "src/Image/EffectCommon.cppm|Image.EffectCommon|include/Image/EffectCommon.ixx"
     "src/Image/FFmpegAudioEncoder.cpp|Media.Encoder.FFmpegAudioEncoder|include/Video/FFmpegAudioEncoder.ixx"
     "src/Image/FFmpegEncoder.cpp|Encoder.FFmpegEncoder|include/Video/FFMpegEncoder.ixx"
     "src/Image/GpuImageUpload.cpp|Image.GpuImageUpload|include/Image/GpuImageUpload.ixx"
@@ -478,6 +479,7 @@ set(ARTIFACTCORE_IMPLEMENTATION_MODULE_REFERENCES
 # disabled below. Keep these explicit so MSVC receives both the BMI reference
 # and the producing interface-object dependency.
 set(ARTIFACTCORE_IMPLEMENTATION_IMPORTED_MODULE_REFERENCES
+    "src/Image/EffectCommon.cppm|Image.ImageF32x4_RGBA|include/Image/ImageF32x4_RGBA.ixx"
     "src/IO/VectorExport.cpp|Shape.Layer|include/Shape/ShapeLayer.ixx"
     "src/IO/VectorExport.cpp|Shape.Path|include/Shape/ShapePath.ixx"
     "src/IO/VectorExport.cpp|Shape.Types|include/Shape/ShapeTypes.ixx"
