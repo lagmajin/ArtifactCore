@@ -17,6 +17,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/pixdesc.h>
 #include <libavutil/error.h>
 #include <libavutil/opt.h>
 #include <libavutil/dict.h>
@@ -61,6 +62,7 @@ static AVPixelFormat pixelFormatFromName(const QString& name)
 {
     const QString value = name.trimmed().toLower();
     if (value == QStringLiteral("yuv420p")) return AV_PIX_FMT_YUV420P;
+    if (value == QStringLiteral("yuv420p10le")) return AV_PIX_FMT_YUV420P10LE;
     if (value == QStringLiteral("yuva420p")) return AV_PIX_FMT_YUVA420P;
     if (value == QStringLiteral("yuv422p10le")) return AV_PIX_FMT_YUV422P10;
     if (value == QStringLiteral("yuva444p10le")) return AV_PIX_FMT_YUVA444P10LE;
@@ -206,7 +208,8 @@ public:
         }
 
         // HDR 対応ピクセルフォーマットと色空間の決定
-        const bool isHdr = (settings.hdrColorSpace != HDRColorSpace::SDR_BT709);
+        const bool isHdr = settings.hdrColorSpace == HDRColorSpace::HDR10_PQ ||
+                           settings.hdrColorSpace == HDRColorSpace::HLG_BT2020;
 
         codecCtx_->codec_id = codecId;
         codecCtx_->codec_type = AVMEDIA_TYPE_VIDEO;
@@ -391,6 +394,12 @@ public:
             codecCtx_->colorspace = AVCOL_SPC_BT2020_NCL;
             codecCtx_->color_range = AVCOL_RANGE_MPEG;
             break;
+        case HDRColorSpace::SDR_SRGB:
+            codecCtx_->color_range = AVCOL_RANGE_JPEG;
+            codecCtx_->color_primaries = AVCOL_PRI_BT709;
+            codecCtx_->color_trc = AVCOL_TRC_IEC61966_2_1;
+            codecCtx_->colorspace = AVCOL_SPC_RGB;
+            break;
         case HDRColorSpace::SDR_BT709:
         default:
             codecCtx_->color_range = AVCOL_RANGE_MPEG;
@@ -398,6 +407,9 @@ public:
             codecCtx_->color_trc = AVCOL_TRC_BT709;
             codecCtx_->colorspace = AVCOL_SPC_BT709;
             break;
+        }
+        if (codecCtx_->pix_fmt == AV_PIX_FMT_YUVJ420P) {
+            codecCtx_->color_range = AVCOL_RANGE_JPEG;
         }
 
         if (const int ret = avcodec_open2(codecCtx_, codec, nullptr); ret < 0) {
@@ -427,12 +439,8 @@ public:
                     static_cast<long long>(std::numeric_limits<int>::max()))),
                 settings.fps);
             startTimeCode.setDropFrame(settings.dropFrame);
-            QString timecode = startTimeCode.toString();
-            if (settings.dropFrame) {
-                timecode[8] = QChar(';');
-            }
             av_dict_set(&fmtCtx_->metadata, "timecode",
-                        timecode.toUtf8().constData(), 0);
+                        startTimeCode.toString().toUtf8().constData(), 0);
         }
 
         // ヘッダー書き込み
@@ -463,6 +471,10 @@ public:
         frame_->format = dstPixFmt;
         frame_->width = width_;
         frame_->height = height_;
+        frame_->color_range = codecCtx_->color_range;
+        frame_->colorspace = codecCtx_->colorspace;
+        frame_->color_primaries = codecCtx_->color_primaries;
+        frame_->color_trc = codecCtx_->color_trc;
 
         const int ret = av_frame_get_buffer(frame_, 32);
         if (ret < 0) {
@@ -624,7 +636,8 @@ public:
         }
 
         // HDR対応: ノミナルピーク値を使って8/16-bit RGBA stagingへ変換
-        const bool isHdr = (settings_.hdrColorSpace != HDRColorSpace::SDR_BT709);
+        const bool isHdr = settings_.hdrColorSpace == HDRColorSpace::HDR10_PQ ||
+                           settings_.hdrColorSpace == HDRColorSpace::HLG_BT2020;
         const float peak = isHdr ? static_cast<float>(settings_.hdrNominalPeak / 100.0) : 1.0f;
 
         if (codecCtx_->pix_fmt == AV_PIX_FMT_YUV420P10LE) {
@@ -667,6 +680,10 @@ public:
         if (!swsCtx_) {
             av_frame_free(&rgbaFrame);
             lastError_ = "Failed to create RGBA conversion context";
+            return false;
+        }
+        if (!configureVideoSwsColorimetry(rgbaInputFormat)) {
+            av_frame_free(&rgbaFrame);
             return false;
         }
         const uint8_t* srcDataPtr[1] = {rgbaFrame->data[0]};
@@ -751,6 +768,9 @@ public:
             SWS_BILINEAR, nullptr, nullptr, nullptr);
         if (!swsCtx_) {
             lastError_ = "Failed to create RGBA image conversion context";
+            return false;
+        }
+        if (!configureVideoSwsColorimetry(AV_PIX_FMT_RGBA)) {
             return false;
         }
         const uint8_t* srcDataPtr[1] = { rgba.constBits() };
@@ -1097,6 +1117,9 @@ public:
         codecCtx_ = nullptr;
         stream_ = nullptr;
         swsCtx_ = nullptr;
+        configuredColorSwsContext_ = nullptr;
+        configuredColorSourceFormat_ = AV_PIX_FMT_NONE;
+        configuredColorDestinationFormat_ = AV_PIX_FMT_NONE;
         frame_ = nullptr;
         packet_ = nullptr;
         isOpen_ = false;
@@ -1116,12 +1139,73 @@ public:
     }
 
 private:
+    bool configureVideoSwsColorimetry(const AVPixelFormat sourceFormat)
+    {
+        if (!codecCtx_ || !swsCtx_) {
+            lastError_ = QStringLiteral("Video color conversion is not initialized");
+            return false;
+        }
+
+        if (configuredColorSwsContext_ == swsCtx_ &&
+            configuredColorSourceFormat_ == sourceFormat &&
+            configuredColorDestinationFormat_ == codecCtx_->pix_fmt) {
+            return true;
+        }
+
+        const AVPixFmtDescriptor* destinationDescriptor =
+            av_pix_fmt_desc_get(codecCtx_->pix_fmt);
+        if (!destinationDescriptor) {
+            lastError_ = QStringLiteral("Video encoder pixel format is unknown");
+            return false;
+        }
+        if (destinationDescriptor->flags &
+            (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)) {
+            configuredColorSwsContext_ = swsCtx_;
+            configuredColorSourceFormat_ = sourceFormat;
+            configuredColorDestinationFormat_ = codecCtx_->pix_fmt;
+            return true;
+        }
+
+        const bool bt2020Output =
+            settings_.hdrColorSpace == HDRColorSpace::HDR10_PQ ||
+            settings_.hdrColorSpace == HDRColorSpace::HLG_BT2020;
+        const int matrix = bt2020Output ? SWS_CS_BT2020 : SWS_CS_ITU709;
+        const int* coefficients = sws_getCoefficients(matrix);
+        if (!coefficients) {
+            lastError_ = QStringLiteral("Video encoder color matrix is unavailable");
+            return false;
+        }
+
+        const bool fullRangeOutput =
+            codecCtx_->color_range == AVCOL_RANGE_JPEG ||
+            codecCtx_->pix_fmt == AV_PIX_FMT_YUVJ420P;
+        const int result = sws_setColorspaceDetails(
+            swsCtx_, coefficients, 1, coefficients,
+            fullRangeOutput ? 1 : 0, 0, 1 << 16, 1 << 16);
+        if (result < 0) {
+            lastError_ = QStringLiteral(
+                "Failed to configure %1 RGB-to-YUV color conversion (%2)")
+                    .arg(bt2020Output ? QStringLiteral("BT.2020")
+                                      : QStringLiteral("BT.709"))
+                    .arg(result);
+            return false;
+        }
+
+        configuredColorSwsContext_ = swsCtx_;
+        configuredColorSourceFormat_ = sourceFormat;
+        configuredColorDestinationFormat_ = codecCtx_->pix_fmt;
+        return true;
+    }
+
     AVFormatContext* fmtCtx_ = nullptr;
     AVStream* stream_ = nullptr;
     AVCodecContext* codecCtx_ = nullptr;
     AVFrame* frame_ = nullptr;
     AVPacket* packet_ = nullptr;
     SwsContext* swsCtx_ = nullptr;
+    SwsContext* configuredColorSwsContext_ = nullptr;
+    AVPixelFormat configuredColorSourceFormat_ = AV_PIX_FMT_NONE;
+    AVPixelFormat configuredColorDestinationFormat_ = AV_PIX_FMT_NONE;
 
     int width_ = 0;
     int height_ = 0;

@@ -19,6 +19,7 @@ export namespace ArtifactCore {
         SDR_BT709,
         HDR10_PQ,
         HLG_BT2020,
+        SDR_SRGB,
     };
 
     // ビット配分の決め方。Crf は従来の固定品質（bitrateKbps を無視）、
