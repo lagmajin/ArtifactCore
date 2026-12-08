@@ -4,6 +4,7 @@ module;
 #include <limits>
 #include <cstddef>
 #include <cstring>
+#include <cmath>
 #include <memory>
 #include <vector>
 #include <QString>
@@ -26,6 +27,9 @@ extern "C" {
 }
 module Encoder.FFmpegEncoder;
 import Image.ImageF32x4_RGBA;
+import Graphics.SurfaceColorContract;
+import Color.TransferFunction;
+import Color.GamutConversion;
 import Time.Code;
 
 namespace {
@@ -649,6 +653,109 @@ public:
         const bool isHdr = settings_.hdrColorSpace == HDRColorSpace::HDR10_PQ ||
                            settings_.hdrColorSpace == HDRColorSpace::HLG_BT2020;
         const float peak = isHdr ? static_cast<float>(settings_.hdrNominalPeak / 100.0) : 1.0f;
+        if (isHdr && (!std::isfinite(peak) || peak <= 0.0f)) {
+            lastError_ = "HDR nominal peak must be a finite positive value";
+            return false;
+        }
+        const auto sourceColor = image.colorDescriptor();
+        const bool sdrOutput =
+            settings_.hdrColorSpace == HDRColorSpace::SDR_BT709 ||
+            settings_.hdrColorSpace == HDRColorSpace::SDR_SRGB;
+        const bool convertTaggedSdrInput = sourceColor.transferKnown && sdrOutput;
+        ArtifactCore::TransferFunction outputTransfer =
+            settings_.hdrColorSpace == HDRColorSpace::SDR_SRGB
+                ? ArtifactCore::TransferFunction::sRGB
+                : ArtifactCore::TransferFunction::Rec709;
+        ArtifactCore::Matrix3x3 primariesTransform =
+            ArtifactCore::ColorGamutConversion::identity();
+        if (convertTaggedSdrInput) {
+            if (sourceColor.range == ArtifactCore::SurfaceColorRange::Data) {
+                lastError_ = "Data-valued image cannot be encoded as video color";
+                return false;
+            }
+            if (sourceColor.transfer == ArtifactCore::TransferFunction::Rec2084_PQ ||
+                sourceColor.transfer == ArtifactCore::TransferFunction::HLG) {
+                lastError_ =
+                    "HDR input requires an explicit SDR tone map before encoding";
+                return false;
+            }
+
+            ArtifactCore::Gamut sourceGamut = ArtifactCore::Gamut::Rec709;
+            switch (sourceColor.primaries) {
+            case ArtifactCore::SurfaceColorPrimaries::SRGB_Rec709_D65:
+                sourceGamut = ArtifactCore::Gamut::Rec709;
+                break;
+            case ArtifactCore::SurfaceColorPrimaries::DisplayP3_D65:
+                sourceGamut = ArtifactCore::Gamut::DisplayP3;
+                break;
+            case ArtifactCore::SurfaceColorPrimaries::Rec2020_D65:
+                sourceGamut = ArtifactCore::Gamut::Rec2020;
+                break;
+            case ArtifactCore::SurfaceColorPrimaries::ACES_AP0:
+                sourceGamut = ArtifactCore::Gamut::ACES_AP0;
+                break;
+            case ArtifactCore::SurfaceColorPrimaries::ACES_AP1:
+                sourceGamut = ArtifactCore::Gamut::ACES_AP1;
+                break;
+            case ArtifactCore::SurfaceColorPrimaries::Unknown:
+            default:
+                lastError_ = "Tagged video input requires known color primaries";
+                return false;
+            }
+            primariesTransform = ArtifactCore::ColorGamutConversion::getConversionMatrix(
+                sourceGamut, ArtifactCore::Gamut::Rec709);
+        }
+        const bool sourcePremultiplied =
+            sourceColor.alphaMode == ArtifactCore::SurfaceAlphaMode::Premultiplied;
+        const bool sourceOpaque =
+            sourceColor.alphaMode == ArtifactCore::SurfaceAlphaMode::Opaque;
+        constexpr float alphaEpsilon = 1.0e-6f;
+        // FFmpeg's RGB staging frame uses straight alpha and output-encoded
+        // RGB. Convert tagged SDR input before swscale performs RGB-to-YUV.
+        const auto convertTaggedPixel = [&](const std::size_t offset,
+                                            float& red, float& green,
+                                            float& blue, float& alpha) {
+            red = std::isfinite(srcData[offset + 2])
+                ? srcData[offset + 2] : 0.0f;
+            green = std::isfinite(srcData[offset + 1])
+                ? srcData[offset + 1] : 0.0f;
+            blue = std::isfinite(srcData[offset])
+                ? srcData[offset] : 0.0f;
+            alpha = sourceOpaque
+                ? 1.0f
+                : std::clamp(std::isfinite(srcData[offset + 3])
+                                 ? srcData[offset + 3] : 0.0f,
+                             0.0f, 1.0f);
+            if (sourcePremultiplied) {
+                if (alpha > alphaEpsilon) {
+                    red /= alpha;
+                    green /= alpha;
+                    blue /= alpha;
+                } else {
+                    red = green = blue = 0.0f;
+                }
+            }
+            if (alpha <= alphaEpsilon) {
+                red = green = blue = 0.0f;
+            }
+            red = ArtifactCore::ColorTransferFunction::decode(
+                red, sourceColor.transfer);
+            green = ArtifactCore::ColorTransferFunction::decode(
+                green, sourceColor.transfer);
+            blue = ArtifactCore::ColorTransferFunction::decode(
+                blue, sourceColor.transfer);
+            float outputRed = 0.0f;
+            float outputGreen = 0.0f;
+            float outputBlue = 0.0f;
+            ArtifactCore::multiply(primariesTransform, red, green, blue,
+                                   outputRed, outputGreen, outputBlue);
+            red = ArtifactCore::ColorTransferFunction::encode(
+                outputRed, outputTransfer);
+            green = ArtifactCore::ColorTransferFunction::encode(
+                outputGreen, outputTransfer);
+            blue = ArtifactCore::ColorTransferFunction::encode(
+                outputBlue, outputTransfer);
+        };
 
         if (codecCtx_->pix_fmt == AV_PIX_FMT_YUV420P10LE) {
             // RGBA64LE staging is converted by libswscale to the codec's 10-bit format.
@@ -657,10 +764,21 @@ public:
                     static_cast<std::ptrdiff_t>(y) * rgbaFrame->linesize[0]);
                 for (int x = 0; x < w; ++x) {
                     const std::size_t offset = (static_cast<std::size_t>(y) * w + x) * 4u;
-                    dst16[x * 4 + 0] = static_cast<uint16_t>(std::clamp((srcData[offset + 2] / peak) * 65535.0f, 0.0f, 65535.0f));
-                    dst16[x * 4 + 1] = static_cast<uint16_t>(std::clamp((srcData[offset + 1] / peak) * 65535.0f, 0.0f, 65535.0f));
-                    dst16[x * 4 + 2] = static_cast<uint16_t>(std::clamp((srcData[offset + 0] / peak) * 65535.0f, 0.0f, 65535.0f));
-                    dst16[x * 4 + 3] = static_cast<uint16_t>(std::clamp(srcData[offset + 3] * 65535.0f, 0.0f, 65535.0f));
+                    float red = srcData[offset + 2] / peak;
+                    float green = srcData[offset + 1] / peak;
+                    float blue = srcData[offset] / peak;
+                    float alpha = srcData[offset + 3];
+                    if (convertTaggedSdrInput) {
+                        convertTaggedPixel(offset, red, green, blue, alpha);
+                    }
+                    dst16[x * 4 + 0] = static_cast<uint16_t>(
+                        std::clamp(red, 0.0f, 1.0f) * 65535.0f + 0.5f);
+                    dst16[x * 4 + 1] = static_cast<uint16_t>(
+                        std::clamp(green, 0.0f, 1.0f) * 65535.0f + 0.5f);
+                    dst16[x * 4 + 2] = static_cast<uint16_t>(
+                        std::clamp(blue, 0.0f, 1.0f) * 65535.0f + 0.5f);
+                    dst16[x * 4 + 3] = static_cast<uint16_t>(
+                        std::clamp(alpha, 0.0f, 1.0f) * 65535.0f + 0.5f);
                 }
             }
         } else {
@@ -670,10 +788,21 @@ public:
                     static_cast<std::ptrdiff_t>(y) * rgbaFrame->linesize[0];
                 for (int x = 0; x < w; ++x) {
                     const std::size_t offset = (static_cast<std::size_t>(y) * w + x) * 4u;
-                    dstRow[x * 4 + 0] = static_cast<uint8_t>(std::clamp((srcData[offset + 2] / peak) * 255.0f, 0.0f, 255.0f));
-                    dstRow[x * 4 + 1] = static_cast<uint8_t>(std::clamp((srcData[offset + 1] / peak) * 255.0f, 0.0f, 255.0f));
-                    dstRow[x * 4 + 2] = static_cast<uint8_t>(std::clamp((srcData[offset + 0] / peak) * 255.0f, 0.0f, 255.0f));
-                    dstRow[x * 4 + 3] = static_cast<uint8_t>(std::clamp(srcData[offset + 3] * 255.0f, 0.0f, 255.0f));
+                    float red = srcData[offset + 2] / peak;
+                    float green = srcData[offset + 1] / peak;
+                    float blue = srcData[offset] / peak;
+                    float alpha = srcData[offset + 3];
+                    if (convertTaggedSdrInput) {
+                        convertTaggedPixel(offset, red, green, blue, alpha);
+                    }
+                    dstRow[x * 4 + 0] = static_cast<uint8_t>(
+                        std::clamp(red, 0.0f, 1.0f) * 255.0f + 0.5f);
+                    dstRow[x * 4 + 1] = static_cast<uint8_t>(
+                        std::clamp(green, 0.0f, 1.0f) * 255.0f + 0.5f);
+                    dstRow[x * 4 + 2] = static_cast<uint8_t>(
+                        std::clamp(blue, 0.0f, 1.0f) * 255.0f + 0.5f);
+                    dstRow[x * 4 + 3] = static_cast<uint8_t>(
+                        std::clamp(alpha, 0.0f, 1.0f) * 255.0f + 0.5f);
                 }
             }
         }
