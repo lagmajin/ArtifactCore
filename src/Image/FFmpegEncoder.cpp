@@ -611,26 +611,36 @@ public:
             return false;
         }
 
-        AVFrame* rgbaFrame = av_frame_alloc();
-        if (!rgbaFrame) {
-            lastError_ = "Failed to allocate temporary RGBA frame";
-            return false;
-        }
         const AVPixelFormat rgbaInputFormat =
             codecCtx_->pix_fmt == AV_PIX_FMT_YUV420P10LE
                 ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA;
-        rgbaFrame->format = rgbaInputFormat;
-        rgbaFrame->width = w;
-        rgbaFrame->height = h;
+        // sws_scale consumes this CPU input synchronously and the frame is not
+        // submitted to libavcodec, so one bounded staging frame can be reused
+        // for the lifetime of this encoder instead of allocating it per frame.
+        if (!rgbaInputFrame_) {
+            rgbaInputFrame_ = av_frame_alloc();
+            if (!rgbaInputFrame_) {
+                lastError_ = "Failed to allocate temporary RGBA frame";
+                return false;
+            }
+            rgbaInputFrame_->format = rgbaInputFormat;
+            rgbaInputFrame_->width = w;
+            rgbaInputFrame_->height = h;
 
-        if (av_frame_get_buffer(rgbaFrame, 32) < 0) {
-            av_frame_free(&rgbaFrame);
-            lastError_ = "Failed to allocate RGBA frame buffer";
-            return false;
+            if (av_frame_get_buffer(rgbaInputFrame_, 32) < 0) {
+                av_frame_free(&rgbaInputFrame_);
+                lastError_ = "Failed to allocate RGBA frame buffer";
+                return false;
+            }
         }
 
+        AVFrame* rgbaFrame = rgbaInputFrame_;
+        if (rgbaFrame->format != rgbaInputFormat || rgbaFrame->width != w ||
+            rgbaFrame->height != h) {
+            lastError_ = "RGBA staging frame does not match the open encoder format";
+            return false;
+        }
         if (av_frame_make_writable(rgbaFrame) < 0) {
-            av_frame_free(&rgbaFrame);
             lastError_ = "Failed to make RGBA frame writable";
             return false;
         }
@@ -669,7 +679,6 @@ public:
         }
 
         if (av_frame_make_writable(frame_) < 0) {
-            av_frame_free(&rgbaFrame);
             lastError_ = "Failed to make frame writable";
             return false;
         }
@@ -678,19 +687,15 @@ public:
             swsCtx_, w, h, rgbaInputFormat, w, h, codecCtx_->pix_fmt,
             SWS_BILINEAR, nullptr, nullptr, nullptr);
         if (!swsCtx_) {
-            av_frame_free(&rgbaFrame);
             lastError_ = "Failed to create RGBA conversion context";
             return false;
         }
         if (!configureVideoSwsColorimetry(rgbaInputFormat)) {
-            av_frame_free(&rgbaFrame);
             return false;
         }
         const uint8_t* srcDataPtr[1] = {rgbaFrame->data[0]};
         const int srcLinesize[1] = {rgbaFrame->linesize[0]};
         sws_scale(swsCtx_, srcDataPtr, srcLinesize, 0, h, frame_->data, frame_->linesize);
-
-        av_frame_free(&rgbaFrame);
 
         frame_->pts = frameIndex_++;
 
@@ -1096,6 +1101,9 @@ public:
         if (frame_) {
             av_frame_free(&frame_);
         }
+        if (rgbaInputFrame_) {
+            av_frame_free(&rgbaInputFrame_);
+        }
         if (swsCtx_) {
             sws_freeContext(swsCtx_);
         }
@@ -1201,6 +1209,7 @@ private:
     AVStream* stream_ = nullptr;
     AVCodecContext* codecCtx_ = nullptr;
     AVFrame* frame_ = nullptr;
+    AVFrame* rgbaInputFrame_ = nullptr;
     AVPacket* packet_ = nullptr;
     SwsContext* swsCtx_ = nullptr;
     SwsContext* configuredColorSwsContext_ = nullptr;
