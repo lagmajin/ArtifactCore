@@ -94,6 +94,28 @@ export namespace ArtifactCore {
             return b2Body_IsValid(bodyId) ? b2Body_GetMass(bodyId) : 0.0f;
         }
 
+        void setMassAndInertia(float mass, float inertiaScale = 1.0f) {
+            if (!b2Body_IsValid(bodyId) ||
+                b2Body_GetType(bodyId) != b2_dynamicBody ||
+                !std::isfinite(mass) || !std::isfinite(inertiaScale)) {
+                return;
+            }
+            b2MassData massData = b2Body_GetMassData(bodyId);
+            if (!std::isfinite(massData.mass) || massData.mass <= 0.0f ||
+                !std::isfinite(massData.rotationalInertia)) {
+                return;
+            }
+            const float targetMass = std::clamp(mass, 0.001f, 1000000.0f);
+            const float safeInertiaScale =
+                std::clamp(inertiaScale, 0.01f, 10.0f);
+            massData.rotationalInertia = std::max(
+                0.000001f,
+                massData.rotationalInertia * (targetMass / massData.mass) *
+                    safeInertiaScale);
+            massData.mass = targetMass;
+            b2Body_SetMassData(bodyId, massData);
+        }
+
         void setType(Type type) {
             if (!b2Body_IsValid(bodyId)) return;
             const b2BodyType nativeType = type == Type::Static ? b2_staticBody :
