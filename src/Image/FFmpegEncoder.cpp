@@ -667,7 +667,7 @@ public:
                 ? ArtifactCore::TransferFunction::sRGB
                 : ArtifactCore::TransferFunction::Rec709;
         ArtifactCore::Matrix3x3 primariesTransform =
-            ArtifactCore::ColorGamutConversion::identity();
+            ArtifactCore::identity();
         if (convertTaggedSdrInput) {
             if (sourceColor.range == ArtifactCore::SurfaceColorRange::Data) {
                 lastError_ = "Data-valued image cannot be encoded as video color";
