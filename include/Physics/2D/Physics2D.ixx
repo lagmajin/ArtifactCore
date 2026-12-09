@@ -288,6 +288,7 @@ export namespace ArtifactCore {
         QVector2D linearVelocity;
         float angularVelocity = 0.0f;
         RigidBody2D::Type type = RigidBody2D::Type::Static;
+        bool awake = true;
     };
 
     struct Physics2DSnapshot {

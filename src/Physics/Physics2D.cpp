@@ -162,6 +162,9 @@ namespace ArtifactCore {
             saved.linearVelocity = body->linearVelocity();
             saved.angularVelocity = body->angularVelocity();
             saved.type = body->type();
+            saved.awake = saved.type == RigidBody2D::Type::Static ||
+                          (b2Body_IsValid(body->bodyId) &&
+                           b2Body_IsAwake(body->bodyId));
             state.bodies.push_back(std::move(saved));
         }
         return state;
@@ -195,7 +198,16 @@ namespace ArtifactCore {
             body->setTransform(saved.position, saved.angle);
             body->setLinearVelocity(saved.linearVelocity);
             body->setAngularVelocity(saved.angularVelocity);
-            body->setAwake(true);
+        }
+
+        // Apply sleep state after every body's transforms and velocities are
+        // restored. Updating another body in the same Box2D island can wake a
+        // body that was already put to sleep earlier in the loop.
+        bodyIndex = 0;
+        for (const auto& body : impl_->bodies) {
+            const auto& saved = state.bodies[bodyIndex++];
+            if (saved.type == RigidBody2D::Type::Static) continue;
+            body->setAwake(saved.awake);
         }
         impl_->contactEvents.clear();
         return true;

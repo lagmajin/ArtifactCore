@@ -4712,6 +4712,20 @@ FetchContent_Declare(
     SOURCE_SUBDIR Build
 )
 FetchContent_MakeAvailable(JoltPhysics)
+# Clang 24's experimental lifetime analyzer reports suggestion diagnostics
+# throughout the pinned Jolt 5.7.0 headers, promoted to errors by Jolt's
+# warning policy. Keep the exception local to this third-party target; retain
+# lifetime-safety use-after-free as a warning so the diagnostic remains visible.
+if(ARTIFACT_COMPILER_CLANG_CL)
+    target_compile_options(Jolt PRIVATE
+        -Wno-lifetime-safety-intra-tu-suggestions
+        -Wno-lifetime-safety-cross-tu-constructor-suggestions
+        -Wno-lifetime-safety-cross-tu-suggestions
+        -Wno-lifetime-safety-invalidation
+        -Wno-experimental-lifetime-safety-field-origin-escape
+        -Wno-error=lifetime-safety-use-after-free
+    )
+endif()
 target_link_libraries(ArtifactCore PUBLIC Jolt)
 
 # ggml-vulkan shader generation needs a real glslc executable.
@@ -5003,6 +5017,11 @@ target_compile_options(ArtifactCoreMeshImport PRIVATE
 # Keep OpenUSD generated-header ordering on the importer target.
 if(TARGET usd AND TARGET usdGeom AND TARGET usdShade)
     target_link_libraries(ArtifactCoreMeshImport PRIVATE usd usdGeom usdShade)
+    # UsdUtilsCreateNewUsdzPackage assembles a .usdz from the stage's
+    # dependencies; SdfLayer::Export cannot write that format.
+    if(TARGET usdUtils)
+        target_link_libraries(ArtifactCoreMeshImport PRIVATE usdUtils)
+    endif()
     target_include_directories(ArtifactCoreMeshImport PRIVATE
         "$<TARGET_PROPERTY:usd,INCLUDE_DIRECTORIES>"
         "${CMAKE_BINARY_DIR}/libs/openusd/include"

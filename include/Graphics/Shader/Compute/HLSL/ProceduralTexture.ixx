@@ -71,19 +71,30 @@ float Lerp(float a, float b, float t)
     return a + (b - a) * t;
 }
 
+bool Seamless()
+{
+    return (g_Head1.z & 64u) == 0u;
+}
+
+int WrapIndex(int value, int period)
+{
+    return Seamless() ? ((value % period + period) % period) : value;
+}
+
+float EvolutionAngle(float rotation, float evolution)
+{
+    return (evolution != 0.0f) ? (rotation + evolution * 6.28318530718f) : rotation;
+}
+
 float ValueNoise(float2 p, int2 period, uint seed)
 {
     int2 i = int2(floor(p));
     float2 f = frac(p);
 
-    int2 p00 = int2((i.x % period.x + period.x) % period.x,
-                    (i.y % period.y + period.y) % period.y);
-    int2 p10 = int2(((i.x + 1) % period.x + period.x) % period.x,
-                    (i.y % period.y + period.y) % period.y);
-    int2 p01 = int2((i.x % period.x + period.x) % period.x,
-                    ((i.y + 1) % period.y + period.y) % period.y);
-    int2 p11 = int2(((i.x + 1) % period.x + period.x) % period.x,
-                    ((i.y + 1) % period.y + period.y) % period.y);
+    int2 p00 = int2(WrapIndex(i.x, period.x), WrapIndex(i.y, period.y));
+    int2 p10 = int2(WrapIndex(i.x + 1, period.x), WrapIndex(i.y, period.y));
+    int2 p01 = int2(WrapIndex(i.x, period.x), WrapIndex(i.y + 1, period.y));
+    int2 p11 = int2(WrapIndex(i.x + 1, period.x), WrapIndex(i.y + 1, period.y));
 
     float v00 = Hash01(Hash2(uint2(p00), seed));
     float v10 = Hash01(Hash2(uint2(p10), seed));
@@ -97,23 +108,21 @@ float ValueNoise(float2 p, int2 period, uint seed)
 
 float PerlinNoise(float2 p, int2 period, uint seed, float rotation)
 {
+    bool evolved = (g_Warp2.y != 0.0f);
+    float angle = EvolutionAngle(rotation, evolved ? g_Warp2.y : 0.0f);
     int2 i = int2(floor(p));
     float2 f = frac(p);
     float2 u = float2(Fade(f.x), Fade(f.y));
 
-    int2 p00 = int2((i.x % period.x + period.x) % period.x,
-                    (i.y % period.y + period.y) % period.y);
-    int2 p10 = int2(((i.x + 1) % period.x + period.x) % period.x,
-                    (i.y % period.y + period.y) % period.y);
-    int2 p01 = int2((i.x % period.x + period.x) % period.x,
-                    ((i.y + 1) % period.y + period.y) % period.y);
-    int2 p11 = int2(((i.x + 1) % period.x + period.x) % period.x,
-                    ((i.y + 1) % period.y + period.y) % period.y);
+    int2 p00 = int2(WrapIndex(i.x, period.x), WrapIndex(i.y, period.y));
+    int2 p10 = int2(WrapIndex(i.x + 1, period.x), WrapIndex(i.y, period.y));
+    int2 p01 = int2(WrapIndex(i.x, period.x), WrapIndex(i.y + 1, period.y));
+    int2 p11 = int2(WrapIndex(i.x + 1, period.x), WrapIndex(i.y + 1, period.y));
 
-    float2 g00 = GradientFromHash(Hash2(uint2(p00), seed), rotation);
-    float2 g10 = GradientFromHash(Hash2(uint2(p10), seed), rotation);
-    float2 g01 = GradientFromHash(Hash2(uint2(p01), seed), rotation);
-    float2 g11 = GradientFromHash(Hash2(uint2(p11), seed), rotation);
+    float2 g00 = GradientFromHash(Hash2(uint2(p00), seed), angle);
+    float2 g10 = GradientFromHash(Hash2(uint2(p10), seed), angle);
+    float2 g01 = GradientFromHash(Hash2(uint2(p01), seed), angle);
+    float2 g11 = GradientFromHash(Hash2(uint2(p11), seed), angle);
 
     float n00 = dot(g00, f - float2(0.0f, 0.0f));
     float n10 = dot(g10, f - float2(1.0f, 0.0f));
@@ -127,6 +136,7 @@ float PerlinNoise(float2 p, int2 period, uint seed, float rotation)
 
 float SimplexNoise(float2 p, int2 period, uint seed, float rotation)
 {
+    float angle = EvolutionAngle(rotation, g_Warp2.y);
     static const float F2 = 0.3660254037844386f;
     static const float G2 = 0.2113248654051871f;
 
@@ -140,16 +150,13 @@ float SimplexNoise(float2 p, int2 period, uint seed, float rotation)
     float2 x1 = x0 - float2(i1) + G2;
     float2 x2 = x0 - 1.0f + 2.0f * G2;
 
-    int2 ii0 = int2((int(i.x) % period.x + period.x) % period.x,
-                    (int(i.y) % period.y + period.y) % period.y);
-    int2 ii1 = int2((int(i.x) + i1.x) % period.x, (int(i.y) + i1.y) % period.y);
-    ii1 = int2((ii1.x + period.x) % period.x, (ii1.y + period.y) % period.y);
-    int2 ii2 = int2((int(i.x) + 1) % period.x, (int(i.y) + 1) % period.y);
-    ii2 = int2((ii2.x + period.x) % period.x, (ii2.y + period.y) % period.y);
+    int2 ii0 = int2(WrapIndex(int(i.x), period.x), WrapIndex(int(i.y), period.y));
+    int2 ii1 = int2(WrapIndex(int(i.x) + i1.x, period.x), WrapIndex(int(i.y) + i1.y, period.y));
+    int2 ii2 = int2(WrapIndex(int(i.x) + 1, period.x), WrapIndex(int(i.y) + 1, period.y));
 
-    float2 g0 = GradientFromHash(Hash2(uint2(ii0), seed), rotation);
-    float2 g1 = GradientFromHash(Hash2(uint2(ii1), seed), rotation);
-    float2 g2 = GradientFromHash(Hash2(uint2(ii2), seed), rotation);
+    float2 g0 = GradientFromHash(Hash2(uint2(ii0), seed), angle);
+    float2 g1 = GradientFromHash(Hash2(uint2(ii1), seed), angle);
+    float2 g2 = GradientFromHash(Hash2(uint2(ii2), seed), angle);
 
     float n0 = 0.0f;
     float n1 = 0.0f;
@@ -168,8 +175,7 @@ float SimplexNoise(float2 p, int2 period, uint seed, float rotation)
 float WhiteNoise(float2 p, int2 period, uint seed)
 {
     int2 i = int2(floor(p));
-    int2 ii = int2((i.x % period.x + period.x) % period.x,
-                   (i.y % period.y + period.y) % period.y);
+    int2 ii = int2(WrapIndex(i.x, period.x), WrapIndex(i.y, period.y));
     return Hash01(Hash2(uint2(ii), seed));
 }
 
@@ -185,12 +191,11 @@ float VoronoiNoise(float2 p, int2 period, uint seed, uint mode, float jitter, fl
         for (int ox = -1; ox <= 1; ++ox)
         {
             int2 cell = base + int2(ox, oy);
-            int2 wrapped = int2((cell.x % period.x + period.x) % period.x,
-                                (cell.y % period.y + period.y) % period.y);
+            int2 wrapped = int2(WrapIndex(cell.x, period.x), WrapIndex(cell.y, period.y));
             uint h = Hash2(uint2(wrapped), seed);
             float2 r = float2(Hash01(HashU32(h ^ 0x68bc21ebu)),
                               Hash01(HashU32(h ^ 0x02e5be93u)));
-            r = Rotate2(r - 0.5f, rotation) * jitter + 0.5f;
+            r = Rotate2(r - 0.5f, EvolutionAngle(rotation, g_Warp2.y)) * jitter + 0.5f;
             float2 feature = float2(cell) + r;
             float d = length(feature - p);
             if (d < best)
@@ -228,7 +233,7 @@ float GradientField(float2 uv, uint mode, float rotation)
         return saturate(1.0f - dist);
     }
 
-    float dir = rotation;
+    float dir = EvolutionAngle(rotation, g_Warp2.y);
     float t = uv.x * cos(dir) + uv.y * sin(dir);
     return 0.5f + 0.5f * sin((t + 0.5f) * 6.28318530718f);
 }
@@ -250,15 +255,9 @@ float ApplyBlend(float a, float b, uint blendMode, float weight)
 
 float ApplyPost(float value)
 {
-    if ((g_Head1.z & 4u) != 0u)
-    {
-        value = clamp(value, g_Post0.z, g_Post0.w);
-    }
-    if ((g_Head1.z & 1u) != 0u)
-    {
-        float denom = max(g_Post0.y - g_Post0.x, 1e-6f);
-        value = saturate((value - g_Post0.x) / denom);
-    }
+    // CPU order: invert -> remap -> clamp -> gamma. Normalize is a
+    // whole-image statistic on CPU (generate() post-pass) and is ignored
+    // here; the noise layer forces the CPU path when normalize is on.
     if ((g_Head1.z & 2u) != 0u)
     {
         value = 1.0f - value;
@@ -268,6 +267,10 @@ float ApplyPost(float value)
         float denom = max(g_Post1.y - g_Post1.x, 1e-6f);
         float t = saturate((value - g_Post1.x) / denom);
         value = lerp(g_Post1.z, g_Post1.w, t);
+    }
+    if ((g_Head1.z & 4u) != 0u)
+    {
+        value = clamp(value, g_Post0.z, g_Post0.w);
     }
     value = pow(saturate(value), max(g_Primary2.x, 1e-6f));
     return saturate(value);
@@ -291,20 +294,35 @@ float SampleGenerator(uint kind, float2 p, int2 period, uint seed, float rotatio
     {
         return GradientField(frac(p / float2((float)period.x, (float)period.y)), gradientMode, rotation);
     }
-    if (kind == 2u)
+    if (kind == 2u || kind == 7u || kind == 8u)
     {
         float sum = 0.0f;
         float amp = 1.0f;
         float norm = 0.0f;
         float2 freq = p;
+        int2 octavePeriod = period;
         for (uint i = 0u; i < max(octaves, 1u); ++i)
         {
-            sum += PerlinNoise(freq, period, seed + i * 31u, rotation) * amp;
+            float octave = PerlinNoise(freq, octavePeriod, seed + i * 31u, rotation);
+            if (kind == 7u)
+            {
+                octave = 1.0f - abs(octave * 2.0f - 1.0f);
+            }
+            else if (kind == 8u)
+            {
+                octave = abs(octave * 2.0f - 1.0f);
+            }
+            sum += octave * amp;
             norm += amp;
             amp *= gain;
             freq *= lacunarity;
+            if (Seamless())
+            {
+                octavePeriod = int2(max(1, (int)round(float(octavePeriod.x) * lacunarity)),
+                                    max(1, (int)round(float(octavePeriod.y) * lacunarity)));
+            }
         }
-        return (norm > 0.0f) ? (sum / norm) : 0.0f;
+        return (norm > 0.0f) ? saturate(sum / norm) : 0.0f;
     }
     if (kind == 1u)
     {
@@ -327,10 +345,10 @@ float SampleAt(float2 uv)
     {
         int2 warpPeriod = int2(max(1, (int)round(abs(g_Warp0.x))), max(1, (int)round(abs(g_Warp0.y))));
         float2 wp = uv * float2(warpPeriod) + g_Warp0.zw;
-        float warpX = SampleGenerator(g_Secondary3.z, wp, warpPeriod, g_Secondary3.x, g_Warp1.x, 1u, g_Warp1.y, g_Warp1.z, g_Secondary2.y, g_Primary2.w, g_Secondary2.z);
-        float warpY = SampleGenerator(g_Secondary3.z, wp + float2(19.13f, 7.91f), warpPeriod, g_Secondary3.x + 31u, g_Warp1.x, 1u, g_Warp1.y, g_Warp1.z, g_Secondary2.y, g_Primary2.w, g_Secondary2.z);
-        warp = float2(warpX, warpY) * g_Primary2.z;
-        p += warp * period;
+        float warpX = SampleGenerator(g_Secondary3.z, wp, warpPeriod, g_Secondary3.w, g_Warp1.x, 1u, g_Warp1.y, g_Warp1.z, g_Secondary2.y, g_Warp2.x, g_Secondary2.z);
+        float warpY = SampleGenerator(g_Secondary3.z, wp + float2(19.13f, 7.91f), warpPeriod, g_Secondary3.w, g_Warp1.x, 1u, g_Warp1.y, g_Warp1.z, g_Secondary2.y, g_Warp2.x, g_Secondary2.z);
+        warp = (float2(warpX, warpY) - 0.5f) * 2.0f * g_Primary2.z;
+        p += warp;
     }
 
     float primary = SampleFinal(g_Head0.z, p, period, g_Secondary3.y, g_Primary1.x, g_Head1.w, g_Primary1.z, g_Primary1.w, g_Head0.w, g_Primary2.w, g_Head1.x);
@@ -340,7 +358,7 @@ float SampleAt(float2 uv)
     {
         int2 secondaryPeriod = int2(max(1, (int)round(abs(g_Secondary0.x))), max(1, (int)round(abs(g_Secondary0.y))));
         float2 sp = uv * float2(secondaryPeriod) + g_Secondary0.zw;
-        float secondary = SampleFinal(g_Secondary2.x, sp, secondaryPeriod, g_Secondary3.x, g_Secondary1.x, g_Secondary2.w, g_Secondary1.z, g_Secondary1.w, g_Secondary2.y, g_Primary2.w, g_Secondary2.z);
+        float secondary = SampleFinal(g_Secondary2.x, sp, secondaryPeriod, g_Secondary3.x, g_Secondary1.x, g_Secondary2.w, g_Secondary1.z, g_Secondary1.w, g_Secondary2.y, g_Warp2.x, g_Secondary2.z);
         secondary *= g_Secondary1.y;
         primary = ApplyBlend(primary, secondary, g_Head1.y, g_Primary2.y);
     }

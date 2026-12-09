@@ -135,23 +135,42 @@ static inline int periodFromScale(float scale)
     return std::max(1, static_cast<int>(std::round(absScale)));
 }
 
+struct LatticePolicy
+{
+    bool seamless = true;
+    bool evolved = false;
+};
+
+// Lattice coordinate resolution shared by every sampler: in seamless mode
+// both axes wrap modulo the (rounded) period; in non-seamless mode the raw
+// lattice index is used so offsets stay continuous and edges do not tile.
+static inline int wrapLatticeIndex(int value, int period, bool seamless)
+{
+    return seamless ? positiveMod(value, period) : value;
+}
+
+static inline float gradientAngle(bool evolved, float rotation, float evolution)
+{
+    return rotation + (evolved ? evolution * kTwoPi : 0.0f);
+}
+
 static inline Float2 gradientFromHash(std::uint32_t h, float rotation)
 {
     const float a = hash01(h) * kTwoPi + rotation;
     return {std::cos(a), std::sin(a)};
 }
 
-static float sampleValueNoise(const Float2& p, int periodX, int periodY, std::uint32_t seed)
+static float sampleValueNoise(const Float2& p, int periodX, int periodY, std::uint32_t seed, const LatticePolicy& policy)
 {
     const int ix = static_cast<int>(std::floor(p.x));
     const int iy = static_cast<int>(std::floor(p.y));
     const float fx = p.x - static_cast<float>(ix);
     const float fy = p.y - static_cast<float>(iy);
 
-    const int x0 = positiveMod(ix, periodX);
-    const int y0 = positiveMod(iy, periodY);
-    const int x1 = positiveMod(ix + 1, periodX);
-    const int y1 = positiveMod(iy + 1, periodY);
+    const int x0 = wrapLatticeIndex(ix, periodX, policy.seamless);
+    const int y0 = wrapLatticeIndex(iy, periodY, policy.seamless);
+    const int x1 = wrapLatticeIndex(ix + 1, periodX, policy.seamless);
+    const int y1 = wrapLatticeIndex(iy + 1, periodY, policy.seamless);
 
     const float v00 = hash01(hash2D(x0, y0, seed));
     const float v10 = hash01(hash2D(x1, y0, seed));
@@ -163,7 +182,7 @@ static float sampleValueNoise(const Float2& p, int periodX, int periodY, std::ui
     return lerp(lerp(v00, v10, u), lerp(v01, v11, u), v);
 }
 
-static float samplePerlinNoise(const Float2& p, int periodX, int periodY, std::uint32_t seed, float rotation)
+static float samplePerlinNoise(const Float2& p, int periodX, int periodY, std::uint32_t seed, float rotation, float evolution, const LatticePolicy& policy)
 {
     const int ix = static_cast<int>(std::floor(p.x));
     const int iy = static_cast<int>(std::floor(p.y));
@@ -172,15 +191,16 @@ static float samplePerlinNoise(const Float2& p, int periodX, int periodY, std::u
     const float u = fade(fx);
     const float v = fade(fy);
 
-    const int x0 = positiveMod(ix, periodX);
-    const int y0 = positiveMod(iy, periodY);
-    const int x1 = positiveMod(ix + 1, periodX);
-    const int y1 = positiveMod(iy + 1, periodY);
+    const int x0 = wrapLatticeIndex(ix, periodX, policy.seamless);
+    const int y0 = wrapLatticeIndex(iy, periodY, policy.seamless);
+    const int x1 = wrapLatticeIndex(ix + 1, periodX, policy.seamless);
+    const int y1 = wrapLatticeIndex(iy + 1, periodY, policy.seamless);
 
-    const Float2 g00 = gradientFromHash(hash2D(x0, y0, seed), rotation);
-    const Float2 g10 = gradientFromHash(hash2D(x1, y0, seed), rotation);
-    const Float2 g01 = gradientFromHash(hash2D(x0, y1, seed), rotation);
-    const Float2 g11 = gradientFromHash(hash2D(x1, y1, seed), rotation);
+    const float angle = gradientAngle(policy.evolved, rotation, evolution);
+    const Float2 g00 = gradientFromHash(hash2D(x0, y0, seed), angle);
+    const Float2 g10 = gradientFromHash(hash2D(x1, y0, seed), angle);
+    const Float2 g01 = gradientFromHash(hash2D(x0, y1, seed), angle);
+    const Float2 g11 = gradientFromHash(hash2D(x1, y1, seed), angle);
 
     const float n00 = dot(g00, {fx, fy});
     const float n10 = dot(g10, {fx - 1.0f, fy});
@@ -192,7 +212,7 @@ static float samplePerlinNoise(const Float2& p, int periodX, int periodY, std::u
     return clamp01(0.5f + 0.5f * lerp(xBlend0, xBlend1, v));
 }
 
-static float sampleSimplexNoise(const Float2& p, int periodX, int periodY, std::uint32_t seed, float rotation)
+static float sampleSimplexNoise(const Float2& p, int periodX, int periodY, std::uint32_t seed, float rotation, float evolution, const LatticePolicy& policy)
 {
     constexpr float F2 = 0.3660254037844386f;
     constexpr float G2 = 0.2113248654051871f;
@@ -215,16 +235,17 @@ static float sampleSimplexNoise(const Float2& p, int periodX, int periodY, std::
     const int i1x = x0.x > x0.y ? 1 : 0;
     const int i1y = x0.x > x0.y ? 0 : 1;
 
-    const int ii0 = positiveMod(i, periodX);
-    const int jj0 = positiveMod(j, periodY);
-    const int ii1 = positiveMod(i + i1x, periodX);
-    const int jj1 = positiveMod(j + i1y, periodY);
-    const int ii2 = positiveMod(i + 1, periodX);
-    const int jj2 = positiveMod(j + 1, periodY);
+    const int ii0 = wrapLatticeIndex(i, periodX, policy.seamless);
+    const int jj0 = wrapLatticeIndex(j, periodY, policy.seamless);
+    const int ii1 = wrapLatticeIndex(i + i1x, periodX, policy.seamless);
+    const int jj1 = wrapLatticeIndex(j + i1y, periodY, policy.seamless);
+    const int ii2 = wrapLatticeIndex(i + 1, periodX, policy.seamless);
+    const int jj2 = wrapLatticeIndex(j + 1, periodY, policy.seamless);
 
-    const Float2 g0 = gradientFromHash(hash2D(ii0, jj0, seed), rotation);
-    const Float2 g1 = gradientFromHash(hash2D(ii1, jj1, seed), rotation);
-    const Float2 g2 = gradientFromHash(hash2D(ii2, jj2, seed), rotation);
+    const float angle = gradientAngle(policy.evolved, rotation, evolution);
+    const Float2 g0 = gradientFromHash(hash2D(ii0, jj0, seed), angle);
+    const Float2 g1 = gradientFromHash(hash2D(ii1, jj1, seed), angle);
+    const Float2 g2 = gradientFromHash(hash2D(ii2, jj2, seed), angle);
 
     const float t0 = 0.5f - dot(x0, x0);
     const float t1 = 0.5f - dot(x1, x1);
@@ -240,10 +261,13 @@ static float sampleSimplexNoise(const Float2& p, int periodX, int periodY, std::
     return clamp01(0.5f + 0.5f * (70.0f * (n0 + n1 + n2)));
 }
 
-static float sampleWhiteNoise(const Float2& p, int periodX, int periodY, std::uint32_t seed)
+static float sampleWhiteNoise(const Float2& p, int periodX, int periodY, std::uint32_t seed, float evolution, const LatticePolicy& policy)
 {
-    const int ix = positiveMod(static_cast<int>(std::floor(p.x)), periodX);
-    const int iy = positiveMod(static_cast<int>(std::floor(p.y)), periodY);
+    (void)periodX;
+    (void)periodY;
+    (void)evolution;
+    const int ix = wrapLatticeIndex(static_cast<int>(std::floor(p.x)), periodX, policy.seamless);
+    const int iy = wrapLatticeIndex(static_cast<int>(std::floor(p.y)), periodY, policy.seamless);
     return hash01(hash2D(ix, iy, seed));
 }
 
@@ -253,7 +277,9 @@ static float sampleVoronoiNoise(const Float2& p,
                                 std::uint32_t seed,
                                 ProceduralTextureVoronoiMode mode,
                                 float jitter,
-                                float rotation)
+                                float rotation,
+                                float evolution,
+                                const LatticePolicy& policy)
 {
     const int baseX = static_cast<int>(std::floor(p.x));
     const int baseY = static_cast<int>(std::floor(p.y));
@@ -265,14 +291,15 @@ static float sampleVoronoiNoise(const Float2& p,
     {
         for (int ox = -1; ox <= 1; ++ox)
         {
-            const int cellX = positiveMod(baseX + ox, periodX);
-            const int cellY = positiveMod(baseY + oy, periodY);
+            const int cellX = wrapLatticeIndex(baseX + ox, periodX, policy.seamless);
+            const int cellY = wrapLatticeIndex(baseY + oy, periodY, policy.seamless);
             const std::uint32_t h = hash2D(cellX, cellY, seed);
             Float2 offset = {
                 hash01(hashU32(h ^ 0x68bc21ebu)),
                 hash01(hashU32(h ^ 0x02e5be93u))
             };
-            offset = rotate(sub(offset, {0.5f, 0.5f}), rotation);
+            offset = rotate(sub(offset, {0.5f, 0.5f}),
+                            gradientAngle(policy.evolved, rotation, evolution));
             offset = add(mul(offset, jitter), {0.5f, 0.5f});
 
             const Float2 feature = {static_cast<float>(baseX + ox) + offset.x,
@@ -306,7 +333,9 @@ static float sampleVoronoiNoise(const Float2& p,
 static float sampleGradientNoise(const Float2& uv,
                                  int periodX,
                                  int periodY,
-                                 const ProceduralTextureGeneratorParams& params)
+                                 const ProceduralTextureGeneratorParams& params,
+                                 float evolution,
+                                 const LatticePolicy& policy)
 {
     switch (params.gradientMode)
     {
@@ -324,21 +353,67 @@ static float sampleGradientNoise(const Float2& uv,
     case ProceduralTextureGradientMode::Linear:
     default:
     {
-        const float phase = uv.x * std::cos(params.rotation) + uv.y * std::sin(params.rotation);
+        const float angle = gradientAngle(policy.evolved, params.rotation, evolution);
+        const float phase = uv.x * std::cos(angle) + uv.y * std::sin(angle);
         return clamp01(0.5f + 0.5f * std::sin((phase + params.offset[0]) * kTwoPi));
     }
     }
 }
 
+static LatticePolicy latticePolicyFor(const ProceduralTextureGeneratorParams& params,
+                                      bool seamless)
+{
+    LatticePolicy policy;
+    policy.seamless = seamless;
+    policy.evolved = params.evolution != 0.0f && std::isfinite(params.evolution);
+    return policy;
+}
+
 static float sampleBaseGenerator(const ProceduralTextureGeneratorParams& params,
                                  const Float2& p,
                                  int periodX,
-                                 int periodY)
+                                 int periodY,
+                                 const LatticePolicy& policy)
 {
+    const float evolution = policy.evolved ? params.evolution : 0.0f;
     switch (params.kind)
     {
     case ProceduralTextureGeneratorKind::Simplex:
-        return sampleSimplexNoise(p, periodX, periodY, params.seed, params.rotation);
+        return sampleSimplexNoise(p, periodX, periodY, params.seed, params.rotation, evolution, policy);
+    case ProceduralTextureGeneratorKind::Ridged:
+    case ProceduralTextureGeneratorKind::Billow:
+    {
+        const bool ridged =
+            params.kind == ProceduralTextureGeneratorKind::Ridged;
+        float sum = 0.0f;
+        float amp = 1.0f;
+        float norm = 0.0f;
+        Float2 freq = p;
+        int octavePeriodX = periodX;
+        int octavePeriodY = periodY;
+        const std::uint32_t octaves = std::max(1u, params.octaves);
+        for (std::uint32_t i = 0; i < octaves; ++i)
+        {
+            float octave = samplePerlinNoise(freq, octavePeriodX, octavePeriodY,
+                                             params.seed + i * 31u, params.rotation,
+                                             evolution, policy);
+            if (ridged)
+            {
+                octave = 1.0f - std::abs(octave * 2.0f - 1.0f);
+            }
+            else
+            {
+                octave = std::abs(octave * 2.0f - 1.0f);
+            }
+            sum += octave * amp;
+            norm += amp;
+            amp *= params.gain;
+            freq = mul(freq, std::max(params.lacunarity, 1.0f));
+            octavePeriodX = std::max(1, static_cast<int>(std::round(static_cast<float>(octavePeriodX) * std::max(params.lacunarity, 1.0f))));
+            octavePeriodY = std::max(1, static_cast<int>(std::round(static_cast<float>(octavePeriodY) * std::max(params.lacunarity, 1.0f))));
+        }
+        return norm > 0.0f ? clamp01(sum / norm) : 0.0f;
+    }
     case ProceduralTextureGeneratorKind::FBM:
     {
         float sum = 0.0f;
@@ -350,7 +425,7 @@ static float sampleBaseGenerator(const ProceduralTextureGeneratorParams& params,
         const std::uint32_t octaves = std::max(1u, params.octaves);
         for (std::uint32_t i = 0; i < octaves; ++i)
         {
-            sum += samplePerlinNoise(freq, octavePeriodX, octavePeriodY, params.seed + i * 31u, params.rotation) * amp;
+            sum += samplePerlinNoise(freq, octavePeriodX, octavePeriodY, params.seed + i * 31u, params.rotation, evolution, policy) * amp;
             norm += amp;
             amp *= params.gain;
             freq = mul(freq, std::max(params.lacunarity, 1.0f));
@@ -360,18 +435,18 @@ static float sampleBaseGenerator(const ProceduralTextureGeneratorParams& params,
         return norm > 0.0f ? clamp01(sum / norm) : 0.0f;
     }
     case ProceduralTextureGeneratorKind::Voronoi:
-        return sampleVoronoiNoise(p, periodX, periodY, params.seed, params.voronoiMode, params.cellJitter, params.rotation);
+        return sampleVoronoiNoise(p, periodX, periodY, params.seed, params.voronoiMode, params.cellJitter, params.rotation, evolution, policy);
     case ProceduralTextureGeneratorKind::White:
-        return sampleWhiteNoise(p, periodX, periodY, params.seed);
+        return sampleWhiteNoise(p, periodX, periodY, params.seed, evolution, policy);
     case ProceduralTextureGeneratorKind::Value:
-        return sampleValueNoise(p, periodX, periodY, params.seed);
+        return sampleValueNoise(p, periodX, periodY, params.seed, policy);
     case ProceduralTextureGeneratorKind::Gradient:
         return sampleGradientNoise({p.x / std::max(1.0f, static_cast<float>(periodX)),
                                     p.y / std::max(1.0f, static_cast<float>(periodY))},
-                                   periodX, periodY, params);
+                                   periodX, periodY, params, evolution, policy);
     case ProceduralTextureGeneratorKind::Perlin:
     default:
-        return samplePerlinNoise(p, periodX, periodY, params.seed, params.rotation);
+        return samplePerlinNoise(p, periodX, periodY, params.seed, params.rotation, evolution, policy);
     }
 }
 
@@ -416,6 +491,12 @@ static float applyPost(const ProceduralTextureSettings& settings, float value)
 
 static float evaluatePixel(const ProceduralTextureSettings& settings, int x, int y)
 {
+    // seamlessMode wins when set explicitly; otherwise fall back to the
+    // legacy bool so old projects keep their behaviour.
+    const bool effectiveSeamless =
+        settings.seamlessMode != ProceduralTextureSeamlessMode::Seamless
+            ? false
+            : settings.seamless;
     const int periodX = std::max(1, periodFromScale(settings.primary.scale[0]));
     const int periodY = std::max(1, periodFromScale(settings.primary.scale[1]));
 
@@ -436,13 +517,15 @@ static float evaluatePixel(const ProceduralTextureSettings& settings, int x, int
             u * static_cast<float>(warpPeriodX) + warp.offset[0],
             v * static_cast<float>(warpPeriodY) + warp.offset[1]
         };
-        const float wx = sampleBaseGenerator(warp, wp, warpPeriodX, warpPeriodY);
-        const float wy = sampleBaseGenerator(warp, add(wp, {19.13f, 7.91f}), warpPeriodX, warpPeriodY);
+        const auto warpPolicy = latticePolicyFor(warp, effectiveSeamless);
+        const float wx = sampleBaseGenerator(warp, wp, warpPeriodX, warpPeriodY, warpPolicy);
+        const float wy = sampleBaseGenerator(warp, add(wp, {19.13f, 7.91f}), warpPeriodX, warpPeriodY, warpPolicy);
         p.x += (wx - 0.5f) * 2.0f * settings.post.warpAmplitude;
         p.y += (wy - 0.5f) * 2.0f * settings.post.warpAmplitude;
     }
 
-    float value = sampleBaseGenerator(settings.primary, p, periodX, periodY);
+    float value = sampleBaseGenerator(settings.primary, p, periodX, periodY,
+                                      latticePolicyFor(settings.primary, effectiveSeamless));
     value *= settings.primary.amplitude;
 
     if (settings.post.useSecondary)
@@ -454,12 +537,64 @@ static float evaluatePixel(const ProceduralTextureSettings& settings, int x, int
             u * static_cast<float>(secondaryPeriodX) + secondary.offset[0],
             v * static_cast<float>(secondaryPeriodY) + secondary.offset[1]
         };
-        float secondaryValue = sampleBaseGenerator(secondary, sp, secondaryPeriodX, secondaryPeriodY);
+        float secondaryValue = sampleBaseGenerator(secondary, sp, secondaryPeriodX, secondaryPeriodY,
+                                                   latticePolicyFor(secondary, effectiveSeamless));
         secondaryValue *= secondary.amplitude;
         value = applyBlend(value, secondaryValue, settings.post.blendMode, settings.post.blendWeight);
     }
 
     return applyPost(settings, value);
+}
+
+static std::array<float, 4> sampleColorRamp(
+    const std::vector<ProceduralTextureColorStop>& stops, float value)
+{
+    if (stops.empty())
+    {
+        return {value, value, value, 1.0f};
+    }
+    // Stops are expected in ascending position order; sanitize before use.
+    std::vector<ProceduralTextureColorStop> ordered = stops;
+    for (auto& stop : ordered)
+    {
+        stop.position = std::clamp(stop.position, 0.0f, 1.0f);
+        for (float& channel : stop.color)
+        {
+            channel = std::isfinite(channel) ? std::clamp(channel, 0.0f, 1.0f) : 0.0f;
+        }
+    }
+    std::sort(ordered.begin(), ordered.end(),
+              [](const ProceduralTextureColorStop& a,
+                 const ProceduralTextureColorStop& b) {
+                  return a.position < b.position;
+              });
+    const float v = clamp01(value);
+    if (v <= ordered.front().position)
+    {
+        return ordered.front().color;
+    }
+    if (v >= ordered.back().position)
+    {
+        return ordered.back().color;
+    }
+    for (std::size_t i = 1; i < ordered.size(); ++i)
+    {
+        const auto& hi = ordered[i];
+        const auto& lo = ordered[i - 1];
+        if (v > hi.position)
+        {
+            continue;
+        }
+        const float span = hi.position - lo.position;
+        const float t = span > 1e-6f ? (v - lo.position) / span : 0.0f;
+        std::array<float, 4> result {};
+        for (int c = 0; c < 4; ++c)
+        {
+            result[c] = lerp(lo.color[c], hi.color[c], t);
+        }
+        return result;
+    }
+    return ordered.back().color;
 }
 
 static void fillOutputs(const ProceduralTextureSettings& settings,
@@ -476,6 +611,9 @@ static void fillOutputs(const ProceduralTextureSettings& settings,
         output.rgba8.resize(pixelCount * 4);
     }
 
+    // The ramp is evaluated once per pixel in the same loop; when it is
+    // disabled (the default) this is exactly the historical grayscale fill.
+    const bool useRamp = settings.colorRampEnabled && !settings.colorRamp.empty();
     Parallel::ForPixels(0, output.height, output.width, output.height, [&](int y)
     {
         const size_t row = static_cast<size_t>(y) * static_cast<size_t>(output.width);
@@ -486,19 +624,42 @@ static void fillOutputs(const ProceduralTextureSettings& settings,
             if (!output.rgba32f.empty())
             {
                 const size_t o = i * 4;
-                output.rgba32f[o + 0] = v;
-                output.rgba32f[o + 1] = v;
-                output.rgba32f[o + 2] = v;
-                output.rgba32f[o + 3] = 1.0f;
+                if (useRamp)
+                {
+                    const auto color = sampleColorRamp(settings.colorRamp, v);
+                    output.rgba32f[o + 0] = color[0];
+                    output.rgba32f[o + 1] = color[1];
+                    output.rgba32f[o + 2] = color[2];
+                    output.rgba32f[o + 3] = color[3];
+                }
+                else
+                {
+                    output.rgba32f[o + 0] = v;
+                    output.rgba32f[o + 1] = v;
+                    output.rgba32f[o + 2] = v;
+                    output.rgba32f[o + 3] = 1.0f;
+                }
             }
             if (!output.rgba8.empty())
             {
-                const std::uint8_t c = static_cast<std::uint8_t>(std::lround(v * 255.0f));
                 const size_t o = i * 4;
-                output.rgba8[o + 0] = c;
-                output.rgba8[o + 1] = c;
-                output.rgba8[o + 2] = c;
-                output.rgba8[o + 3] = 255u;
+                if (useRamp)
+                {
+                    const auto color = sampleColorRamp(settings.colorRamp, v);
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        output.rgba8[o + c] = static_cast<std::uint8_t>(
+                            std::lround(clamp01(color[c]) * 255.0f));
+                    }
+                }
+                else
+                {
+                    const std::uint8_t c = static_cast<std::uint8_t>(std::lround(v * 255.0f));
+                    output.rgba8[o + 0] = c;
+                    output.rgba8[o + 1] = c;
+                    output.rgba8[o + 2] = c;
+                    output.rgba8[o + 3] = 255u;
+                }
             }
         }
     });
@@ -571,6 +732,10 @@ ProceduralTextureOutput ProceduralTextureGenerator::generate(const ProceduralTex
         worker(0, output.height);
     }
 
+    // Normalize is a whole-image statistic (actual value range), not a
+    // per-pixel post step. HLSL compute cannot reproduce it, so the GPU
+    // path ignores the normalize flag entirely (see packGpuCB) and the
+    // noise layer forces the CPU path when normalize is on.
     if (settings.post.normalize)
     {
         auto [minIt, maxIt] = std::minmax_element(values.begin(), values.end());
@@ -732,15 +897,20 @@ static ProceduralTextureGpuCB packGpuCB(const ProceduralTextureSettings& setting
         static_cast<std::uint32_t>(settings.primary.kind),
         static_cast<std::uint32_t>(settings.primary.voronoiMode)
     };
+    const bool effectiveSeamless =
+        settings.seamlessMode != ProceduralTextureSeamlessMode::Seamless
+            ? false
+            : settings.seamless;
     cb.head1 = {
         static_cast<std::uint32_t>(settings.primary.gradientMode),
         static_cast<std::uint32_t>(settings.post.blendMode),
-        (settings.post.normalize ? 1u : 0u) |
+        0u /* normalize bit intentionally unused on GPU (see below) */ |
             (settings.post.invert ? 2u : 0u) |
             (settings.post.clampEnabled ? 4u : 0u) |
             (settings.post.remapEnabled ? 8u : 0u) |
             (settings.post.useSecondary ? 16u : 0u) |
-            (settings.post.domainWarpEnabled ? 32u : 0u),
+            (settings.post.domainWarpEnabled ? 32u : 0u) |
+            (effectiveSeamless ? 0u : 64u),
         std::max(1u, settings.primary.octaves)
     };
     cb.primary0 = {
@@ -781,7 +951,7 @@ static ProceduralTextureGpuCB packGpuCB(const ProceduralTextureSettings& setting
         settings.post.secondary.seed,
         settings.primary.seed,
         static_cast<std::uint32_t>(settings.post.warp.kind),
-        0u
+        settings.post.warp.seed
     };
     cb.warp0 = {
         settings.post.warp.scale[0], settings.post.warp.scale[1],
@@ -792,7 +962,10 @@ static ProceduralTextureGpuCB packGpuCB(const ProceduralTextureSettings& setting
         settings.post.warp.lacunarity, settings.post.warp.amplitude
     };
     cb.warp2 = {
-        settings.post.warp.cellJitter, 0.0f, 0.0f, 0.0f
+        settings.post.warp.cellJitter,
+        settings.primary.evolution,
+        settings.post.secondary.evolution,
+        settings.post.warp.evolution
     };
     return cb;
 }

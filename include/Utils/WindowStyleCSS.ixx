@@ -258,25 +258,25 @@ DccStyleTheme LIBRARY_DLL_API getDCCTheme(DccStylePreset preset) {
     theme.buttonPressedColor = "#353535";
     break;
   case DccStylePreset::ModoStyle:
-    // Warm graphite surfaces with amber reserved for interaction emphasis.
-    theme.accentColor = "#D99A4C";
-    theme.textColor = "#E6E2DA";
-    theme.textMutedColor = "#A59F95";
-    theme.textSecondaryColor = "#C1BBB1";
-    theme.backgroundColor = "#383633";
-    theme.secondaryBackgroundColor = "#48443F";
-    theme.trackBackgroundColor = "#292724";
-    theme.placeholderBackgroundColor = "#20201F";
-    theme.inputBackgroundColor = "#292724";
-    theme.selectionColor = "#62492E";
-    theme.borderColor = "#625C53";
-    theme.borderSubtleColor = "#49453F";
-    theme.buttonColor = "#48443F";
-    theme.buttonHoverColor = "#575149";
-    theme.buttonPressedColor = "#302D29";
-    theme.sliderHandleColor = "#D99A4C";
-    theme.focusRingColor = "#E8B979";
-    theme.disabledTextColor = "#827C73";
+    theme.backgroundColor = "#242628";
+    theme.secondaryBackgroundColor = "#303336";
+    theme.trackBackgroundColor = "#1E2022";
+    theme.placeholderBackgroundColor = "#191B1D";
+    theme.inputBackgroundColor = "#17191B";
+    theme.borderColor = "#515558";
+    theme.borderSubtleColor = "#393D40";
+    theme.textColor = "#ECEDEB";
+    theme.textSecondaryColor = "#C1C5C7";
+    theme.textMutedColor = "#A5ABAF";
+    theme.disabledTextColor = "#858B90";
+    theme.selectionColor = "#504332";
+    theme.accentColor = "#EDB86D";
+    theme.buttonColor = "#373B3E";
+    theme.buttonHoverColor = "#464B4F";
+    theme.buttonPressedColor = "#282B2D";
+    theme.sliderHandleColor = "#E5B676";
+    theme.focusRingColor = "#FFD18C";
+    theme.dockFocusFrameColor = "#DCAC69";
     break;
   case DccStylePreset::StudioStyle:
     theme.accentColor = "#E4B76C";

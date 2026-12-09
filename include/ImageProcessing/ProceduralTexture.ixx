@@ -30,6 +30,8 @@ enum class ProceduralTextureGeneratorKind : std::uint32_t
     White = 4,
     Value = 5,
     Gradient = 6,
+    Ridged = 7,
+    Billow = 8,
 };
 
 enum class ProceduralTextureVoronoiMode : std::uint32_t
@@ -59,6 +61,16 @@ enum class ProceduralTextureOutputFormat : std::uint32_t
     Both = 3,
 };
 
+// How lattice coordinates wrap. Seamless keeps the historical periodic
+// tiling (period = round(|scale|)). NonSeamless samples an open lattice:
+// offsets and negative coordinates stay continuous, and texture edges do
+// not tile.
+enum class ProceduralTextureSeamlessMode : std::uint32_t
+{
+    Seamless = 0,
+    NonSeamless = 1,
+};
+
 struct ProceduralTextureGeneratorParams
 {
     ProceduralTextureGeneratorKind kind = ProceduralTextureGeneratorKind::Perlin;
@@ -74,6 +86,10 @@ struct ProceduralTextureGeneratorParams
     float lacunarity = 2.0f;
     float gain = 0.5f;
     float cellJitter = 0.75f;
+    // Evolution phase in cycles. Rotates each lattice gradient by
+    // evolution * 2pi and shifts the sampling domain, so increasing it
+    // morphs the pattern without translating it. 0 keeps the legacy field.
+    float evolution = 0.0f;
 };
 
 struct ProceduralTexturePostProcess
@@ -106,15 +122,32 @@ struct ProceduralTexturePostProcess
     float warpAmplitude = 0.25f;
 };
 
+// One stop of the scalar-to-color ramp. Positions are clamped to [0,1]
+// and stops are evaluated in ascending position order; out-of-range
+// inputs saturate to the nearest end stop.
+struct ProceduralTextureColorStop
+{
+    float position = 0.0f;
+    std::array<float, 4> color {0.0f, 0.0f, 0.0f, 1.0f};
+};
+
 struct ProceduralTextureSettings
 {
     int width = 1024;
     int height = 1024;
     bool seamless = true;
+    ProceduralTextureSeamlessMode seamlessMode =
+        ProceduralTextureSeamlessMode::Seamless;
     bool parallel = false;
     ProceduralTextureOutputFormat outputFormat = ProceduralTextureOutputFormat::Both;
     ProceduralTextureGeneratorParams primary {};
     ProceduralTexturePostProcess post {};
+    // Optional multi-stop color ramp applied after generation. Empty
+    // (the default) leaves the scalar field untouched, preserving the
+    // historical grayscale output. When non-empty, the first output
+    // channel carries the ramped color instead of the scalar value.
+    bool colorRampEnabled = false;
+    std::vector<ProceduralTextureColorStop> colorRamp;
 };
 
 enum class ProceduralTexturePreset : std::uint32_t

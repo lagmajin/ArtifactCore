@@ -54,11 +54,13 @@ module;
 #endif
 #include <pxr/usd/sdf/assetPath.h>
 #include <pxr/usd/sdf/layer.h>
+#include <pxr/usd/sdf/layerUtils.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/vt/array.h>
 #include <pxr/base/vt/value.h>
 #include <pxr/usd/usd/prim.h>
+#include <pxr/usd/usd/property.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdGeom/mesh.h>
@@ -69,6 +71,7 @@ module;
 #include <pxr/usd/usdShade/materialBindingAPI.h>
 #include <pxr/usd/usdShade/output.h>
 #include <pxr/usd/usdShade/shader.h>
+#include <pxr/usd/usdUtils/usdzPackage.h>
 #endif
 
 module MeshImporter;
@@ -4351,7 +4354,20 @@ public:
     }
     pxr::SdfAssetPath assetPath;
     if (input.Get(&assetPath) && assetPath.GetAssetPath().size() > 0) {
-      *outPath = QDir::cleanPath(QString::fromStdString(assetPath.GetAssetPath()));
+      // Texture references are usually authored relative to the layer that
+      // holds them, not to the process working directory.  Anchor on the
+      // strongest authored spec so "textures/albedo.png" next to a referenced
+      // material layer resolves correctly; SdfComputeAssetPathRelativeToLayer
+      // returns the input untouched when it is already absolute.
+      const pxr::SdfPropertySpecHandleVector specs =
+          input.GetAttr().GetPropertyStack();
+      const std::string authoredPath = assetPath.GetAssetPath();
+      const std::string anchored =
+          specs.empty() || !specs.front()
+              ? authoredPath
+              : pxr::SdfComputeAssetPathRelativeToLayer(specs.front()->GetLayer(),
+                                                       authoredPath);
+      *outPath = QDir::cleanPath(QString::fromStdString(anchored));
     }
   }
 #endif
@@ -4530,20 +4546,46 @@ SharedPtr<Mesh> MeshImporter::importMeshFromFile(const UniString &path) {
   }
 
   if (ext == QStringLiteral("usda")) {
+#ifdef ARTIFACT_WITH_OPENUSD
+    // The regex parser below reads only the first Mesh prim and drops the
+    // hierarchy and materials, so the stage loader is preferred whenever the
+    // runtime is present.  It is still used as the fallback when the stage
+    // cannot be opened, which keeps ASCII import working if OpenUSD's
+    // file-format plugins failed to register.
+    if (auto mesh = impl_->loadWithUsdStage(qpath, MeshImporter::Backend::Usda)) {
+      return mesh;
+    }
+    qWarning() << "OpenUSD could not open" << qpath
+               << "- falling back to the ASCII parser";
+#endif
     return impl_->loadWithUsda(qpath);
   }
 
   if (ext == QStringLiteral("usd")) {
     QFile usdFile(qpath);
-    if (usdFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-      const QByteArray header = usdFile.read(64);
-      if (header.contains("#usda")) {
-        return impl_->loadWithUsda(qpath);
-      }
-    }
+    const bool asciiUsd =
+        usdFile.open(QIODevice::ReadOnly | QIODevice::Text) &&
+        usdFile.read(64).contains("#usda");
 #ifdef ARTIFACT_WITH_OPENUSD
-    return impl_->loadWithUsdStage(qpath, MeshImporter::Backend::Usdc);
+    // ".usd" is a format alias that may hold ASCII or binary content; the
+    // stage loader detects the actual format, so the sniff above only picks
+    // the backend name.  ASCII content keeps the regex fallback for the same
+    // reason as ".usda".
+    if (auto mesh = impl_->loadWithUsdStage(
+            qpath, asciiUsd ? MeshImporter::Backend::Usda
+                            : MeshImporter::Backend::Usdc)) {
+      return mesh;
+    }
+    if (!asciiUsd) {
+      return nullptr;
+    }
+    qWarning() << "OpenUSD could not open" << qpath
+               << "- falling back to the ASCII parser";
+    return impl_->loadWithUsda(qpath);
 #else
+    if (asciiUsd) {
+      return impl_->loadWithUsda(qpath);
+    }
     qWarning() << "USD import requested but no binary/OpenUSD runtime is wired into MeshImporter:" << qpath;
     impl_->lastError_ = QStringLiteral(
         "USD import for .usd requires either ASCII USDA content or an OpenUSD runtime. "
@@ -4925,11 +4967,23 @@ bool MeshImporter::exportLoadedUsdStage(const UniString& outputPath) {
     return false;
   }
 
-  // The destination extension selects the file format; Export() writes a copy
-  // while leaving the retained stage's own file name untouched, so the layer
-  // can still be saved back to its source later.
-  if (!impl_->cachedUsdStage_->GetRootLayer()->Export(
-          target.toStdString())) {
+  // The destination extension selects the file format.  SdfLayer::Export
+  // writes a copy without renaming the retained stage's own file, so the layer
+  // can still be saved back to its source afterwards.  A ".usdz" destination
+  // must not go through Export: SdfUsdzFileFormat::WriteToFile is a hard error
+  // ("Writing usdz layers is not allowed via this API"), and a package has to
+  // be assembled from the layer's dependencies instead.
+  const bool wantsUsdz =
+      QFileInfo(target).suffix().compare(QStringLiteral("usdz"),
+                                         Qt::CaseInsensitive) == 0;
+  const bool exported =
+      wantsUsdz
+          ? pxr::UsdUtilsCreateNewUsdzPackage(
+                pxr::SdfAssetPath(
+                    impl_->cachedUsdStage_->GetRootLayer()->GetRealPath()),
+                target.toStdString())
+          : impl_->cachedUsdStage_->GetRootLayer()->Export(target.toStdString());
+  if (!exported) {
     impl_->lastError_ =
         QStringLiteral("usd export: failed to export stage to %1")
             .arg(target);
