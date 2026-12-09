@@ -354,12 +354,34 @@ export namespace ArtifactCore {
                                    bool enableMotor = false,
                                    float motorSpeedDegreesPerSecond = 0.0f,
                                    float maxMotorTorque = 0.0f);
+        b2JointId addRevoluteJointWithLocalAnchors(
+            SharedPtr<RigidBody2D> bodyA, SharedPtr<RigidBody2D> bodyB,
+            QVector2D localAnchorA, QVector2D localAnchorB,
+            bool enableAngleLimit, float lowerAngleDegrees,
+            float upperAngleDegrees, bool enableMotor,
+            float motorSpeedDegreesPerSecond, float maxMotorTorque);
         b2JointId addPrismaticJoint(SharedPtr<RigidBody2D> bodyA,
                                     SharedPtr<RigidBody2D> bodyB,
                                     QVector2D anchor, QVector2D axis,
                                     bool enableLimit, float lowerLimit,
                                     float upperLimit, bool enableMotor,
                                     float motorSpeed, float maxMotorForce);
+        b2JointId addPrismaticJointWithLocalAnchors(
+            SharedPtr<RigidBody2D> bodyA, SharedPtr<RigidBody2D> bodyB,
+            QVector2D localAnchorA, QVector2D localAnchorB, QVector2D axis,
+            bool enableLimit, float lowerLimit, float upperLimit,
+            bool enableMotor, float motorSpeed, float maxMotorForce);
+        b2JointId addWheelJointWithLocalAnchors(
+            SharedPtr<RigidBody2D> bodyA, SharedPtr<RigidBody2D> bodyB,
+            QVector2D localAnchorA, QVector2D localAnchorB, QVector2D axis,
+            bool enableSpring, float springHertz, float dampingRatio,
+            bool enableLimit, float lowerLimit, float upperLimit,
+            bool enableMotor, float motorSpeedDegreesPerSecond,
+            float maxMotorTorque);
+        b2JointId addWeldJointWithLocalAnchors(
+            SharedPtr<RigidBody2D> bodyA, SharedPtr<RigidBody2D> bodyB,
+            QVector2D localAnchorA, QVector2D localAnchorB,
+            float linearHertz, float angularHertz, float dampingRatio);
 
         // 生成済みのジョイントを取り除く / 全破棄
         void removeJoint(b2JointId jointId);

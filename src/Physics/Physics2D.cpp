@@ -550,11 +550,27 @@ namespace ArtifactCore {
                                           float lowerAngleDegrees, float upperAngleDegrees,
                                           bool enableMotor, float motorSpeedDegreesPerSecond,
                                           float maxMotorTorque) {
+        if (!bodyA || !bodyB || !std::isfinite(anchor.x()) ||
+            !std::isfinite(anchor.y())) return b2_nullJointId;
+        return addRevoluteJointWithLocalAnchors(
+            bodyA, bodyB, bodyA->worldToLocalPoint(anchor),
+            bodyB->worldToLocalPoint(anchor), enableAngleLimit,
+            lowerAngleDegrees, upperAngleDegrees, enableMotor,
+            motorSpeedDegreesPerSecond, maxMotorTorque);
+    }
+
+    b2JointId Physics2D::addRevoluteJointWithLocalAnchors(
+        SharedPtr<RigidBody2D> bodyA, SharedPtr<RigidBody2D> bodyB,
+        QVector2D localAnchorA, QVector2D localAnchorB,
+        bool enableAngleLimit, float lowerAngleDegrees,
+        float upperAngleDegrees, bool enableMotor,
+        float motorSpeedDegreesPerSecond, float maxMotorTorque) {
         if (!bodyA || !bodyB || bodyA == bodyB ||
             !b2Body_IsValid(bodyA->getId()) || !b2Body_IsValid(bodyB->getId())) return b2_nullJointId;
         if (b2StoreWorldId(b2Body_GetWorld(bodyA->getId())) != b2StoreWorldId(impl_->worldId) ||
             b2StoreWorldId(b2Body_GetWorld(bodyB->getId())) != b2StoreWorldId(impl_->worldId)) return b2_nullJointId;
-        if (!std::isfinite(anchor.x()) || !std::isfinite(anchor.y()) ||
+        if (!std::isfinite(localAnchorA.x()) || !std::isfinite(localAnchorA.y()) ||
+            !std::isfinite(localAnchorB.x()) || !std::isfinite(localAnchorB.y()) ||
             !std::isfinite(lowerAngleDegrees) || !std::isfinite(upperAngleDegrees) ||
             !std::isfinite(motorSpeedDegreesPerSecond) ||
             !std::isfinite(maxMotorTorque)) return b2_nullJointId;
@@ -562,8 +578,9 @@ namespace ArtifactCore {
         b2RevoluteJointDef jointDef = b2DefaultRevoluteJointDef();
         jointDef.bodyIdA = bodyA->getId();
         jointDef.bodyIdB = bodyB->getId();
-        jointDef.localAnchorA = b2Body_GetLocalPoint(bodyA->getId(), b2Vec2{anchor.x(), anchor.y()});
-        jointDef.localAnchorB = b2Body_GetLocalPoint(bodyB->getId(), b2Vec2{anchor.x(), anchor.y()});
+        jointDef.localAnchorA = {localAnchorA.x(), localAnchorA.y()};
+        jointDef.localAnchorB = {localAnchorB.x(), localAnchorB.y()};
+        jointDef.referenceAngle = bodyB->angle() - bodyA->angle();
         jointDef.enableLimit = enableAngleLimit;
         constexpr float kDegreesToRadians = 0.01745329251994329577f;
         if (enableAngleLimit) {
@@ -587,11 +604,25 @@ namespace ArtifactCore {
         SharedPtr<RigidBody2D> bodyA, SharedPtr<RigidBody2D> bodyB,
         QVector2D anchor, QVector2D axis, bool enableLimit, float lowerLimit,
         float upperLimit, bool enableMotor, float motorSpeed, float maxMotorForce) {
+        if (!bodyA || !bodyB || !std::isfinite(anchor.x()) ||
+            !std::isfinite(anchor.y())) return b2_nullJointId;
+        return addPrismaticJointWithLocalAnchors(
+            bodyA, bodyB, bodyA->worldToLocalPoint(anchor),
+            bodyB->worldToLocalPoint(anchor), axis, enableLimit, lowerLimit,
+            upperLimit, enableMotor, motorSpeed, maxMotorForce);
+    }
+
+    b2JointId Physics2D::addPrismaticJointWithLocalAnchors(
+        SharedPtr<RigidBody2D> bodyA, SharedPtr<RigidBody2D> bodyB,
+        QVector2D localAnchorA, QVector2D localAnchorB, QVector2D axis,
+        bool enableLimit, float lowerLimit, float upperLimit,
+        bool enableMotor, float motorSpeed, float maxMotorForce) {
         if (!bodyA || !bodyB || bodyA == bodyB ||
             !b2Body_IsValid(bodyA->getId()) || !b2Body_IsValid(bodyB->getId())) return b2_nullJointId;
         if (b2StoreWorldId(b2Body_GetWorld(bodyA->getId())) != b2StoreWorldId(impl_->worldId) ||
             b2StoreWorldId(b2Body_GetWorld(bodyB->getId())) != b2StoreWorldId(impl_->worldId)) return b2_nullJointId;
-        if (!std::isfinite(anchor.x()) || !std::isfinite(anchor.y()) ||
+        if (!std::isfinite(localAnchorA.x()) || !std::isfinite(localAnchorA.y()) ||
+            !std::isfinite(localAnchorB.x()) || !std::isfinite(localAnchorB.y()) ||
             !std::isfinite(axis.x()) || !std::isfinite(axis.y()) ||
             !std::isfinite(lowerLimit) || !std::isfinite(upperLimit) ||
             !std::isfinite(motorSpeed) || !std::isfinite(maxMotorForce)) return b2_nullJointId;
@@ -600,9 +631,10 @@ namespace ArtifactCore {
         b2PrismaticJointDef jointDef = b2DefaultPrismaticJointDef();
         jointDef.bodyIdA = bodyA->getId();
         jointDef.bodyIdB = bodyB->getId();
-        jointDef.localAnchorA = b2Body_GetLocalPoint(bodyA->getId(), {anchor.x(), anchor.y()});
-        jointDef.localAnchorB = b2Body_GetLocalPoint(bodyB->getId(), {anchor.x(), anchor.y()});
+        jointDef.localAnchorA = {localAnchorA.x(), localAnchorA.y()};
+        jointDef.localAnchorB = {localAnchorB.x(), localAnchorB.y()};
         jointDef.localAxisA = b2Body_GetLocalVector(bodyA->getId(), {axis.x(), axis.y()});
+        jointDef.referenceAngle = bodyB->angle() - bodyA->angle();
         jointDef.enableLimit = enableLimit;
         jointDef.lowerTranslation = std::min(lowerLimit, upperLimit);
         jointDef.upperTranslation = std::max(lowerLimit, upperLimit);
@@ -610,6 +642,79 @@ namespace ArtifactCore {
         jointDef.motorSpeed = motorSpeed;
         jointDef.maxMotorForce = std::max(0.0f, maxMotorForce);
         const b2JointId jointId = b2CreatePrismaticJoint(impl_->worldId, &jointDef);
+        if (!B2_IS_NULL(jointId)) impl_->joints.push_back(jointId);
+        return jointId;
+    }
+
+    b2JointId Physics2D::addWheelJointWithLocalAnchors(
+        SharedPtr<RigidBody2D> bodyA, SharedPtr<RigidBody2D> bodyB,
+        QVector2D localAnchorA, QVector2D localAnchorB, QVector2D axis,
+        bool enableSpring, float springHertz, float dampingRatio,
+        bool enableLimit, float lowerLimit, float upperLimit,
+        bool enableMotor, float motorSpeedDegreesPerSecond,
+        float maxMotorTorque) {
+        if (!bodyA || !bodyB || bodyA == bodyB ||
+            !b2Body_IsValid(bodyA->getId()) || !b2Body_IsValid(bodyB->getId())) return b2_nullJointId;
+        if (b2StoreWorldId(b2Body_GetWorld(bodyA->getId())) != b2StoreWorldId(impl_->worldId) ||
+            b2StoreWorldId(b2Body_GetWorld(bodyB->getId())) != b2StoreWorldId(impl_->worldId)) return b2_nullJointId;
+        if (!std::isfinite(localAnchorA.x()) || !std::isfinite(localAnchorA.y()) ||
+            !std::isfinite(localAnchorB.x()) || !std::isfinite(localAnchorB.y()) ||
+            !std::isfinite(axis.x()) || !std::isfinite(axis.y()) ||
+            !std::isfinite(springHertz) || !std::isfinite(dampingRatio) ||
+            !std::isfinite(lowerLimit) || !std::isfinite(upperLimit) ||
+            !std::isfinite(motorSpeedDegreesPerSecond) ||
+            !std::isfinite(maxMotorTorque)) return b2_nullJointId;
+        if (axis.lengthSquared() < 0.000001f) axis = QVector2D(1.0f, 0.0f);
+        else axis.normalize();
+
+        b2WheelJointDef jointDef = b2DefaultWheelJointDef();
+        jointDef.bodyIdA = bodyA->getId();
+        jointDef.bodyIdB = bodyB->getId();
+        jointDef.localAnchorA = {localAnchorA.x(), localAnchorA.y()};
+        jointDef.localAnchorB = {localAnchorB.x(), localAnchorB.y()};
+        jointDef.localAxisA = b2Body_GetLocalVector(bodyA->getId(),
+                                                    {axis.x(), axis.y()});
+        jointDef.enableSpring = enableSpring && springHertz > 0.0f;
+        jointDef.hertz = std::clamp(springHertz, 0.0f, 120.0f);
+        jointDef.dampingRatio = std::clamp(dampingRatio, 0.0f, 10.0f);
+        jointDef.enableLimit = enableLimit;
+        jointDef.lowerTranslation = std::min(lowerLimit, upperLimit);
+        jointDef.upperTranslation = std::max(lowerLimit, upperLimit);
+        constexpr float kDegreesToRadians = 0.01745329251994329577f;
+        jointDef.enableMotor = enableMotor && maxMotorTorque > 0.0f;
+        jointDef.motorSpeed = motorSpeedDegreesPerSecond * kDegreesToRadians;
+        jointDef.maxMotorTorque = std::max(0.0f, maxMotorTorque);
+
+        const b2JointId jointId = b2CreateWheelJoint(impl_->worldId, &jointDef);
+        if (!B2_IS_NULL(jointId)) impl_->joints.push_back(jointId);
+        return jointId;
+    }
+
+    b2JointId Physics2D::addWeldJointWithLocalAnchors(
+        SharedPtr<RigidBody2D> bodyA, SharedPtr<RigidBody2D> bodyB,
+        QVector2D localAnchorA, QVector2D localAnchorB,
+        float linearHertz, float angularHertz, float dampingRatio) {
+        if (!bodyA || !bodyB || bodyA == bodyB ||
+            !b2Body_IsValid(bodyA->getId()) || !b2Body_IsValid(bodyB->getId())) return b2_nullJointId;
+        if (b2StoreWorldId(b2Body_GetWorld(bodyA->getId())) != b2StoreWorldId(impl_->worldId) ||
+            b2StoreWorldId(b2Body_GetWorld(bodyB->getId())) != b2StoreWorldId(impl_->worldId)) return b2_nullJointId;
+        if (!std::isfinite(localAnchorA.x()) || !std::isfinite(localAnchorA.y()) ||
+            !std::isfinite(localAnchorB.x()) || !std::isfinite(localAnchorB.y()) ||
+            !std::isfinite(linearHertz) || !std::isfinite(angularHertz) ||
+            !std::isfinite(dampingRatio)) return b2_nullJointId;
+
+        b2WeldJointDef jointDef = b2DefaultWeldJointDef();
+        jointDef.bodyIdA = bodyA->getId();
+        jointDef.bodyIdB = bodyB->getId();
+        jointDef.localAnchorA = {localAnchorA.x(), localAnchorA.y()};
+        jointDef.localAnchorB = {localAnchorB.x(), localAnchorB.y()};
+        jointDef.referenceAngle = bodyB->angle() - bodyA->angle();
+        jointDef.linearHertz = std::clamp(linearHertz, 0.0f, 120.0f);
+        jointDef.angularHertz = std::clamp(angularHertz, 0.0f, 120.0f);
+        jointDef.linearDampingRatio = std::clamp(dampingRatio, 0.0f, 10.0f);
+        jointDef.angularDampingRatio = jointDef.linearDampingRatio;
+
+        const b2JointId jointId = b2CreateWeldJoint(impl_->worldId, &jointDef);
         if (!B2_IS_NULL(jointId)) impl_->joints.push_back(jointId);
         return jointId;
     }
