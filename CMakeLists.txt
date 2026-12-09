@@ -1099,6 +1099,7 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY
             COMPILE_OPTIONS
                 "/reference;Physics.System=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Physics.System.ifc"
+                "/reference;Physics.RigidBody3D=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Physics.RigidBody3D.ifc"
                 "/reference;Physics.Fluid=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Physics.Fluid.ifc"
                 "/reference;Physics2D=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Physics2D.ifc"
                 "/reference;Physics.SoftBody=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Physics.SoftBody.ifc"
@@ -1116,6 +1117,18 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Container/NamedVector.ixx.obj"
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Container/ContainerDebug.ixx.obj"
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Container/ContainerDebugRegistry.ixx.obj")
+    elseif(_artifact_impl_relative STREQUAL "src/Physics/RigidBody3D.cpp")
+        set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY
+            COMPILE_OPTIONS
+                "/reference;Physics.RigidBody3D=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Physics.RigidBody3D.ifc"
+                "/reference;Container.NamedVector=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Container.NamedVector.ifc"
+                "/reference;Container.Debug=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Container.Debug.ifc"
+                "/reference;Utils.Id=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Utils.Id.ifc")
+        set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY OBJECT_DEPENDS
+            "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Physics/RigidBody3D.ixx.obj"
+            "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Container/NamedVector.ixx.obj"
+            "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Container/ContainerDebug.ixx.obj"
+            "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Utils/Id.ixx.obj")
     elseif(_artifact_impl_relative STREQUAL "src/IO/Image/ImageImporter.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
             "/reference;IO.ImageImporter=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/IO.ImageImporter.ifc"
@@ -4669,6 +4682,37 @@ endif()
 
 find_package(box2d CONFIG REQUIRED)
 target_link_libraries(ArtifactCore PUBLIC box2d::box2d)
+
+# Jolt provides the CPU rigid-body solver for the 3D composition physics
+# service. Keep its revision aligned with the isolated Physics3DLab trials.
+include(FetchContent)
+set(JPH_USE_DX12 OFF CACHE BOOL "Artifact 3D physics uses the CPU backend" FORCE)
+set(JPH_USE_VK OFF CACHE BOOL "Artifact 3D physics uses the CPU backend" FORCE)
+set(JPH_USE_MTL OFF CACHE BOOL "Artifact 3D physics uses the CPU backend" FORCE)
+set(JPH_USE_CPU_COMPUTE OFF CACHE BOOL "Artifact 3D physics uses the CPU backend" FORCE)
+set(TARGET_UNIT_TESTS OFF CACHE BOOL "Build Artifact tests from the root graph" FORCE)
+set(TARGET_HELLO_WORLD OFF CACHE BOOL "Do not build Jolt samples" FORCE)
+set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "Do not build Jolt samples" FORCE)
+set(TARGET_SAMPLES OFF CACHE BOOL "Do not build Jolt samples" FORCE)
+set(TARGET_VIEWER OFF CACHE BOOL "Do not build Jolt samples" FORCE)
+set(CROSS_PLATFORM_DETERMINISTIC ON CACHE BOOL
+    "Use deterministic settings for composition replay" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL
+    "Use the repository's build configuration" FORCE)
+set(GENERATE_DEBUG_SYMBOLS ON CACHE BOOL "Retain Jolt debug symbols" FORCE)
+set(DISABLE_CUSTOM_ALLOCATOR OFF CACHE BOOL
+    "Use Jolt allocator hooks for bounded allocation profiling" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL
+    "Match Artifact's dynamic MSVC runtime" FORCE)
+FetchContent_Declare(
+    JoltPhysics
+    GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+    GIT_TAG v5.7.0
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR Build
+)
+FetchContent_MakeAvailable(JoltPhysics)
+target_link_libraries(ArtifactCore PUBLIC Jolt)
 
 # ggml-vulkan shader generation needs a real glslc executable.
 # Some environments resolve Vulkan_GLSLC_EXECUTABLE to a vcpkg path that does

@@ -8,10 +8,12 @@ module;
 #include <memory>
 #include <QString>
 #include <QVector2D>
+#include <QVector3D>
 #include <optional>
 
 export module Physics.System;
 
+import Physics.RigidBody3D;
 import Physics.Fluid;
 import Physics2D;
 import Physics.SoftBody;
@@ -155,6 +157,12 @@ export struct ClothDeformationMesh3D {
                uvs.size() * 3 == positions.size() * 2;
     }
 };
+
+export struct Physics3DBodyPose {
+    QVector3D positionMeters;
+    QVector3D rotationDegrees;
+};
+
 
 /**
  * @brief 物理演算システム。コンポジション内のシミュレーションを統合管理する。
@@ -959,6 +967,91 @@ public:
     SharedPtr<Physics2D> getCompositionRigidWorld(CompositionID compositionId) {
         auto it = compositionRigidWorlds_.find(compositionId);
         return it != compositionRigidWorlds_.end() ? it->second : nullptr;
+    }
+
+    bool compositionHasRigidBody3D(CompositionID compositionId,
+                                   const LayerID& layerId) {
+        const auto world = getCompositionRigidWorld3D(compositionId);
+        return world && world->hasBody(layerId);
+    }
+
+    bool compositionHasRigidBodies3D(CompositionID compositionId) {
+        const auto world = getCompositionRigidWorld3D(compositionId);
+        return world && world->hasBodies();
+    }
+
+    bool addCompositionRigidBody3DBox(
+        CompositionID compositionId, const LayerID& layerId,
+        const QVector3D& positionMeters, const QVector3D& halfExtentsMeters,
+        const QVector3D& rotationDegrees, float density = 1.0f,
+        float friction = 0.7f, float restitution = 0.0f,
+        bool linearCast = false) {
+        auto world = getCompositionRigidWorld3D(compositionId);
+        const bool createdWorld = !world;
+        if (createdWorld) {
+            world = createCompositionRigidWorld3D(compositionId);
+        }
+        if (!world || !world->addDynamicBox(
+                layerId, positionMeters, halfExtentsMeters, rotationDegrees,
+                density, friction, restitution, linearCast)) {
+            if (createdWorld) unregisterCompositionRigidWorld3D(compositionId);
+            return false;
+        }
+        invalidateCompositionRigidSnapshots(compositionId);
+        return true;
+    }
+
+    bool addCompositionRigidBody3DSphere(
+        CompositionID compositionId, const LayerID& layerId,
+        const QVector3D& positionMeters, float radiusMeters,
+        const QVector3D& rotationDegrees, float density = 1.0f,
+        float friction = 0.7f, float restitution = 0.0f,
+        bool linearCast = false) {
+        auto world = getCompositionRigidWorld3D(compositionId);
+        const bool createdWorld = !world;
+        if (createdWorld) {
+            world = createCompositionRigidWorld3D(compositionId);
+        }
+        if (!world || !world->addDynamicSphere(
+                layerId, positionMeters, radiusMeters, rotationDegrees,
+                density, friction, restitution, linearCast)) {
+            if (createdWorld) unregisterCompositionRigidWorld3D(compositionId);
+            return false;
+        }
+        invalidateCompositionRigidSnapshots(compositionId);
+        return true;
+    }
+
+    bool compositionRigidBody3DState(CompositionID compositionId,
+                                     const LayerID& layerId,
+                                     Physics3DBodyPose& output) {
+        const auto world = getCompositionRigidWorld3D(compositionId);
+        if (!world) return false;
+        Physics3DBodyState state;
+        if (!world->bodyState(layerId, state)) return false;
+        output.positionMeters = state.positionMeters;
+        output.rotationDegrees = state.rotationDegrees;
+        return true;
+    }
+
+    void clearCompositionRigidWorld3D(CompositionID compositionId) {
+        if (const auto world = getCompositionRigidWorld3D(compositionId)) {
+            world->clear();
+        }
+        invalidateCompositionRigidSnapshots(compositionId);
+    }
+
+    bool removeCompositionRigidBody3D(CompositionID compositionId,
+                                      const LayerID& layerId) {
+        auto world = getCompositionRigidWorld3D(compositionId);
+        if (!world || !world->removeBody(layerId)) return false;
+        invalidateCompositionRigidSnapshots(compositionId);
+        return true;
+    }
+
+    void unregisterCompositionRigidWorld3D(CompositionID compositionId) {
+        compositionRigidWorlds3D_.erase(compositionId);
+        invalidateCompositionRigidSnapshots(compositionId);
     }
 
     void unregisterCompositionRigidWorld(CompositionID compositionId) {
@@ -1910,6 +2003,84 @@ public:
         }
     }
 
+    void updateCompositionRigidWorld3D(CompositionID id, float dt) {
+        if (dt <= 0.0f || lodSettings_.level == PhysicsLODLevel::Frozen) return;
+        if (auto world = getCompositionRigidWorld3D(id)) {
+            if (!world->hasBodies()) return;
+            world->step(dt, lodSettings_.rigidBodySubSteps > 0
+                ? lodSettings_.rigidBodySubSteps : 2);
+        }
+    }
+
+    bool captureCompositionRigidSnapshot(CompositionID compositionId,
+                                         int64_t frame) {
+        bool captured = false;
+        if (auto world = getCompositionRigidWorld(compositionId);
+            world && world->hasBodies()) {
+            auto& snapshots = compositionRigidSnapshots_[compositionId];
+            if (snapshots.empty()) {
+                snapshots.reserve(timelineSettings_.maxCachedFrames);
+            }
+            snapshots[frame] = world->snapshot();
+            while (snapshots.size() > timelineSettings_.maxCachedFrames) {
+                snapshots.erase(snapshots.begin());
+            }
+            captured = true;
+        }
+        if (auto world = getCompositionRigidWorld3D(compositionId);
+            world && world->hasBodies()) {
+            auto& snapshots = compositionRigid3DSnapshots_[compositionId];
+            if (snapshots.empty()) {
+                snapshots.reserve(timelineSettings_.maxCachedFrames);
+            }
+            snapshots[frame] = world->snapshot();
+            while (snapshots.size() > timelineSettings_.maxCachedFrames) {
+                snapshots.erase(snapshots.begin());
+            }
+            captured = true;
+        }
+        return captured;
+    }
+
+    bool restoreCompositionRigidSnapshot(CompositionID compositionId,
+                                         int64_t frame) {
+        const auto world2D = getCompositionRigidWorld(compositionId);
+        const auto world3D = getCompositionRigidWorld3D(compositionId);
+        const bool has2D = world2D && world2D->hasBodies();
+        const bool has3D = world3D && world3D->hasBodies();
+        if (!has2D && !has3D) return false;
+
+        if (has2D) {
+            const auto cache = compositionRigidSnapshots_.find(compositionId);
+            if (cache == compositionRigidSnapshots_.end()) return false;
+            const auto snapshot = cache->second.find(frame);
+            if (snapshot == cache->second.end() ||
+                !world2D->canRestoreSnapshot(snapshot->second)) return false;
+        }
+        if (has3D) {
+            const auto cache = compositionRigid3DSnapshots_.find(compositionId);
+            if (cache == compositionRigid3DSnapshots_.end()) return false;
+            const auto snapshot = cache->second.find(frame);
+            if (snapshot == cache->second.end() ||
+                !world3D->canRestoreSnapshot(snapshot->second)) return false;
+        }
+
+        if (has2D && !world2D->restoreSnapshot(
+                compositionRigidSnapshots_.at(compositionId).at(frame))) {
+            return false;
+        }
+        if (has3D && !world3D->restoreSnapshot(
+                compositionRigid3DSnapshots_.at(compositionId).at(frame))) {
+            return false;
+        }
+        return true;
+    }
+
+    void invalidateCompositionRigidSnapshots(CompositionID compositionId) {
+        compositionRigidSnapshots_.erase(compositionId);
+        compositionRigid3DSnapshots_.erase(compositionId);
+    }
+
     void update(float dt, float gravityX = 0.0f, float gravityY = 9.8f,
                 bool includeCompositionRigidWorlds = true) {
         if (dt <= 0.0f) return;
@@ -2019,6 +2190,8 @@ public:
         pendingMaterialFractureEvents_.clear();
         rigidWorlds_.clear();
         compositionRigidWorlds_.clear();
+        compositionRigidWorlds3D_.clear();
+        compositionRigid3DSnapshots_.clear();
         invalidatePhysicsSnapshots();
         timelineAccumulator_ = 0.0f;
 #ifdef ARTIFACT_ENABLE_PYRO
@@ -2028,6 +2201,20 @@ public:
     }
 
 private:
+    SharedPtr<Physics3DWorld> createCompositionRigidWorld3D(
+        CompositionID compositionId) {
+        auto world = makeShared<Physics3DWorld>();
+        compositionRigidWorlds3D_[compositionId] = world;
+        invalidateCompositionRigidSnapshots(compositionId);
+        return world;
+    }
+
+    SharedPtr<Physics3DWorld> getCompositionRigidWorld3D(
+        CompositionID compositionId) {
+        auto it = compositionRigidWorlds3D_.find(compositionId);
+        return it != compositionRigidWorlds3D_.end() ? it->second : nullptr;
+    }
+
     static constexpr std::size_t kGranularWorldStateBudgetBytes =
         64u * 1024u * 1024u;
 
@@ -2330,6 +2517,11 @@ private:
     PhysicsOrderedRegistry<
         CompositionID, PhysicsOrderedRegistry<int64_t, Physics2DSnapshot>>
         compositionRigidSnapshots_;
+    PhysicsOrderedRegistry<CompositionID, SharedPtr<Physics3DWorld>>
+        compositionRigidWorlds3D_;
+    PhysicsOrderedRegistry<
+        CompositionID, PhysicsOrderedRegistry<int64_t, Physics3DSnapshot>>
+        compositionRigid3DSnapshots_;
 #ifdef ARTIFACT_ENABLE_PYRO
     PhysicsOrderedRegistry<LayerID, SharedPtr<PyroSimulation>> pyroSimulations_;
 #endif
