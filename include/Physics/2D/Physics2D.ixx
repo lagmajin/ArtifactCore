@@ -414,6 +414,7 @@ export namespace ArtifactCore {
         bool updateLayerJointSettings(
             LayerID owner, const Physics2DJointSettings& settings);
         float layerJointForce(LayerID owner) const;
+        float layerJointTorque(LayerID owner) const;
 
         // Runtime-only cursor constraint. This is deliberately separate from
         // component-owned joints so it cannot replace or break a saved joint.

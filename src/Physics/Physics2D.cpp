@@ -753,6 +753,14 @@ namespace ArtifactCore {
         return 0.0f;
     }
 
+    float Physics2D::layerJointTorque(LayerID owner) const {
+        for (const auto& joint : impl_->layerJoints) {
+            if (joint.owner != owner || !b2Joint_IsValid(joint.id)) continue;
+            return std::abs(b2Joint_GetConstraintTorque(joint.id));
+        }
+        return 0.0f;
+    }
+
     bool Physics2D::startMouseDrag(
         LayerID owner, SharedPtr<RigidBody2D> body, QVector2D target,
         float hertz, float dampingRatio, float maxForce) {
