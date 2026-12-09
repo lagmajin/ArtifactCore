@@ -51,7 +51,14 @@ namespace ArtifactCore {
         NamedVector<SharedPtr<RigidBody2D>> bodies{
             makeNamedVector<SharedPtr<RigidBody2D>>(ContainerName{"Physics2DBodies"})};
         std::vector<b2JointId> joints;
-        struct LayerJoint { LayerID owner; b2JointId id; };
+        struct LayerJoint {
+            LayerID owner;
+            b2JointId id;
+            int type = -1;
+            float capturedLength = 0.0f;
+            Physics2DJointSettings settings{};
+            bool hasSettings = false;
+        };
         NamedVector<LayerJoint> layerJoints{
             makeNamedVector<LayerJoint>(ContainerName{"Physics2DLayerJoints"})};
         NamedVector<LayerJoint> mouseJoints{
@@ -456,8 +463,21 @@ namespace ArtifactCore {
     }
 
     void Physics2D::setLayerJoint(LayerID owner, b2JointId jointId) {
+        setLayerJoint(owner, jointId, -1);
+    }
+
+    void Physics2D::setLayerJoint(LayerID owner, b2JointId jointId, int type) {
         removeLayerJoint(owner);
-        if (b2Joint_IsValid(jointId)) impl_->layerJoints.add(Impl::LayerJoint{owner, jointId});
+        if (b2Joint_IsValid(jointId)) {
+            Impl::LayerJoint layerJoint;
+            layerJoint.owner = owner;
+            layerJoint.id = jointId;
+            layerJoint.type = type;
+            if (type == 0 || type == 3 || type == 4) {
+                layerJoint.capturedLength = b2DistanceJoint_GetLength(jointId);
+            }
+            impl_->layerJoints.add(std::move(layerJoint));
+        }
     }
 
     bool Physics2D::hasLayerJoint(LayerID owner) const {
@@ -473,6 +493,255 @@ namespace ArtifactCore {
         }
         impl_->layerJoints.removeIf(
             [owner](const Impl::LayerJoint& joint) { return joint.owner == owner; });
+    }
+
+    bool Physics2D::updateLayerJointSettings(
+        LayerID owner, const Physics2DJointSettings& settings) {
+        if (settings.type < 0 || settings.type > 7 ||
+            !std::isfinite(settings.length) ||
+            !std::isfinite(settings.springHertz) ||
+            !std::isfinite(settings.dampingRatio) ||
+            !std::isfinite(settings.springTargetAngleDegrees) ||
+            !std::isfinite(settings.lowerAngleDegrees) ||
+            !std::isfinite(settings.upperAngleDegrees) ||
+            !std::isfinite(settings.lowerTranslation) ||
+            !std::isfinite(settings.upperTranslation) ||
+            !std::isfinite(settings.motorSpeed) ||
+            !std::isfinite(settings.motorForce)) {
+            return false;
+        }
+
+        for (auto& joint : impl_->layerJoints) {
+            if (joint.owner != owner || joint.type != settings.type ||
+                !b2Joint_IsValid(joint.id)) {
+                continue;
+            }
+
+            Physics2DJointSettings applied = settings;
+            applied.springHertz = std::clamp(applied.springHertz, 0.0f, 120.0f);
+            applied.dampingRatio = std::clamp(applied.dampingRatio, 0.0f, 10.0f);
+            applied.motorForce = std::max(0.0f, applied.motorForce);
+            applied.lowerTranslation = std::min(
+                settings.lowerTranslation, settings.upperTranslation);
+            applied.upperTranslation = std::max(
+                settings.lowerTranslation, settings.upperTranslation);
+
+            constexpr float kDegreesToRadians =
+                0.01745329251994329577f;
+            constexpr float kMaxRevoluteLimitDegrees = 178.2f;
+            const float lowerAngle = std::clamp(
+                std::min(settings.lowerAngleDegrees, settings.upperAngleDegrees),
+                -kMaxRevoluteLimitDegrees, kMaxRevoluteLimitDegrees) *
+                kDegreesToRadians;
+            const float upperAngle = std::clamp(
+                std::max(settings.lowerAngleDegrees, settings.upperAngleDegrees),
+                -kMaxRevoluteLimitDegrees, kMaxRevoluteLimitDegrees) *
+                kDegreesToRadians;
+            const float motorSpeedRadians =
+                settings.motorSpeed * kDegreesToRadians;
+            bool changed = !joint.hasSettings;
+
+            if (settings.type == 0 || settings.type == 3 || settings.type == 4) {
+                const bool enableSpring = settings.type == 3 || settings.type == 4;
+                const bool enableRopeLimit = settings.type == 4;
+                const bool enableMotor = settings.motorEnabled &&
+                                         applied.motorForce > 0.0f;
+                changed = changed || settings.length != joint.settings.length ||
+                    applied.springHertz != joint.settings.springHertz ||
+                    applied.dampingRatio != joint.settings.dampingRatio ||
+                    enableSpring != joint.settings.springEnabled ||
+                    enableRopeLimit != joint.settings.linearLimitEnabled ||
+                    enableMotor != joint.settings.motorEnabled ||
+                    settings.motorSpeed != joint.settings.motorSpeed ||
+                    applied.motorForce != joint.settings.motorForce;
+                if (!joint.hasSettings ||
+                    settings.length != joint.settings.length) {
+                    const float length = settings.length > 0.0f
+                        ? settings.length : joint.capturedLength;
+                    b2DistanceJoint_SetLength(joint.id, length);
+                    if (enableRopeLimit) {
+                        b2DistanceJoint_SetLengthRange(
+                            joint.id, 0.005f, std::max(0.005f, length));
+                    }
+                }
+                if (!joint.hasSettings || enableSpring != joint.settings.springEnabled) {
+                    b2DistanceJoint_EnableSpring(joint.id, enableSpring);
+                }
+                if (!joint.hasSettings || applied.springHertz != joint.settings.springHertz) {
+                    b2DistanceJoint_SetSpringHertz(joint.id, applied.springHertz);
+                }
+                if (!joint.hasSettings || applied.dampingRatio != joint.settings.dampingRatio) {
+                    b2DistanceJoint_SetSpringDampingRatio(joint.id, applied.dampingRatio);
+                }
+                if (!joint.hasSettings || enableRopeLimit != joint.settings.linearLimitEnabled) {
+                    b2DistanceJoint_EnableLimit(joint.id, enableRopeLimit);
+                }
+                if (!joint.hasSettings || enableMotor != joint.settings.motorEnabled) {
+                    b2DistanceJoint_EnableMotor(joint.id, enableMotor);
+                }
+                if (!joint.hasSettings || settings.motorSpeed != joint.settings.motorSpeed) {
+                    b2DistanceJoint_SetMotorSpeed(joint.id, settings.motorSpeed);
+                }
+                if (!joint.hasSettings || applied.motorForce != joint.settings.motorForce) {
+                    b2DistanceJoint_SetMaxMotorForce(joint.id, applied.motorForce);
+                }
+                applied.springEnabled = enableSpring;
+                applied.linearLimitEnabled = enableRopeLimit;
+                applied.motorEnabled = enableMotor;
+            } else if (settings.type == 1 || settings.type == 2) {
+                const bool enableMotor = settings.type == 2 &&
+                                         settings.motorEnabled &&
+                                         applied.motorForce > 0.0f;
+                changed = changed || settings.springEnabled != joint.settings.springEnabled ||
+                    applied.springHertz != joint.settings.springHertz ||
+                    applied.dampingRatio != joint.settings.dampingRatio ||
+                    settings.springTargetAngleDegrees !=
+                        joint.settings.springTargetAngleDegrees ||
+                    settings.angleLimitEnabled != joint.settings.angleLimitEnabled ||
+                    lowerAngle != joint.settings.lowerAngleDegrees ||
+                    upperAngle != joint.settings.upperAngleDegrees ||
+                    enableMotor != joint.settings.motorEnabled ||
+                    motorSpeedRadians != joint.settings.motorSpeed ||
+                    applied.motorForce != joint.settings.motorForce;
+                if (!joint.hasSettings || settings.springEnabled != joint.settings.springEnabled) {
+                    b2RevoluteJoint_EnableSpring(joint.id, settings.springEnabled);
+                }
+                if (!joint.hasSettings || applied.springHertz != joint.settings.springHertz) {
+                    b2RevoluteJoint_SetSpringHertz(joint.id, applied.springHertz);
+                }
+                if (!joint.hasSettings || applied.dampingRatio != joint.settings.dampingRatio) {
+                    b2RevoluteJoint_SetSpringDampingRatio(joint.id, applied.dampingRatio);
+                }
+                if (!joint.hasSettings || settings.springTargetAngleDegrees !=
+                        joint.settings.springTargetAngleDegrees) {
+                    b2RevoluteJoint_SetTargetAngle(
+                        joint.id, settings.springTargetAngleDegrees *
+                                      kDegreesToRadians);
+                }
+                if (!joint.hasSettings || settings.angleLimitEnabled != joint.settings.angleLimitEnabled) {
+                    b2RevoluteJoint_EnableLimit(joint.id, settings.angleLimitEnabled);
+                }
+                if (!joint.hasSettings || lowerAngle != joint.settings.lowerAngleDegrees ||
+                    upperAngle != joint.settings.upperAngleDegrees) {
+                    b2RevoluteJoint_SetLimits(joint.id, lowerAngle, upperAngle);
+                }
+                if (!joint.hasSettings || enableMotor != joint.settings.motorEnabled) {
+                    b2RevoluteJoint_EnableMotor(joint.id, enableMotor);
+                }
+                if (!joint.hasSettings || motorSpeedRadians != joint.settings.motorSpeed) {
+                    b2RevoluteJoint_SetMotorSpeed(joint.id, motorSpeedRadians);
+                }
+                if (!joint.hasSettings || applied.motorForce != joint.settings.motorForce) {
+                    b2RevoluteJoint_SetMaxMotorTorque(joint.id, applied.motorForce);
+                }
+                applied.motorEnabled = enableMotor;
+                applied.motorSpeed = motorSpeedRadians;
+                applied.lowerAngleDegrees = lowerAngle;
+                applied.upperAngleDegrees = upperAngle;
+            } else if (settings.type == 5) {
+                const bool enableMotor = settings.motorEnabled &&
+                                         applied.motorForce > 0.0f;
+                changed = changed || settings.springEnabled != joint.settings.springEnabled ||
+                    applied.springHertz != joint.settings.springHertz ||
+                    applied.dampingRatio != joint.settings.dampingRatio ||
+                    settings.length != joint.settings.length ||
+                    settings.linearLimitEnabled != joint.settings.linearLimitEnabled ||
+                    applied.lowerTranslation != joint.settings.lowerTranslation ||
+                    applied.upperTranslation != joint.settings.upperTranslation ||
+                    enableMotor != joint.settings.motorEnabled ||
+                    settings.motorSpeed != joint.settings.motorSpeed ||
+                    applied.motorForce != joint.settings.motorForce;
+                if (!joint.hasSettings || settings.springEnabled != joint.settings.springEnabled) {
+                    b2PrismaticJoint_EnableSpring(joint.id, settings.springEnabled);
+                }
+                if (!joint.hasSettings || applied.springHertz != joint.settings.springHertz) {
+                    b2PrismaticJoint_SetSpringHertz(joint.id, applied.springHertz);
+                }
+                if (!joint.hasSettings || applied.dampingRatio != joint.settings.dampingRatio) {
+                    b2PrismaticJoint_SetSpringDampingRatio(joint.id, applied.dampingRatio);
+                }
+                if (!joint.hasSettings || settings.length != joint.settings.length) {
+                    b2PrismaticJoint_SetTargetTranslation(joint.id, settings.length);
+                }
+                if (!joint.hasSettings || settings.linearLimitEnabled != joint.settings.linearLimitEnabled) {
+                    b2PrismaticJoint_EnableLimit(joint.id, settings.linearLimitEnabled);
+                }
+                if (!joint.hasSettings || applied.lowerTranslation != joint.settings.lowerTranslation ||
+                    applied.upperTranslation != joint.settings.upperTranslation) {
+                    b2PrismaticJoint_SetLimits(joint.id, applied.lowerTranslation,
+                                               applied.upperTranslation);
+                }
+                if (!joint.hasSettings || enableMotor != joint.settings.motorEnabled) {
+                    b2PrismaticJoint_EnableMotor(joint.id, enableMotor);
+                }
+                if (!joint.hasSettings || settings.motorSpeed != joint.settings.motorSpeed) {
+                    b2PrismaticJoint_SetMotorSpeed(joint.id, settings.motorSpeed);
+                }
+                if (!joint.hasSettings || applied.motorForce != joint.settings.motorForce) {
+                    b2PrismaticJoint_SetMaxMotorForce(joint.id, applied.motorForce);
+                }
+                applied.motorEnabled = enableMotor;
+            } else if (settings.type == 6) {
+                const bool enableSpring = settings.springHertz > 0.0f;
+                const bool enableMotor = settings.motorEnabled &&
+                                         applied.motorForce > 0.0f;
+                changed = changed || enableSpring != joint.settings.springEnabled ||
+                    applied.springHertz != joint.settings.springHertz ||
+                    applied.dampingRatio != joint.settings.dampingRatio ||
+                    settings.linearLimitEnabled != joint.settings.linearLimitEnabled ||
+                    applied.lowerTranslation != joint.settings.lowerTranslation ||
+                    applied.upperTranslation != joint.settings.upperTranslation ||
+                    enableMotor != joint.settings.motorEnabled ||
+                    motorSpeedRadians != joint.settings.motorSpeed ||
+                    applied.motorForce != joint.settings.motorForce;
+                if (!joint.hasSettings || enableSpring != joint.settings.springEnabled) {
+                    b2WheelJoint_EnableSpring(joint.id, enableSpring);
+                }
+                if (!joint.hasSettings || applied.springHertz != joint.settings.springHertz) {
+                    b2WheelJoint_SetSpringHertz(joint.id, applied.springHertz);
+                }
+                if (!joint.hasSettings || applied.dampingRatio != joint.settings.dampingRatio) {
+                    b2WheelJoint_SetSpringDampingRatio(joint.id, applied.dampingRatio);
+                }
+                if (!joint.hasSettings || settings.linearLimitEnabled != joint.settings.linearLimitEnabled) {
+                    b2WheelJoint_EnableLimit(joint.id, settings.linearLimitEnabled);
+                }
+                if (!joint.hasSettings || applied.lowerTranslation != joint.settings.lowerTranslation ||
+                    applied.upperTranslation != joint.settings.upperTranslation) {
+                    b2WheelJoint_SetLimits(joint.id, applied.lowerTranslation,
+                                           applied.upperTranslation);
+                }
+                if (!joint.hasSettings || enableMotor != joint.settings.motorEnabled) {
+                    b2WheelJoint_EnableMotor(joint.id, enableMotor);
+                }
+                if (!joint.hasSettings || motorSpeedRadians != joint.settings.motorSpeed) {
+                    b2WheelJoint_SetMotorSpeed(joint.id, motorSpeedRadians);
+                }
+                if (!joint.hasSettings || applied.motorForce != joint.settings.motorForce) {
+                    b2WheelJoint_SetMaxMotorTorque(joint.id, applied.motorForce);
+                }
+                applied.springEnabled = enableSpring;
+                applied.motorEnabled = enableMotor;
+                applied.motorSpeed = motorSpeedRadians;
+            } else if (settings.type == 7) {
+                changed = changed || applied.springHertz != joint.settings.springHertz ||
+                    applied.dampingRatio != joint.settings.dampingRatio;
+                if (!joint.hasSettings || applied.springHertz != joint.settings.springHertz) {
+                    b2WeldJoint_SetLinearHertz(joint.id, applied.springHertz);
+                    b2WeldJoint_SetAngularHertz(joint.id, applied.springHertz);
+                }
+                if (!joint.hasSettings || applied.dampingRatio != joint.settings.dampingRatio) {
+                    b2WeldJoint_SetLinearDampingRatio(joint.id, applied.dampingRatio);
+                    b2WeldJoint_SetAngularDampingRatio(joint.id, applied.dampingRatio);
+                }
+            }
+
+            if (changed) b2Joint_WakeBodies(joint.id);
+            joint.settings = applied;
+            joint.hasSettings = true;
+            return true;
+        }
+        return false;
     }
 
     float Physics2D::layerJointForce(LayerID owner) const {
@@ -583,11 +852,14 @@ namespace ArtifactCore {
         jointDef.referenceAngle = bodyB->angle() - bodyA->angle();
         jointDef.enableLimit = enableAngleLimit;
         constexpr float kDegreesToRadians = 0.01745329251994329577f;
+        constexpr float kMaxLimitDegrees = 178.2f;
         if (enableAngleLimit) {
-            jointDef.lowerAngle = std::min(lowerAngleDegrees, upperAngleDegrees) *
-                                  kDegreesToRadians;
-            jointDef.upperAngle = std::max(lowerAngleDegrees, upperAngleDegrees) *
-                                  kDegreesToRadians;
+            jointDef.lowerAngle = std::clamp(
+                std::min(lowerAngleDegrees, upperAngleDegrees),
+                -kMaxLimitDegrees, kMaxLimitDegrees) * kDegreesToRadians;
+            jointDef.upperAngle = std::clamp(
+                std::max(lowerAngleDegrees, upperAngleDegrees),
+                -kMaxLimitDegrees, kMaxLimitDegrees) * kDegreesToRadians;
         }
         jointDef.enableMotor = enableMotor && maxMotorTorque > 0.0f;
         jointDef.motorSpeed = motorSpeedDegreesPerSecond * kDegreesToRadians;

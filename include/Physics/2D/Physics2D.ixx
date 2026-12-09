@@ -295,6 +295,26 @@ export namespace ArtifactCore {
         std::vector<RigidBodySnapshot2D> bodies;
     };
 
+    // Authored controls for a layer-owned joint. Values are applied in place
+    // so animated controls do not destroy and recreate the constraint.
+    struct Physics2DJointSettings {
+        int type = 0;
+        float length = 0.0f;
+        float springHertz = 5.0f;
+        float dampingRatio = 0.7f;
+        bool springEnabled = false;
+        float springTargetAngleDegrees = 0.0f;
+        bool angleLimitEnabled = false;
+        float lowerAngleDegrees = -45.0f;
+        float upperAngleDegrees = 45.0f;
+        bool linearLimitEnabled = false;
+        float lowerTranslation = -100.0f;
+        float upperTranslation = 100.0f;
+        bool motorEnabled = false;
+        float motorSpeed = 0.0f;
+        float motorForce = 100.0f;
+    };
+
     // ─────────────────────────────────────────────────────────
     // Physics2DWorld
     // Box2D v3のb2WorldIdを管理し、シミュレーションを進める
@@ -388,8 +408,11 @@ export namespace ArtifactCore {
         void clearJoints();
         // One component-owned joint per layer; unrelated joints stay alive.
         void setLayerJoint(LayerID owner, b2JointId jointId);
+        void setLayerJoint(LayerID owner, b2JointId jointId, int type);
         bool hasLayerJoint(LayerID owner) const;
         void removeLayerJoint(LayerID owner);
+        bool updateLayerJointSettings(
+            LayerID owner, const Physics2DJointSettings& settings);
         float layerJointForce(LayerID owner) const;
 
         // Runtime-only cursor constraint. This is deliberately separate from
