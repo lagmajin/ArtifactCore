@@ -350,7 +350,10 @@ export namespace ArtifactCore {
         b2JointId addRevoluteJoint(SharedPtr<RigidBody2D> bodyA, SharedPtr<RigidBody2D> bodyB,
                                    QVector2D anchor, bool enableAngleLimit = false,
                                    float lowerAngleDegrees = 0.0f,
-                                   float upperAngleDegrees = 0.0f);
+                                   float upperAngleDegrees = 0.0f,
+                                   bool enableMotor = false,
+                                   float motorSpeedDegreesPerSecond = 0.0f,
+                                   float maxMotorTorque = 0.0f);
         b2JointId addPrismaticJoint(SharedPtr<RigidBody2D> bodyA,
                                     SharedPtr<RigidBody2D> bodyB,
                                     QVector2D anchor, QVector2D axis,

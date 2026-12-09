@@ -547,11 +547,17 @@ namespace ArtifactCore {
 
     b2JointId Physics2D::addRevoluteJoint(SharedPtr<RigidBody2D> bodyA, SharedPtr<RigidBody2D> bodyB,
                                           QVector2D anchor, bool enableAngleLimit,
-                                          float lowerAngleDegrees, float upperAngleDegrees) {
+                                          float lowerAngleDegrees, float upperAngleDegrees,
+                                          bool enableMotor, float motorSpeedDegreesPerSecond,
+                                          float maxMotorTorque) {
         if (!bodyA || !bodyB || bodyA == bodyB ||
             !b2Body_IsValid(bodyA->getId()) || !b2Body_IsValid(bodyB->getId())) return b2_nullJointId;
         if (b2StoreWorldId(b2Body_GetWorld(bodyA->getId())) != b2StoreWorldId(impl_->worldId) ||
             b2StoreWorldId(b2Body_GetWorld(bodyB->getId())) != b2StoreWorldId(impl_->worldId)) return b2_nullJointId;
+        if (!std::isfinite(anchor.x()) || !std::isfinite(anchor.y()) ||
+            !std::isfinite(lowerAngleDegrees) || !std::isfinite(upperAngleDegrees) ||
+            !std::isfinite(motorSpeedDegreesPerSecond) ||
+            !std::isfinite(maxMotorTorque)) return b2_nullJointId;
 
         b2RevoluteJointDef jointDef = b2DefaultRevoluteJointDef();
         jointDef.bodyIdA = bodyA->getId();
@@ -559,13 +565,16 @@ namespace ArtifactCore {
         jointDef.localAnchorA = b2Body_GetLocalPoint(bodyA->getId(), b2Vec2{anchor.x(), anchor.y()});
         jointDef.localAnchorB = b2Body_GetLocalPoint(bodyB->getId(), b2Vec2{anchor.x(), anchor.y()});
         jointDef.enableLimit = enableAngleLimit;
+        constexpr float kDegreesToRadians = 0.01745329251994329577f;
         if (enableAngleLimit) {
-            constexpr float kDegreesToRadians = 0.01745329251994329577f;
             jointDef.lowerAngle = std::min(lowerAngleDegrees, upperAngleDegrees) *
                                   kDegreesToRadians;
             jointDef.upperAngle = std::max(lowerAngleDegrees, upperAngleDegrees) *
                                   kDegreesToRadians;
         }
+        jointDef.enableMotor = enableMotor && maxMotorTorque > 0.0f;
+        jointDef.motorSpeed = motorSpeedDegreesPerSecond * kDegreesToRadians;
+        jointDef.maxMotorTorque = std::max(0.0f, maxMotorTorque);
 
         const b2JointId jointId = b2CreateRevoluteJoint(impl_->worldId, &jointDef);
         if (!B2_IS_NULL(jointId)) {
