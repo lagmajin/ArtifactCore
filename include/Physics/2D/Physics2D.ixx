@@ -299,6 +299,7 @@ export namespace ArtifactCore {
     // so animated controls do not destroy and recreate the constraint.
     struct Physics2DJointSettings {
         int type = 0;
+        bool collideConnected = false;
         float length = 0.0f;
         float springHertz = 5.0f;
         float dampingRatio = 0.7f;

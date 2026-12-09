@@ -736,6 +736,15 @@ namespace ArtifactCore {
                 }
             }
 
+            const bool collideConnectedChanged =
+                !joint.hasSettings ||
+                settings.collideConnected != joint.settings.collideConnected;
+            changed = changed || collideConnectedChanged;
+            if (collideConnectedChanged) {
+                b2Joint_SetCollideConnected(joint.id,
+                                            settings.collideConnected);
+            }
+
             if (changed) b2Joint_WakeBodies(joint.id);
             joint.settings = applied;
             joint.hasSettings = true;
