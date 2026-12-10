@@ -9,7 +9,8 @@ module Image.Cryptomatte.Pixel;
 namespace ArtifactCore::Image::Cryptomatte {
 namespace {
 std::uint32_t hashName(const QByteArray& bytes) {
-    // MurmurHash3 x86 32, truncated to Cryptomatte's 24-bit payload.
+    // MurmurHash3 x86 32 (seed 0), exponent-adjusted per the Cryptomatte
+    // specification so the resulting float bits are never denormal/Inf/NaN.
     const auto* data = reinterpret_cast<const std::uint8_t*>(bytes.constData());
     const std::size_t length = static_cast<std::size_t>(bytes.size());
     std::uint32_t hash = 0;
@@ -46,7 +47,11 @@ std::uint32_t hashName(const QByteArray& bytes) {
     hash ^= hash >> 13;
     hash *= 0xc2b2ae35u;
     hash ^= hash >> 16;
-    return hash & 0x00ffffffu;
+    // Specification exponent fix: exponents 0 and 255 would produce denormal
+    // or non-finite floats, so toggle bit 23 to move them to 1 and 254.
+    const std::uint32_t exponent = (hash >> 23) & 0xffu;
+    if (exponent == 0u || exponent == 255u) hash ^= (1u << 23);
+    return hash;
 }
 }
 
@@ -55,14 +60,21 @@ std::uint32_t CryptoSample::nameToId(const QString& objectName) {
 }
 
 float CryptoSample::nameToFloat(const QString& objectName) {
-    return static_cast<float>(nameToId(objectName));
+    // Specification conversion "uint32_to_float32": bit reinterpretation of
+    // the (exponent-adjusted) hash, not a numeric cast.
+    const std::uint32_t bits = nameToId(objectName);
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
 }
 
 std::uint32_t CryptoSample::floatToId(float encodedId) {
-    if (!std::isfinite(encodedId) || encodedId <= 0.0f) {
-        return 0u;
-    }
-    return static_cast<std::uint32_t>(encodedId);
+    // Exact inverse of nameToFloat: reinterpret the float bits. Specification
+    // IDs may be negative (sign bit set), so no range filtering is applied;
+    // a pixel value of exactly 0.0f maps to background ID 0.
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &encodedId, sizeof(bits));
+    return bits;
 }
 
 void CryptoPixel::addSample(float id, float coverage) {
@@ -92,7 +104,7 @@ void CryptoPixel::addSample(float id, float coverage) {
 }
 
 void CryptoPixel::addSample(const QString& objectName, float coverage) {
-    addSample(static_cast<float>(CryptoSample::nameToId(objectName)), coverage);
+    addSample(CryptoSample::nameToFloat(objectName), coverage);
 }
 
 void CryptoPixel::clear() { count_ = 0; }

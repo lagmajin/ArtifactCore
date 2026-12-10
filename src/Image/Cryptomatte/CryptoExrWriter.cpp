@@ -35,7 +35,9 @@ CryptoExrWriteResult CryptoExrWriter::write(const QString& filePath,
     const int channels = ranks * 4;
     OIIO::ImageSpec spec(image.width(), image.height(), channels, OIIO::TypeDesc::FLOAT);
     const QString prefix = layerName(layer);
-    const char* suffixes[] = {"R", "G", "B", "A"};
+    // Reference readers discover cryptomatte layers by a ".red"/".r" channel
+    // suffix; use the full lowercase component names for every pair member.
+    const char* suffixes[] = {"red", "green", "blue", "alpha"};
     spec.channelnames.clear();
     for (int rank = 0; rank < ranks; ++rank) {
         for (const char* suffix : suffixes)
@@ -44,15 +46,19 @@ CryptoExrWriteResult CryptoExrWriter::write(const QString& filePath,
                                             .arg(rank, 2, 10, QLatin1Char('0'))
                                             .arg(QLatin1String(suffix)).toUtf8().constData());
     }
+    // Specification metadata key: the first seven lowercase hex digits of the
+    // type name's ID float bits (the eighth digit is dropped).
     const QString manifestId = QString::number(CryptoSample::nameToId(prefix), 16)
-                                   .rightJustified(8, QLatin1Char('0')).toUpper();
+                                   .rightJustified(8, QLatin1Char('0')).left(7);
     const QString metadataPrefix = QStringLiteral("cryptomatte/%1/").arg(manifestId);
     const QByteArray manifest = image.manifest().toMetadata().toUtf8();
     const QByteArray metadataName = (metadataPrefix + QStringLiteral("name")).toUtf8();
     const QByteArray metadataHash = (metadataPrefix + QStringLiteral("hash")).toUtf8();
+    const QByteArray metadataConversion = (metadataPrefix + QStringLiteral("conversion")).toUtf8();
     const QByteArray metadataManifest = (metadataPrefix + QStringLiteral("manifest")).toUtf8();
     spec.attribute(metadataName.constData(), prefix.toUtf8().constData());
     spec.attribute(metadataHash.constData(), "MurmurHash3_32");
+    spec.attribute(metadataConversion.constData(), "uint32_to_float32");
     spec.attribute(metadataManifest.constData(), manifest.constData());
     spec.attribute("cryptomatte/num_layers", ranks);
 

@@ -40,6 +40,14 @@ public:
     void fromIdCoverageBuffers(const std::vector<float>& ids,
                                const std::vector<float>& coverage,
                                int width, int height);
+    // Ranked intake: up to two (id, coverage) pairs per pixel, stored as the
+    // first rank's two samples. Pairs with ID exactly 0.0f (background) or a
+    // non-finite value are skipped; specification IDs may be negative.
+    void fromRankedBuffers(const std::vector<float>& id0,
+                           const std::vector<float>& coverage0,
+                           const std::vector<float>& id1,
+                           const std::vector<float>& coverage1,
+                           int width, int height);
     void generateRankLayers(CryptoLayer layer, int rank,
                             std::vector<float>& outR, std::vector<float>& outG) const;
     void generateRankLayers(CryptoLayer layer, int rank,

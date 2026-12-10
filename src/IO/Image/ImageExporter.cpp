@@ -26,6 +26,8 @@ module IO.ImageExporter;
 
 import Image.ExportOptions;
 import Image.Utils;
+import Image.Cryptomatte.Image;
+import Image.Cryptomatte.Pixel;
 import Image.MultiChannelImage;
 import Image.ImageF32x4_RGBA;
 import Memory.SharedPtr;
@@ -655,16 +657,24 @@ void applyStringAttributes(OIIO::ImageSpec& spec,
     }
 }
 
-bool hasCryptomatteLayer(const ArtifactCore::ImageExportOptions& options,
-                         const QString& standardId)
+struct CryptomatteLayerAttribute {
+    QString prefix;
+    int ranks = 0;
+    QByteArray manifest;
+};
+
+// Specification metadata key: first seven lowercase hex digits of the layer
+// name's ID float bits (the eighth digit is dropped).
+QString cryptomatteMetadataKey(const QString& layerName)
 {
-    const QString prefix = QStringLiteral("cryptomatte/%1/").arg(standardId);
-    return options.stringAttributes.contains(prefix + QStringLiteral("name")) &&
-           options.stringAttributes.contains(prefix + QStringLiteral("manifest"));
+    return QString::number(ArtifactCore::Image::Cryptomatte::CryptoSample::nameToId(layerName), 16)
+        .rightJustified(8, QLatin1Char('0')).left(7);
 }
 } // namespace
 
-ImageExportResult ImageExporter::writeMultiChannel(const MultiChannelImage& multiImage, const QString& filePath, const ImageExportOptions& options)
+ImageExportResult ImageExporter::writeMultiChannel(const MultiChannelImage& multiImage, const QString& filePath, const ImageExportOptions& options,
+                                                   const Image::Cryptomatte::CryptoImage* cryptomatteObject,
+                                                   const Image::Cryptomatte::CryptoImage* cryptomatteMaterial)
 {
     using namespace OIIO;
     if (multiImage.isEmpty()) {
@@ -696,54 +706,42 @@ ImageExportResult ImageExporter::writeMultiChannel(const MultiChannelImage& mult
     }
 
     std::vector<std::vector<float>> syntheticStorage;
-    const auto alphaChannel = multiImage.getChannel(ChannelType::Alpha);
-    auto appendDraftCryptomatteChannels =
-        [&](ChannelType type, const QString& standardId, const QString& layerName) {
-            if (!hasCryptomatteLayer(options, standardId)) {
+    std::vector<CryptomatteLayerAttribute> cryptomatteAttributes;
+    // Specification-shaped Cryptomatte layers are appended only from ranked
+    // CryptoImage data supplied by the caller. The former draft synthesis
+    // (single ObjectId channel + alpha coverage under hardcoded metadata
+    // keys) could never produce ranked pairs and is removed; callers that
+    // previously relied on stringAttributes keys get no cryptomatte channels.
+    auto appendCryptomatteChannels =
+        [&](const Image::Cryptomatte::CryptoImage* image, const QString& layerName) {
+            if (!image || image->width() != width || image->height() != height) {
                 return;
             }
-            auto sourceChannel = multiImage.getChannel(type);
-            if (!sourceChannel || !sourceChannel->data() || sourceChannel->size() == 0) {
-                return;
-            }
-
-            constexpr const char* kSuffixes[] = {"R", "G", "B", "A"};
-            for (int component = 0; component < 4; ++component) {
-                syntheticStorage.emplace_back(pixelCount, 0.0f);
-                const int syntheticIndex =
-                    static_cast<int>(syntheticStorage.size()) - 1;
-                auto& dst = syntheticStorage.back();
-                Parallel::ForPixels(0, height, width, height,
-                              [&](int y) {
-                                  const std::size_t rowStart =
-                                      static_cast<std::size_t>(y) * width;
-                                  for (int x = 0; x < width; ++x) {
-                                      const std::size_t i = rowStart + x;
-                                      if (component == 0) {
-                                          dst[i] = sourceChannel->data()[i];
-                                      } else if (component == 1) {
-                                          const float coverage =
-                                              (alphaChannel && alphaChannel->data() &&
-                                               alphaChannel->size() > i)
-                                                  ? std::clamp(alphaChannel->data()[i], 0.0f, 1.0f)
-                                                  : (sourceChannel->data()[i] > 0.0f ? 1.0f : 0.0f);
-                                          dst[i] = sourceChannel->data()[i] > 0.0f ? coverage : 0.0f;
-                                      }
-                                  }
-                              });
-                channelNames.push_back(
-                    QStringLiteral("%1.%2")
-                        .arg(layerName, QString::fromLatin1(kSuffixes[component])));
-                channelData.push_back(nullptr);
-                syntheticChannelIndices.push_back(syntheticIndex);
+            constexpr const char* kSuffixes[] = {"red", "green", "blue", "alpha"};
+            int ranks = std::clamp(image->maxRank(), 1, 8);
+            cryptomatteAttributes.push_back(
+                CryptomatteLayerAttribute{layerName, ranks, image->manifest().toMetadata().toUtf8()});
+            for (int rank = 0; rank < ranks; ++rank) {
+                std::vector<float> id0, coverage0, id1, coverage1;
+                image->generateRankLayers(Image::Cryptomatte::CryptoLayer::Object, rank,
+                                          id0, coverage0, id1, coverage1);
+                const std::vector<float>* planes[4] = {&id0, &coverage0, &id1, &coverage1};
+                for (int component = 0; component < 4; ++component) {
+                    syntheticStorage.push_back(*planes[component]);
+                    const int syntheticIndex =
+                        static_cast<int>(syntheticStorage.size()) - 1;
+                    channelNames.push_back(
+                        QStringLiteral("%1%2.%3")
+                            .arg(layerName)
+                            .arg(rank, 2, 10, QLatin1Char('0'))
+                            .arg(QLatin1String(kSuffixes[component])));
+                    channelData.push_back(nullptr);
+                    syntheticChannelIndices.push_back(syntheticIndex);
+                }
             }
         };
-    appendDraftCryptomatteChannels(ChannelType::ObjectId,
-                                   QStringLiteral("00000000"),
-                                   QStringLiteral("CryptoObject00"));
-    appendDraftCryptomatteChannels(ChannelType::MaterialId,
-                                   QStringLiteral("00000001"),
-                                   QStringLiteral("CryptoMaterial00"));
+    appendCryptomatteChannels(cryptomatteObject, QStringLiteral("CryptoObject"));
+    appendCryptomatteChannels(cryptomatteMaterial, QStringLiteral("CryptoMaterial"));
 
     if (channelNames.empty()) {
         return makeError("validate", "Need at least one channel for multi-channel export.");
@@ -770,6 +768,27 @@ ImageExportResult ImageExporter::writeMultiChannel(const MultiChannelImage& mult
         return makeError("encode.metadata", iccError);
     }
     applyStringAttributes(spec, options);
+    // Specification Cryptomatte header attributes for every appended layer.
+    // num_layers counts total rank layers across the appended types; readers
+    // that scan attributes do not depend on it, but the standalone writer
+    // emits the same field so combined files stay consistent.
+    int cryptomatteRankTotal = 0;
+    for (const auto& layer : cryptomatteAttributes) {
+        cryptomatteRankTotal += layer.ranks;
+        const QString metaPrefix =
+            QStringLiteral("cryptomatte/%1/").arg(cryptomatteMetadataKey(layer.prefix));
+        spec.attribute((metaPrefix + QStringLiteral("name")).toUtf8().constData(),
+                       layer.prefix.toUtf8().constData());
+        spec.attribute((metaPrefix + QStringLiteral("hash")).toUtf8().constData(),
+                       "MurmurHash3_32");
+        spec.attribute((metaPrefix + QStringLiteral("conversion")).toUtf8().constData(),
+                       "uint32_to_float32");
+        spec.attribute((metaPrefix + QStringLiteral("manifest")).toUtf8().constData(),
+                       layer.manifest.constData());
+    }
+    if (!cryptomatteAttributes.empty()) {
+        spec.attribute("cryptomatte/num_layers", cryptomatteRankTotal);
+    }
 
     // Build interleaved pixel buffer
     std::vector<float> interleaved(pixelCount * nch, 0.0f);

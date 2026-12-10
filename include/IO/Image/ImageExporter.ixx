@@ -14,6 +14,7 @@ export module IO.ImageExporter;
 import Image.ExportOptions;
 import Image.MultiChannelImage;
 import Image.ImageF32x4_RGBA;
+import Image.Cryptomatte.Image;
 
 export namespace ArtifactCore {
 
@@ -43,8 +44,13 @@ public:
     std::future<ImageExportResult> writeAsync(const OIIO::ImageBuf& image, const QString& filePath, const ImageExportOptions& options);
     std::future<ImageExportResult> writeAsync(const QImage& image, const QString& filePath, const ImageExportOptions& options);
 
-    // Multi-channel (AOV) export: writes named channels to EXR / multi-channel formats
-    ImageExportResult writeMultiChannel(const MultiChannelImage& multiImage, const QString& filePath, const ImageExportOptions& options);
+    // Multi-channel (AOV) export: writes named channels to EXR / multi-channel formats.
+    // When cryptomatteObject/cryptomatteMaterial are provided, specification-shaped
+    // Cryptomatte rank channels and header attributes are appended to the same file;
+    // the flat ObjectId/MaterialId AOV channels remain available independently.
+    ImageExportResult writeMultiChannel(const MultiChannelImage& multiImage, const QString& filePath, const ImageExportOptions& options,
+                                        const Image::Cryptomatte::CryptoImage* cryptomatteObject = nullptr,
+                                        const Image::Cryptomatte::CryptoImage* cryptomatteMaterial = nullptr);
     std::future<ImageExportResult> writeMultiChannelAsync(const MultiChannelImage& multiImage, const QString& filePath, const ImageExportOptions& options);
 
     // Test methods (used in AppMain)

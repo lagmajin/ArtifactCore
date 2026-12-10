@@ -37,9 +37,12 @@ std::uint32_t CryptoManifest::findHash(const QString& name) const {
 }
 
 QString CryptoManifest::toMetadata() const {
+    // Specification manifest shape: {"<name>":"<8 lowercase hex digits of the
+    // ID float bits>"}. entry.hash holds those bits (see CryptoSample::nameToId).
     QJsonObject manifest;
     for (const auto& entry : entries_)
-        manifest[QString::number(entry.hash, 16).rightJustified(8, QLatin1Char('0'))] = entry.originalName;
+        manifest[entry.originalName] =
+            QString::number(entry.hash, 16).rightJustified(8, QLatin1Char('0'));
     return QString::fromUtf8(QJsonDocument(manifest).toJson(QJsonDocument::Compact));
 }
 
@@ -77,8 +80,27 @@ void CryptoImage::fromIdCoverageBuffers(const std::vector<float>& ids,
     const auto count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
     if (ids.size() < count || coverage.size() < count) return;
     for (std::size_t i = 0; i < count; ++i) {
-        if (std::isfinite(ids[i]) && std::isfinite(coverage[i]) && ids[i] > 0.0f)
+        // Background is ID exactly 0.0f; specification IDs are bit patterns
+        // and are frequently negative, so only zero/non-finite are rejected.
+        if (std::isfinite(ids[i]) && std::isfinite(coverage[i]) && ids[i] != 0.0f)
             pixels_[i].addSample(ids[i], coverage[i]);
+    }
+}
+
+void CryptoImage::fromRankedBuffers(const std::vector<float>& id0,
+                                    const std::vector<float>& coverage0,
+                                    const std::vector<float>& id1,
+                                    const std::vector<float>& coverage1,
+                                    int width, int height) {
+    if (!resize(width, height)) return;
+    const auto count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    if (id0.size() < count || coverage0.size() < count ||
+        id1.size() < count || coverage1.size() < count) return;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (std::isfinite(id0[i]) && std::isfinite(coverage0[i]) && id0[i] != 0.0f)
+            pixels_[i].addSample(id0[i], coverage0[i]);
+        if (std::isfinite(id1[i]) && std::isfinite(coverage1[i]) && id1[i] != 0.0f)
+            pixels_[i].addSample(id1[i], coverage1[i]);
     }
 }
 
@@ -90,7 +112,7 @@ void CryptoImage::fromIdBuffer(const std::vector<float>& ids, int width, int hei
     const auto count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
     if (ids.size() < count) return;
     for (std::size_t i = 0; i < count; ++i) {
-        if (std::isfinite(ids[i]) && ids[i] > 0.0f) pixels_[i].addSample(ids[i], 1.0f);
+        if (std::isfinite(ids[i]) && ids[i] != 0.0f) pixels_[i].addSample(ids[i], 1.0f);
     }
 }
 
