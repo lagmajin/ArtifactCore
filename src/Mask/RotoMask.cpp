@@ -53,6 +53,23 @@ import Core.Parallel;
 
 namespace ArtifactCore {
 
+namespace {
+
+bool isFiniteAnimValue(const QPointF& value) {
+    return std::isfinite(value.x()) && std::isfinite(value.y());
+}
+
+bool isFiniteAnimValue(float value) {
+    return std::isfinite(value);
+}
+
+QPointF finitePointOrZero(const QPointF& point) {
+    return QPointF(std::isfinite(point.x()) ? point.x() : 0.0,
+                   std::isfinite(point.y()) ? point.y() : 0.0);
+}
+
+} // namespace
+
 // ============================================================================
 // 内部データ構造
 // ============================================================================
@@ -78,6 +95,9 @@ public:
     }
 
     void setValue(const T& val, double time) {
+        if (!std::isfinite(time) || !isFiniteAnimValue(val)) {
+            return;
+        }
         // 既存のキーフレームを探す
         for (auto& kf : keyframes_) {
             if (std::abs(kf.time - time) < 0.0001) {
@@ -178,6 +198,8 @@ struct VertexData {
     AnimatedValue<QPointF> inTangent;
     AnimatedValue<QPointF> outTangent;
     RotoMask::Interpolation interpolation = RotoMask::Interpolation::Bezier;
+    /// パス順序キー（ID採番順とは独立にセグメント挿入を可能にする）
+    double orderKey = 0.0;
 };
 
 // ============================================================================
@@ -188,6 +210,37 @@ class RotoMask::Impl {
 public:
     std::map<int, VertexData> vertices;
     int nextVertexID = 1;
+    double nextOrderKey = 1.0;
+
+    /// パス順序（orderKey順、同順ならID順）で頂点ペアへのポインタを返す
+    /// （読み取り経路で VertexData 全体をコピーしない）
+    std::vector<const std::pair<const int, VertexData>*> verticesInPathOrder() const {
+        std::vector<const std::pair<const int, VertexData>*> sorted;
+        sorted.reserve(vertices.size());
+        for (const auto& pair : vertices) {
+            sorted.push_back(&pair);
+        }
+        std::sort(sorted.begin(), sorted.end(),
+                  [](const std::pair<const int, VertexData>* a,
+                     const std::pair<const int, VertexData>* b) {
+                      if (a->second.orderKey != b->second.orderKey) {
+                          return a->second.orderKey < b->second.orderKey;
+                      }
+                      return a->first < b->first;
+                  });
+        return sorted;
+    }
+
+    /// 全頂点の順序キーを 1, 2, 3... に振り直す（挿入精度の枯渇時）
+    void renumberOrderKeys() {
+        const auto ordered = verticesInPathOrder();
+        double key = 1.0;
+        for (const auto* pair : ordered) {
+            vertices[pair->first].orderKey = key;
+            key += 1.0;
+        }
+        nextOrderKey = key;
+    }
     
     bool closed = true;
     bool inverted = false;
@@ -250,25 +303,33 @@ RotoMask::RotoMask() : impl_(new Impl()) {}
 
 RotoMask::~RotoMask() { delete impl_; }
 
-RotoMask::RotoMask(const RotoMask& other) : impl_(new Impl(*other.impl_)) {}
+RotoMask::RotoMask(const RotoMask& other) : impl_(new Impl()) {
+    if (other.impl_) {
+        *impl_ = *other.impl_;
+    }
+}
 
 RotoMask& RotoMask::operator=(const RotoMask& other) {
     if (this != &other) {
         delete impl_;
-        impl_ = new Impl(*other.impl_);
+        impl_ = new Impl();
+        if (other.impl_) {
+            *impl_ = *other.impl_;
+        }
     }
     return *this;
 }
 
+// ムーブ元を空の有効なマスクとして残し、ムーブ後の利用でもクラッシュしない
 RotoMask::RotoMask(RotoMask&& other) noexcept : impl_(other.impl_) {
-    other.impl_ = nullptr;
+    other.impl_ = new Impl();
 }
 
 RotoMask& RotoMask::operator=(RotoMask&& other) noexcept {
     if (this != &other) {
         delete impl_;
         impl_ = other.impl_;
-        other.impl_ = nullptr;
+        other.impl_ = new Impl();
     }
     return *this;
 }
@@ -281,16 +342,59 @@ RotoMask::VertexID RotoMask::addVertex(const QPointF& position) {
     return addVertex(position, QPointF(0, 0), QPointF(0, 0));
 }
 
-RotoMask::VertexID RotoMask::addVertex(const QPointF& position, 
-                                        const QPointF& inTangent, 
+RotoMask::VertexID RotoMask::addVertex(const QPointF& position,
+                                        const QPointF& inTangent,
                                         const QPointF& outTangent) {
     VertexData vd;
     vd.id = impl_->nextVertexID++;
-    vd.position.setDefaultValue(position);
-    vd.inTangent.setDefaultValue(inTangent);
-    vd.outTangent.setDefaultValue(outTangent);
+    vd.orderKey = impl_->nextOrderKey++;
+    vd.position.setDefaultValue(finitePointOrZero(position));
+    vd.inTangent.setDefaultValue(finitePointOrZero(inTangent));
+    vd.outTangent.setDefaultValue(finitePointOrZero(outTangent));
     impl_->vertices[vd.id] = vd;
     return vd.id;
+}
+
+RotoMask::VertexID RotoMask::insertVertexAfter(VertexID afterId, const QPointF& position) {
+    return insertVertexAfter(afterId, position, QPointF(0, 0), QPointF(0, 0));
+}
+
+RotoMask::VertexID RotoMask::insertVertexAfter(VertexID afterId, const QPointF& position,
+                                               const QPointF& inTangent,
+                                               const QPointF& outTangent) {
+    VertexData vd;
+    vd.id = impl_->nextVertexID++;
+    vd.position.setDefaultValue(finitePointOrZero(position));
+    vd.inTangent.setDefaultValue(finitePointOrZero(inTangent));
+    vd.outTangent.setDefaultValue(finitePointOrZero(outTangent));
+
+    const auto ordered = impl_->verticesInPathOrder();
+    int afterIndex = -1;
+    for (int i = 0; i < static_cast<int>(ordered.size()); ++i) {
+        if (ordered[static_cast<std::size_t>(i)]->first == afterId) {
+            afterIndex = i;
+        }
+    }
+
+    double key = 0.0;
+    if (afterIndex < 0 || afterIndex == static_cast<int>(ordered.size()) - 1) {
+        const double lastKey = ordered.empty() ? 0.0 : ordered.back()->second.orderKey;
+        key = std::max(impl_->nextOrderKey, lastKey + 1.0);
+        impl_->nextOrderKey = key + 1.0;
+    } else {
+        const std::size_t index = static_cast<std::size_t>(afterIndex);
+        const double lo = ordered[index]->second.orderKey;
+        const double hi = ordered[index + 1]->second.orderKey;
+        key = (lo + hi) * 0.5;
+        if (!(key > lo && key < hi)) {
+            impl_->renumberOrderKeys();
+            key = static_cast<double>(afterIndex) + 1.5;
+        }
+    }
+    vd.orderKey = key;
+    const VertexID id = vd.id;
+    impl_->vertices.emplace(id, std::move(vd));
+    return id;
 }
 
 void RotoMask::removeVertex(VertexID id) {
@@ -307,8 +411,8 @@ int RotoMask::vertexCount() const {
 
 std::vector<RotoMask::VertexID> RotoMask::vertexIDs() const {
     NamedVector<VertexID> ids;
-    for (const auto& pair : impl_->vertices) {
-        ids.push_back(pair.first);
+    for (const auto* pair : impl_->verticesInPathOrder()) {
+        ids.push_back(pair->first);
     }
     return ids.toStdVector();
 }
@@ -372,17 +476,14 @@ RotoVertex RotoMask::getVertex(VertexID id, double time) const {
 
 std::vector<RotoVertex> RotoMask::sampleVertices(double time) const {
     NamedVector<RotoVertex> result{makeNamedVector<RotoVertex>(ContainerName{"RotoMaskSampleVertices"})};
-    // ID順にソート（追加順を維持）
-    std::vector<std::pair<int, VertexData>> sorted;
-    sorted.insert(sorted.end(), impl_->vertices.begin(), impl_->vertices.end());
-    std::sort(sorted.begin(), sorted.end(), 
-              [](const auto& a, const auto& b) { return a.first < b.first; });
-    
-    for (const auto& pair : sorted) {
+    // パス順序でソート（ID採番順とは独立）
+    const auto sorted = impl_->verticesInPathOrder();
+
+    for (const auto* pair : sorted) {
         result.add(RotoVertex(
-            pair.second.position.valueAt(time),
-            pair.second.inTangent.valueAt(time),
-            pair.second.outTangent.valueAt(time)
+            pair->second.position.valueAt(time),
+            pair->second.inTangent.valueAt(time),
+            pair->second.outTangent.valueAt(time)
         ));
     }
     return result.toStdVector();
@@ -671,20 +772,34 @@ void RotoMask::rasterize(double time, int width, int height, float* outData) con
 QRectF RotoMask::boundingBox(double time) const {
     auto verts = sampleVertices(time);
     if (verts.empty()) return QRectF();
-    
+
+    // アンカーだけでなくベジェ外形（平坦化ポリゴン）から求める
+    const auto poly = impl_->toPolygon(verts, 16);
+    if (poly.empty()) return QRectF();
+
     qreal minX = std::numeric_limits<qreal>::max();
     qreal minY = std::numeric_limits<qreal>::max();
     qreal maxX = std::numeric_limits<qreal>::lowest();
     qreal maxY = std::numeric_limits<qreal>::lowest();
-    
-    for (const auto& v : verts) {
-        minX = std::min(minX, v.position.x());
-        minY = std::min(minY, v.position.y());
-        maxX = std::max(maxX, v.position.x());
-        maxY = std::max(maxY, v.position.y());
+    bool hasFinitePoint = false;
+
+    for (const auto& p : poly) {
+        if (!std::isfinite(p.x()) || !std::isfinite(p.y())) {
+            continue;
+        }
+        hasFinitePoint = true;
+        minX = std::min(minX, p.x());
+        minY = std::min(minY, p.y());
+        maxX = std::max(maxX, p.x());
+        maxY = std::max(maxY, p.y());
     }
-    
-    return QRectF(minX, minY, maxX - minX, maxY - minY);
+    if (!hasFinitePoint) return QRectF();
+
+    // ラスタライズで実際に影響する範囲（正の拡張とフェザー）まで広げる
+    const double pad = std::max(0.0, static_cast<double>(expansion(time)))
+        + std::max(0.0, static_cast<double>(feather(time)));
+    return QRectF(minX, minY, maxX - minX, maxY - minY)
+        .adjusted(-pad, -pad, pad, pad);
 }
 
 // ========================================
@@ -708,9 +823,11 @@ void RotoMask::copyKeyframesFrom(const RotoMask& other, double timeOffset) {
 
     impl_->vertices.clear();
     impl_->nextVertexID = other.impl_->nextVertexID;
+    impl_->nextOrderKey = other.impl_->nextOrderKey;
     for (const auto& [id, sourceVertex] : other.impl_->vertices) {
         VertexData vertex;
         vertex.id = id;
+        vertex.orderKey = sourceVertex.orderKey;
         vertex.interpolation = sourceVertex.interpolation;
         vertex.position.copyShiftedFrom(sourceVertex.position, timeOffset);
         vertex.inTangent.copyShiftedFrom(sourceVertex.inTangent, timeOffset);
@@ -720,27 +837,28 @@ void RotoMask::copyKeyframesFrom(const RotoMask& other, double timeOffset) {
 }
 
 void RotoMask::reverse() {
-    // 頂点順序を反転
+    // パス順序を反転する。頂点IDは保持するため、アニメーショントラックは
+    // 反転後も同じ頂点を指し続ける（旧実装のID再採番では参照が壊れた）。
+    auto ordered = impl_->verticesInPathOrder();
+    std::reverse(ordered.begin(), ordered.end());
     std::vector<std::pair<int, VertexData>> sorted;
-    sorted.insert(sorted.end(), impl_->vertices.begin(), impl_->vertices.end());
-    std::reverse(sorted.begin(), sorted.end());
-    
+    sorted.reserve(ordered.size());
+    for (const auto* pair : ordered) {
+        sorted.emplace_back(pair->first, pair->second);
+    }
+
     // タンジェントも反転
     for (auto& pair : sorted) {
         auto inT = pair.second.inTangent;
         pair.second.inTangent = pair.second.outTangent;
         pair.second.outTangent = inT;
     }
-    
-    // 新しいIDで再構築
+
     impl_->vertices.clear();
-    int newId = impl_->nextVertexID;
     for (auto& pair : sorted) {
-        pair.first = newId++;
-        pair.second.id = pair.first;
-        impl_->vertices[pair.first] = pair.second;
+        pair.second.orderKey = impl_->nextOrderKey++;
+        impl_->vertices.emplace(pair.first, std::move(pair.second));
     }
-    impl_->nextVertexID = newId;
 }
 
 } // namespace ArtifactCore

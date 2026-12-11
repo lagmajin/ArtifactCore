@@ -41,7 +41,9 @@ public:
     // 2. 次のフレームへのトラッキング伝播処理
     // 基準フレーム(baseImage)から次のフレーム(nextImage)へのオプティカルフローを計算し、
     // 前回のマスクを変形させて新しいフレーム用のマスクを高速に推定します。
-    void propagateToNextFrame(const void* previousImage, const void* currentImage);
+    // 戻り値 false の場合はマスクを更新していない（入力不正・基準マスクなし・計算失敗）。
+    // 伝播後のマスクはリマップで生じた中間alphaを保持する。二値化は呼び出し側の責務。
+    bool propagateToNextFrame(const void* previousImage, const void* currentImage);
 
     // 3. 現在計算されているアルファマスク(0~255)を取得
     const void* currentMask() const;

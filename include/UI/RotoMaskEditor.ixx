@@ -9,6 +9,7 @@ module;
 #include <QPen>
 #include <QBrush>
 #include <QCursor>
+#include <QColor>
 
 export module Core.UI.RotoMaskEditor;
 
@@ -64,6 +65,16 @@ public:
     /// 現在時刻を設定（アニメーション用）
     void setCurrentTime(double time);
     double currentTime() const;
+
+    // ========================================
+    // オニオンスキン（前後フレームのゴースト表示）
+    // ========================================
+
+    /// 前後時刻のマスク形状を半透明で重ねて表示するかを設定
+    void setOnionSkin(bool enabled, double previousTime, double nextTime);
+    bool onionSkinEnabled() const;
+    double onionPreviousTime() const;
+    double onionNextTime() const;
 
     // ========================================
     // 編集モード
@@ -174,6 +185,7 @@ private:
     // 描画ヘルパー
     void drawGrid(QPainter& painter);
     void drawPath(QPainter& painter);
+    void drawPathAtTime(QPainter& painter, double time, const QColor& color, double width);
     void drawVertices(QPainter& painter);
     void drawTangents(QPainter& painter);
     void drawSelection(QPainter& painter);
@@ -182,6 +194,7 @@ private:
     SelectionType hitTest(const QPointF& screenPos, int& outVertexIndex);
     int hitTestVertex(const QPointF& screenPos, double threshold = 10.0);
     int hitTestTangent(const QPointF& screenPos, bool isOutTangent, double threshold = 8.0);
+    int hitTestSegment(const QPointF& screenPos, double threshold = 8.0);
 };
 
 } // namespace ArtifactCore

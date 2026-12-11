@@ -54,7 +54,15 @@ public:
     
     /// 制御点付きで頂点を追加
     VertexID addVertex(const QPointF& position, const QPointF& inTangent, const QPointF& outTangent);
-    
+
+    /// 指定頂点の直後に頂点を挿入し、そのIDを返す（パス順序はID採番順とは独立）
+    /// afterId が存在しない場合は末尾に追加する
+    VertexID insertVertexAfter(VertexID afterId, const QPointF& position);
+
+    /// 制御点付きで指定頂点の直後に頂点を挿入
+    VertexID insertVertexAfter(VertexID afterId, const QPointF& position,
+                               const QPointF& inTangent, const QPointF& outTangent);
+
     /// 頂点を削除
     void removeVertex(VertexID id);
     
@@ -182,7 +190,7 @@ public:
     /// outData: float* (幅×高さの配列)
     void rasterize(double time, int width, int height, float* outData) const;
     
-    /// マスクのバウンディングボックスを取得
+    /// マスクのバウンディングボックスを取得（ベジェ外形と拡張/フェザー分を含む）
     QRectF boundingBox(double time) const;
     
     // ========================================
@@ -195,7 +203,7 @@ public:
     /// 他のマスクからキーフレームをコピー
     void copyKeyframesFrom(const RotoMask& other, double timeOffset = 0.0);
     
-    /// マスクを反転
+    /// パス方向を反転（頂点IDとアニメーショントラックは保持し、パス順序と入出力タンジェントだけを反転）
     void reverse();
     
 private:

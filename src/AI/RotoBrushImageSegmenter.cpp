@@ -1,4 +1,5 @@
 module;
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 #include <QString>
@@ -43,6 +44,19 @@ bool RotoBrushImageSegmenter::segment(
         impl_->lastErrorMessage = QStringLiteral("RotoBrush could not access canonical source pixels.");
         return false;
     }
+
+    // 前景ストロークが無いまま GrabCut を走らせると、エンジン側の中心矩形の
+    // 推定マスクがそのまま返ってしまう。未定義であることを明示的に失敗とする。
+    const bool hasForegroundStroke = std::any_of(
+        impl_->strokes.begin(), impl_->strokes.end(),
+        [](const RotoBrushStroke& stroke) {
+            return stroke.type == RotoBrushStrokeType::Foreground && !stroke.points.empty();
+        });
+    if (!hasForegroundStroke) {
+        foregroundMask.clear();
+        impl_->lastErrorMessage = QStringLiteral("RotoBrush requires at least one foreground stroke.");
+        return false;
+    }
     impl_->engine.updateBaseFrame(&sourceMat, impl_->strokes);
     const auto* mask = static_cast<const cv::Mat*>(impl_->engine.currentMask());
     if (!mask || mask->empty() || mask->type() != CV_8UC1) {
@@ -79,7 +93,11 @@ bool RotoBrushImageSegmenter::propagateToNextFrame(
         impl_->lastErrorMessage = QStringLiteral("RotoBrush propagation frames must have matching canonical dimensions.");
         return false;
     }
-    impl_->engine.propagateToNextFrame(&previousMat, &currentMat);
+    if (!impl_->engine.propagateToNextFrame(&previousMat, &currentMat)) {
+        foregroundMask.clear();
+        impl_->lastErrorMessage = QStringLiteral("RotoBrush propagation failed; the previous mask was not updated.");
+        return false;
+    }
     const auto* mask = static_cast<const cv::Mat*>(impl_->engine.currentMask());
     if (!mask || mask->empty() || mask->type() != CV_8UC1) {
         foregroundMask.clear();

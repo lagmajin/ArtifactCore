@@ -103,13 +103,29 @@ public:
     RotoSelection selection;
     
     // ドラッグ状態
+    enum class DragKind {
+        None,
+        Vertex,
+        InTangent,
+        OutTangent
+    };
     bool isDragging = false;
+    DragKind dragKind = DragKind::None;
     QPointF dragStartPos;
     QPointF dragOriginalValue;
-    
-    // 描画中の新しい頂点位置
+    QPointF dragOriginalInTangent;
+    QPointF dragOriginalOutTangent;
+
+    // 描画中の新しい頂点位置（ドラッグでタンジェントを引くペン操作用）
     bool isDrawing = false;
     QPointF lastDrawPos;
+    RotoMask::VertexID drawVertexId = -1;
+    QPointF drawPressPos;
+
+    // オニオンスキン
+    bool onionSkinEnabled = false;
+    double onionPrevTime = 0.0;
+    double onionNextTime = 0.0;
 
     // AE-style shortcut grammar state
     QElapsedTimer shortcutTimer;
@@ -184,6 +200,25 @@ void RotoMaskEditor::setCurrentTime(double time) {
 
 double RotoMaskEditor::currentTime() const {
     return impl_->currentTime;
+}
+
+void RotoMaskEditor::setOnionSkin(bool enabled, double previousTime, double nextTime) {
+    impl_->onionSkinEnabled = enabled;
+    impl_->onionPrevTime = previousTime;
+    impl_->onionNextTime = nextTime;
+    update();
+}
+
+bool RotoMaskEditor::onionSkinEnabled() const {
+    return impl_->onionSkinEnabled;
+}
+
+double RotoMaskEditor::onionPreviousTime() const {
+    return impl_->onionPrevTime;
+}
+
+double RotoMaskEditor::onionNextTime() const {
+    return impl_->onionNextTime;
 }
 
 // ========================================
@@ -358,7 +393,13 @@ void RotoMaskEditor::paintEvent(QPaintEvent* event) {
     if (impl_->showGrid) {
         drawGrid(painter);
     }
-    
+
+    // オニオンスキン（前後フレームのゴースト。現在のパスより下に描く）
+    if (impl_->onionSkinEnabled && impl_->mask) {
+        drawPathAtTime(painter, impl_->onionPrevTime, QColor(255, 140, 60, 110), 1.25);
+        drawPathAtTime(painter, impl_->onionNextTime, QColor(80, 180, 255, 110), 1.25);
+    }
+
     // パス
     drawPath(painter);
     
@@ -391,32 +432,36 @@ void RotoMaskEditor::drawGrid(QPainter& painter) {
 }
 
 void RotoMaskEditor::drawPath(QPainter& painter) {
+    drawPathAtTime(painter, impl_->currentTime, impl_->pathColor, 2.25);
+}
+
+void RotoMaskEditor::drawPathAtTime(QPainter& painter, double time,
+                                    const QColor& color, double width) {
     if (!impl_->mask) return;
-    
-    auto vertices = impl_->getCurrentVertices();
+
+    auto vertices = impl_->mask->sampleVertices(time);
     if (vertices.empty()) return;
-    
+
     // パスを構築
     QPainterPath path;
     auto screenPos = maskToScreen(vertices[0].position);
     path.moveTo(screenPos);
-    
+
     int n = static_cast<int>(vertices.size());
     int segments = impl_->mask->isClosed() ? n : n - 1;
-    
+
     for (int i = 0; i < segments; ++i) {
         const auto& v0 = vertices[i];
         const auto& v1 = vertices[(i + 1) % n];
-        
-        QPointF p0 = maskToScreen(v0.position);
+
         QPointF p1 = maskToScreen(v0.position + v0.outTangent);
         QPointF p2 = maskToScreen(v1.position + v1.inTangent);
         QPointF p3 = maskToScreen(v1.position);
-        
+
         path.cubicTo(p1, p2, p3);
     }
-    
-    painter.setPen(QPen(impl_->pathColor, 2.25, Qt::SolidLine,
+
+    painter.setPen(QPen(color, width, Qt::SolidLine,
                         Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
     painter.drawPath(path);
@@ -495,14 +540,30 @@ void RotoMaskEditor::mousePressEvent(QMouseEvent* event) {
     switch (impl_->editMode) {
         case RotoEditMode::Draw: {
             if (!impl_->mask) break;
-            
+
+            // 3頂点以上ある状態で先頭頂点をクリックしたら追加せずパスを閉じる（ペン操作）
+            auto idsBefore = impl_->mask->vertexIDs();
+            if (!impl_->mask->isClosed() && idsBefore.size() >= 3) {
+                const QPointF firstScreen = maskToScreen(
+                    impl_->mask->vertexPosition(idsBefore.front(), impl_->currentTime));
+                const QRectF firstBox = centeredSquare(firstScreen, kVertexHandleHalfSize + 2.0);
+                if (firstBox.contains(event->position())) {
+                    impl_->saveUndoState();
+                    impl_->mask->setClosed(true);
+                    selectVertex(0);
+                    Q_EMIT maskChanged();
+                    break;
+                }
+            }
+
             impl_->saveUndoState();
-            
+
             // 新しい頂点を追加
             int id = impl_->mask->addVertex(maskPos);
             impl_->mask->setPositionInterpolation(id, impl_->defaultInterpolation);
-            
+
             // 前の頂点があれば、その出力タンジェントを自動設定
+            // （ただしドラッグで引いたタンジェントは上書きしない）
             auto ids = impl_->mask->vertexIDs();
             if (ids.size() >= 2) {
                 int prevId = ids[ids.size() - 2];
@@ -511,11 +572,19 @@ void RotoMaskEditor::mousePressEvent(QMouseEvent* event) {
                 double len = std::sqrt(dir.x() * dir.x() + dir.y() * dir.y());
                 if (len > 0.1) {
                     dir /= len;
-                    impl_->mask->setOutTangent(prevId, dir * len * 0.3, impl_->currentTime);
+                    if (impl_->mask->outTangent(prevId, impl_->currentTime).isNull()) {
+                        impl_->mask->setOutTangent(prevId, dir * len * 0.3, impl_->currentTime);
+                    }
                     impl_->mask->setInTangent(id, -dir * len * 0.3, impl_->currentTime);
                 }
             }
-            
+
+            // ボタンを押したままドラッグすると滑らかなタンジェントを引く
+            impl_->isDrawing = true;
+            impl_->drawVertexId = id;
+            impl_->drawPressPos = maskPos;
+            impl_->lastDrawPos = maskPos;
+
             selectVertex(static_cast<int>(ids.size()) - 1);
             Q_EMIT vertexAdded(id);
             Q_EMIT maskChanged();
@@ -524,16 +593,39 @@ void RotoMaskEditor::mousePressEvent(QMouseEvent* event) {
         
         case RotoEditMode::Select:
         case RotoEditMode::Edit: {
+            if (!impl_->mask) break;
+
+            auto ids = impl_->mask->vertexIDs();
+            // タンジェントハンドルを頂点より先に判定する（小さな当たり領域のため）
+            const int outIdx = hitTestTangent(event->position(), true);
+            const int inIdx = outIdx >= 0 ? -1 : hitTestTangent(event->position(), false);
+            if (outIdx >= 0 || inIdx >= 0) {
+                const bool isOut = outIdx >= 0;
+                const int tangentIdx = isOut ? outIdx : inIdx;
+                impl_->saveUndoState();
+                impl_->selection.type = isOut ? SelectionType::OutTangent : SelectionType::InTangent;
+                impl_->selection.vertexIndex = tangentIdx;
+                Q_EMIT selectionChanged(impl_->selection);
+                impl_->isDragging = true;
+                impl_->dragKind = isOut ? Impl::DragKind::OutTangent : Impl::DragKind::InTangent;
+                impl_->dragStartPos = maskPos;
+                const auto vertexId = ids[static_cast<std::size_t>(tangentIdx)];
+                impl_->dragOriginalValue = impl_->mask->vertexPosition(vertexId, impl_->currentTime);
+                impl_->dragOriginalInTangent = impl_->mask->inTangent(vertexId, impl_->currentTime);
+                impl_->dragOriginalOutTangent = impl_->mask->outTangent(vertexId, impl_->currentTime);
+                break;
+            }
+
             int vertexIdx = hitTestVertex(event->position());
             if (vertexIdx >= 0) {
+                impl_->saveUndoState();
                 selectVertex(vertexIdx);
                 impl_->isDragging = true;
+                impl_->dragKind = Impl::DragKind::Vertex;
                 impl_->dragStartPos = maskPos;
-                
-                if (impl_->mask) {
-                    impl_->dragOriginalValue = impl_->mask->vertexPosition(
-                        impl_->mask->vertexIDs()[vertexIdx], impl_->currentTime);
-                }
+
+                impl_->dragOriginalValue = impl_->mask->vertexPosition(
+                    ids[static_cast<std::size_t>(vertexIdx)], impl_->currentTime);
             } else {
                 clearSelection();
             }
@@ -590,28 +682,78 @@ void RotoMaskEditor::mouseMoveEvent(QMouseEvent* event) {
         setCursor(Qt::ClosedHandCursor);
     }
 
+    // 描画中にボタンを押したままドラッグしたら、新頂点のタンジェントを引く
+    if (impl_->isDrawing && impl_->mask && impl_->drawVertexId >= 0 &&
+        (event->buttons() & Qt::LeftButton) != 0) {
+        const QPointF drawMaskPos = screenToMask(event->position());
+        const QPointF drawDelta = drawMaskPos - impl_->drawPressPos;
+        impl_->mask->setOutTangent(impl_->drawVertexId, drawDelta, impl_->currentTime);
+        impl_->mask->setInTangent(impl_->drawVertexId, -drawDelta, impl_->currentTime);
+        impl_->lastDrawPos = drawMaskPos;
+        Q_EMIT maskChanged();
+        update();
+        return;
+    }
+
     if (!impl_->isDragging || !impl_->mask) {
         update();
         return;
     }
-    
-    if (impl_->selection.type != SelectionType::Vertex) {
+
+    auto ids = impl_->mask->vertexIDs();
+    if (impl_->selection.vertexIndex < 0 ||
+        impl_->selection.vertexIndex >= static_cast<int>(ids.size())) {
         update();
         return;
     }
-    
+    const auto draggedId = ids[static_cast<std::size_t>(impl_->selection.vertexIndex)];
+
+    // Undo保存はドラッグ開始時（mousePress）に1回だけ行う。ムーブ毎に保存すると
+    // 履歴が中間位置で埋まり、1ドラッグを1つに戻せなくなる。
     QPointF maskPos = screenToMask(event->position());
-    QPointF delta = maskPos - impl_->dragStartPos;
-    QPointF newPos = impl_->dragOriginalValue + delta;
-    
-    impl_->saveUndoState();
-    
-    auto ids = impl_->mask->vertexIDs();
-    if (impl_->selection.vertexIndex >= 0 && 
-        impl_->selection.vertexIndex < static_cast<int>(ids.size())) {
-        impl_->mask->setVertexPosition(ids[impl_->selection.vertexIndex], newPos, impl_->currentTime);
+    switch (impl_->dragKind) {
+        case Impl::DragKind::Vertex: {
+            QPointF delta = maskPos - impl_->dragStartPos;
+            QPointF newPos = impl_->dragOriginalValue + delta;
+            impl_->mask->setVertexPosition(draggedId, newPos, impl_->currentTime);
+            break;
+        }
+        case Impl::DragKind::InTangent:
+        case Impl::DragKind::OutTangent: {
+            const bool isOut = impl_->dragKind == Impl::DragKind::OutTangent;
+            const QPointF vertexPos = impl_->mask->vertexPosition(draggedId, impl_->currentTime);
+            const QPointF newTangent = maskPos - vertexPos;
+            if (isOut) {
+                impl_->mask->setOutTangent(draggedId, newTangent, impl_->currentTime);
+            } else {
+                impl_->mask->setInTangent(draggedId, newTangent, impl_->currentTime);
+            }
+            // Shiftドラッグでは反対側ハンドルを、元の長さを保ったまま鏡像に追従させる
+            if ((event->modifiers() & Qt::ShiftModifier) != 0) {
+                const QPointF otherOriginal = isOut ? impl_->dragOriginalInTangent
+                                                    : impl_->dragOriginalOutTangent;
+                const double otherLength = std::hypot(otherOriginal.x(), otherOriginal.y());
+                const double newLength = std::hypot(newTangent.x(), newTangent.y());
+                QPointF mirrored;
+                if (otherLength <= 0.0) {
+                    mirrored = -newTangent;
+                } else if (newLength <= 1.0e-9) {
+                    mirrored = -otherOriginal;
+                } else {
+                    mirrored = -newTangent * (otherLength / newLength);
+                }
+                if (isOut) {
+                    impl_->mask->setInTangent(draggedId, mirrored, impl_->currentTime);
+                } else {
+                    impl_->mask->setOutTangent(draggedId, mirrored, impl_->currentTime);
+                }
+            }
+            break;
+        }
+        case Impl::DragKind::None:
+            break;
     }
-    
+
     Q_EMIT maskChanged();
     update();
 }
@@ -619,16 +761,43 @@ void RotoMaskEditor::mouseMoveEvent(QMouseEvent* event) {
 void RotoMaskEditor::mouseReleaseEvent(QMouseEvent* event) {
     Q_UNUSED(event);
     impl_->isDragging = false;
+    impl_->dragKind = Impl::DragKind::None;
+    impl_->isDrawing = false;
+    impl_->drawVertexId = -1;
 }
 
 void RotoMaskEditor::mouseDoubleClickEvent(QMouseEvent* event) {
-    Q_UNUSED(event);
-    // ダブルクリックでパスを閉じる
-    if (impl_->mask) {
+    if (!impl_->mask) {
+        return;
+    }
+
+    // Editモードでセグメント上をダブルクリックしたら、その位置に頂点を挿入する
+    if (impl_->editMode == RotoEditMode::Edit) {
+        const int segmentIndex = hitTestSegment(event->position());
+        const bool onVertex = hitTestVertex(event->position()) >= 0;
+        if (segmentIndex >= 0 && !onVertex) {
+            auto ids = impl_->mask->vertexIDs();
+            if (segmentIndex < static_cast<int>(ids.size())) {
+                impl_->saveUndoState();
+                const int newId = impl_->mask->insertVertexAfter(
+                    ids[static_cast<std::size_t>(segmentIndex)],
+                    screenToMask(event->position()));
+                selectVertex(segmentIndex + 1);
+                Q_EMIT vertexAdded(newId);
+                Q_EMIT maskChanged();
+                update();
+                return;
+            }
+        }
+    }
+
+    // ダブルクリックでパスを閉じる（頂点が足りない場合は開いたままにする）
+    if (impl_->mask->vertexCount() >= 3) {
+        impl_->saveUndoState();
         impl_->mask->setClosed(true);
         Q_EMIT maskChanged();
-        update();
     }
+    update();
 }
 
 void RotoMaskEditor::keyPressEvent(QKeyEvent* event) {
@@ -738,11 +907,53 @@ void RotoMaskEditor::wheelEvent(QWheelEvent* event) {
 // ========================================
 
 SelectionType RotoMaskEditor::hitTest(const QPointF& screenPos, int& outVertexIndex) {
+    outVertexIndex = hitTestTangent(screenPos, true);
+    if (outVertexIndex >= 0) {
+        return SelectionType::OutTangent;
+    }
+    outVertexIndex = hitTestTangent(screenPos, false);
+    if (outVertexIndex >= 0) {
+        return SelectionType::InTangent;
+    }
     outVertexIndex = hitTestVertex(screenPos);
     if (outVertexIndex >= 0) {
         return SelectionType::Vertex;
     }
     return SelectionType::None;
+}
+
+int RotoMaskEditor::hitTestSegment(const QPointF& screenPos, double threshold) {
+    if (!impl_->mask) return -1;
+
+    auto vertices = impl_->getCurrentVertices();
+    const int n = static_cast<int>(vertices.size());
+    if (n < 2) return -1;
+
+    const int segments = impl_->mask->isClosed() ? n : n - 1;
+    const double effectiveThreshold = threshold > 0.0 ? threshold : 8.0;
+    int bestSegment = -1;
+    double bestDistance = effectiveThreshold;
+
+    constexpr int kSamplesPerSegment = 16;
+    for (int i = 0; i < segments; ++i) {
+        const auto& v0 = vertices[static_cast<std::size_t>(i)];
+        const auto& v1 = vertices[static_cast<std::size_t>((i + 1) % n)];
+        const QPointF cp0 = v0.position + v0.outTangent;
+        const QPointF cp1 = v1.position + v1.inTangent;
+        for (int s = 0; s <= kSamplesPerSegment; ++s) {
+            const double t = static_cast<double>(s) / static_cast<double>(kSamplesPerSegment);
+            const double u = 1.0 - t;
+            const QPointF sampled = u * u * u * v0.position
+                + 3.0 * u * u * t * cp0 + 3.0 * u * t * t * cp1 + t * t * t * v1.position;
+            const QPointF delta = maskToScreen(sampled) - screenPos;
+            const double distance = std::hypot(delta.x(), delta.y());
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestSegment = i;
+            }
+        }
+    }
+    return bestSegment;
 }
 
 int RotoMaskEditor::hitTestVertex(const QPointF& screenPos, double threshold) {

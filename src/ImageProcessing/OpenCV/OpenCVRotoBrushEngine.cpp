@@ -157,17 +157,17 @@ void OpenCVRotoBrushEngine::updateBaseFrame(
     }
 }
 
-void OpenCVRotoBrushEngine::propagateToNextFrame(
+bool OpenCVRotoBrushEngine::propagateToNextFrame(
     const void* previousImagePtr,
     const void* currentImagePtr)
 {
-    if (!previousImagePtr || !currentImagePtr) return;
+    if (!previousImagePtr || !currentImagePtr) return false;
     const auto& previousImage = *static_cast<const cv::Mat*>(previousImagePtr);
     const auto& currentImage = *static_cast<const cv::Mat*>(currentImagePtr);
     if (!Impl::validImage(previousImage) || !Impl::validImage(currentImage) ||
         impl_->currentMask.empty() || previousImage.size() != currentImage.size() ||
         previousImage.size() != impl_->currentMask.size()) {
-        return;
+        return false;
     }
 
     try {
@@ -194,15 +194,17 @@ void OpenCVRotoBrushEngine::propagateToNextFrame(
         cv::Mat warped;
         cv::remap(impl_->currentMask, warped, mapX, mapY,
                   cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
-        // Optical-flow interpolation creates fractional edge coverage. Keep
-        // the propagated brush matte deterministic and remove isolated flow
-        // speckles before exposing it to the compositor.
-        cv::threshold(warped, warped, 127.0, 255.0, cv::THRESH_BINARY);
+        // リマップで生じる境界の中間alpha（0〜255）は保持する。硬い二値化を
+        // ここで行うと伝播を重ねるたびにエッジが痩せていくため、二値化は
+        // 輪郭抽出を行う呼び出し側（MaskPath::fromAlphaMask等）の責務とする。
         impl_->currentMask = std::move(warped);
         refineCurrentMask(1);
         impl_->currentImage = currentImage.clone();
+        return true;
     } catch (const cv::Exception&) {
-        // Keep the last valid mask when an optional tracking backend rejects input.
+        // Keep the last valid mask when an optional tracking backend rejects input,
+        // but report the failure so callers do not mistake it for a propagated frame.
+        return false;
     }
 }
 
