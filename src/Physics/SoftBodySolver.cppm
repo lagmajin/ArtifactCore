@@ -194,6 +194,18 @@ public:
                 }
             }
         }
+        volumeTriangles_.reserve(static_cast<std::size_t>(
+            (newColumns - 1) * (newRows - 1) * 2));
+        for (int y = 0; y + 1 < newRows; ++y) {
+            for (int x = 0; x + 1 < newColumns; ++x) {
+                const int topLeft = y * newColumns + x;
+                const int topRight = topLeft + 1;
+                const int bottomLeft = topLeft + newColumns;
+                const int bottomRight = bottomLeft + 1;
+                addVolumeTriangle(topLeft, topRight, bottomLeft);
+                addVolumeTriangle(topRight, bottomRight, bottomLeft);
+            }
+        }
         appliedGridLodScale_ = scale;
     }
 
@@ -212,8 +224,20 @@ public:
     }
 
     SoftBodySnapshot snapshot() const {
-        return {points_, constraints_, volumeTriangles_, wind_,
-                turbulenceTime_, accumulatedTime_, gridColumns_, gridRows_};
+        SoftBodySnapshot result;
+        result.points = points_;
+        result.constraints = constraints_;
+        const bool gridTriangles = gridColumns_ >= 2 && gridRows_ >= 2 &&
+            points_.size() == static_cast<std::size_t>(gridColumns_ * gridRows_);
+        if (!gridTriangles) {
+            result.volumeTriangles = volumeTriangles_;
+        }
+        result.wind = wind_;
+        result.turbulenceTime = turbulenceTime_;
+        result.accumulatedTime = accumulatedTime_;
+        result.gridColumns = gridColumns_;
+        result.gridRows = gridRows_;
+        return result;
     }
 
     bool canRestoreSnapshot(const SoftBodySnapshot& snapshot) const {
@@ -224,6 +248,13 @@ public:
         for (const auto& constraint : snapshot.constraints) {
             if (!hasValidPoint(constraint.p1Idx) ||
                 !hasValidPoint(constraint.p2Idx)) {
+                return false;
+            }
+        }
+        for (const auto& triangle : snapshot.volumeTriangles) {
+            if (!hasValidPoint(triangle.i0) || !hasValidPoint(triangle.i1) ||
+                !hasValidPoint(triangle.i2) || !std::isfinite(triangle.restArea) ||
+                triangle.restArea < 0.0f) {
                 return false;
             }
         }
@@ -240,9 +271,33 @@ public:
         if (!canRestoreSnapshot(snapshot)) {
             return false;
         }
+        const bool gridShapeChanged = snapshot.gridColumns != gridColumns_ ||
+                                      snapshot.gridRows != gridRows_;
         points_ = snapshot.points;
         constraints_ = snapshot.constraints;
-        volumeTriangles_ = snapshot.volumeTriangles;
+        const bool isGridSnapshot = snapshot.gridColumns >= 2 &&
+            snapshot.gridRows >= 2 &&
+            snapshot.points.size() == static_cast<std::size_t>(
+                snapshot.gridColumns * snapshot.gridRows);
+        if (!snapshot.volumeTriangles.empty()) {
+            volumeTriangles_ = snapshot.volumeTriangles;
+        } else if (isGridSnapshot && gridShapeChanged) {
+            volumeTriangles_.clear();
+            volumeTriangles_.reserve(static_cast<std::size_t>(
+                (snapshot.gridColumns - 1) * (snapshot.gridRows - 1) * 2));
+            for (int y = 0; y + 1 < snapshot.gridRows; ++y) {
+                for (int x = 0; x + 1 < snapshot.gridColumns; ++x) {
+                    const int topLeft = y * snapshot.gridColumns + x;
+                    const int topRight = topLeft + 1;
+                    const int bottomLeft = topLeft + snapshot.gridColumns;
+                    const int bottomRight = bottomLeft + 1;
+                    addVolumeTriangle(topLeft, topRight, bottomLeft);
+                    addVolumeTriangle(topRight, bottomRight, bottomLeft);
+                }
+            }
+        } else if (!isGridSnapshot) {
+            volumeTriangles_.clear();
+        }
         wind_ = snapshot.wind;
         turbulenceTime_ = snapshot.turbulenceTime;
         accumulatedTime_ = std::clamp(snapshot.accumulatedTime, 0.0f,
@@ -331,6 +386,18 @@ public:
                 }
             }
         }
+        volumeTriangles_.reserve(static_cast<std::size_t>(
+            (safeColumns - 1) * (safeRows - 1) * 2));
+        for (int y = 0; y + 1 < safeRows; ++y) {
+            for (int x = 0; x + 1 < safeColumns; ++x) {
+                const int topLeft = baseIndex + y * safeColumns + x;
+                const int topRight = topLeft + 1;
+                const int bottomLeft = topLeft + safeColumns;
+                const int bottomRight = bottomLeft + 1;
+                addVolumeTriangle(topLeft, topRight, bottomLeft);
+                addVolumeTriangle(topRight, bottomRight, bottomLeft);
+            }
+        }
         captureRestState();
     }
 
@@ -376,6 +443,38 @@ public:
     /**
      * @brief 直線チェーンのソフトボディを生成する
      */
+    void buildHair(float left, float top, float width, float length,
+                   int strandCount, int pointsPerStrand,
+                   float stretchStiffness, float bendStiffness) {
+        clear();
+        strandCount = std::clamp(strandCount, 2, 32);
+        hairPointsPerStrand_ = std::clamp(pointsPerStrand, 2, 32);
+        const float pointSpacing = length / static_cast<float>(hairPointsPerStrand_ - 1);
+        for (int strand = 0; strand < strandCount; ++strand) {
+            const float rootX = left + width * static_cast<float>(strand) /
+                                           static_cast<float>(strandCount - 1);
+            const int root = static_cast<int>(points_.size());
+            for (int point = 0; point < hairPointsPerStrand_; ++point) {
+                addPoint(rootX, top + pointSpacing * static_cast<float>(point),
+                         1.0f, point == 0);
+                if (point > 0) {
+                    addConstraint(root + point - 1, root + point, stretchStiffness);
+                }
+                if (point > 1 && bendStiffness > 0.0f) {
+                    addConstraint(root + point - 2, root + point, bendStiffness);
+                }
+            }
+        }
+        captureRestState();
+    }
+
+    int hairPointsPerStrand() const { return hairPointsPerStrand_; }
+
+    void setHairBaseAcceleration(float x, float y) {
+        hairBaseAccelerationX_ = std::isfinite(x) ? std::clamp(x, -10000.0f, 10000.0f) : 0.0f;
+        hairBaseAccelerationY_ = std::isfinite(y) ? std::clamp(y, -10000.0f, 10000.0f) : 0.0f;
+    }
+
     void buildChain(float startX,
                     float startY,
                     float endX,
@@ -434,18 +533,24 @@ public:
     float maxStrain() const { return maxStrain_; }
     int getConstraintCount() const { return static_cast<int>(constraints_.size()); }
 
-    // ─── Volume preservation ───
+    // ─── Triangle area preservation ───
     void addVolumeTriangle(int i0, int i1, int i2) {
-        if (i0 >= static_cast<int>(points_.size()) ||
+        if (i0 < 0 || i1 < 0 || i2 < 0 ||
+            i0 >= static_cast<int>(points_.size()) ||
             i1 >= static_cast<int>(points_.size()) ||
             i2 >= static_cast<int>(points_.size())) return;
         auto& p0 = points_[i0], p1 = points_[i1], p2 = points_[i2];
         float area = 0.5f * std::abs((p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y));
+        if (!std::isfinite(area) || area <= 1e-6f) return;
         volumeTriangles_.push_back({i0, i1, i2, area});
     }
 
     void clearVolumeTriangles() { volumeTriangles_.clear(); }
-    void setPressureStiffness(float stiffness) { pressureStiffness_ = std::clamp(stiffness, 0.0f, 1.0f); }
+    void setPressureStiffness(float stiffness) {
+        pressureStiffness_ = std::isfinite(stiffness)
+            ? std::clamp(stiffness, 0.0f, 1.0f)
+            : 0.0f;
+    }
     float pressureStiffness() const { return pressureStiffness_; }
 
     // ─── Wind / Turbulence ───
@@ -516,8 +621,8 @@ public:
             float turbY = std::cos(turbulenceTime_ + p.y * 0.01f) * wind_.turbulence;
 
             // Accumulated external forces
-            vx += (gravityX + windForceX + turbX + p.forceX) * dt * dt;
-            vy += (gravityY + windForceY + turbY + p.forceY) * dt * dt;
+            vx += (gravityX + windForceX + turbX + p.forceX - hairBaseAccelerationX_) * dt * dt;
+            vy += (gravityY + windForceY + turbY + p.forceY - hairBaseAccelerationY_) * dt * dt;
             p.forceX = 0.0f; p.forceY = 0.0f;
 
             // Keep the legacy numerical damping, then apply the authored
@@ -640,28 +745,49 @@ public:
                 constraints_.end());
         }
 
-        // 3. 体積保存（圧力拘束）
-        if (pressureStiffness_ > 0.0f && !volumeTriangles_.empty()) {
+        // 3. Local triangle area preservation
+        if (pressureStiffness_ > 0.0f && !tearingEnabled_ &&
+            !volumeTriangles_.empty()) {
             for (auto& tri : volumeTriangles_) {
                 auto& p0 = points_[tri.i0];
                 auto& p1 = points_[tri.i1];
                 auto& p2 = points_[tri.i2];
-                float area = 0.5f * std::abs(
-                    (p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y));
-                float pressure = (area - tri.restArea) / (tri.restArea + 1e-6f);
-                float correction = pressure * pressureStiffness_;
+                const float cross = (p1.x - p0.x) * (p2.y - p0.y) -
+                                    (p2.x - p0.x) * (p1.y - p0.y);
+                const float signedArea = 0.5f * cross;
+                const float area = std::abs(signedArea);
+                if (area <= 1e-6f || tri.restArea <= 1e-6f) continue;
 
-                // Gradient: force at each vertex is perpendicular to opposite edge
-                auto applyPressure = [&](SoftBodyPoint& pi, const SoftBodyPoint& pj, const SoftBodyPoint& pk) {
-                    if (pi.isPinned) return;
-                    float nx = -(pk.y - pj.y) * correction;
-                    float ny = (pk.x - pj.x) * correction;
-                    pi.x += nx;
-                    pi.y += ny;
+                const float orientation = signedArea >= 0.0f ? 1.0f : -1.0f;
+                const float g0x = orientation * 0.5f * (p1.y - p2.y);
+                const float g0y = orientation * 0.5f * (p2.x - p1.x);
+                const float g1x = orientation * 0.5f * (p2.y - p0.y);
+                const float g1y = orientation * 0.5f * (p0.x - p2.x);
+                const float g2x = orientation * 0.5f * (p0.y - p1.y);
+                const float g2y = orientation * 0.5f * (p1.x - p0.x);
+                const auto inverseMass = [](const SoftBodyPoint& point) {
+                    return point.isPinned || !std::isfinite(point.mass) ||
+                                   point.mass <= 1e-6f
+                        ? 0.0f
+                        : 1.0f / point.mass;
                 };
-                applyPressure(p0, p1, p2);
-                applyPressure(p1, p2, p0);
-                applyPressure(p2, p0, p1);
+                const float w0 = inverseMass(p0);
+                const float w1 = inverseMass(p1);
+                const float w2 = inverseMass(p2);
+                const float denominator =
+                    w0 * (g0x * g0x + g0y * g0y) +
+                    w1 * (g1x * g1x + g1y * g1y) +
+                    w2 * (g2x * g2x + g2y * g2y);
+                if (denominator <= 1e-8f) continue;
+
+                const float correction =
+                    (area - tri.restArea) * pressureStiffness_ / denominator;
+                p0.x -= correction * w0 * g0x;
+                p0.y -= correction * w0 * g0y;
+                p1.x -= correction * w1 * g1x;
+                p1.y -= correction * w1 * g1y;
+                p2.x -= correction * w2 * g2x;
+                p2.y -= correction * w2 * g2y;
             }
         }
 
@@ -690,6 +816,8 @@ public:
     }
 
     void clear() {
+        hairPointsPerStrand_ = 0;
+        setHairBaseAcceleration(0.0f, 0.0f);
         points_.clear();
         constraints_.clear();
         colliders_.clear();
@@ -1015,6 +1143,9 @@ private:
     int maxSubsteps_ = 8;
     int gridColumns_ = 0;
     int gridRows_ = 0;
+    int hairPointsPerStrand_ = 0;
+    float hairBaseAccelerationX_ = 0.0f;
+    float hairBaseAccelerationY_ = 0.0f;
     float appliedGridLodScale_ = 1.0f;
     std::vector<SoftBodyPoint> gridLodBackupPoints_;
     std::vector<SoftBodyConstraint> gridLodBackupConstraints_;

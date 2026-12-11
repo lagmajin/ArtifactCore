@@ -311,6 +311,8 @@ public:
     std::size_t keyFrameCount() const;
     std::vector<KeyFrame> getKeyFrames() const;
     bool hasKeyFrameAt(const RationalTime& time) const;
+    // Exact-key lookup without evaluating interpolation or copying the track.
+    bool keyFrameValueAt(const RationalTime& time, QVariant& value) const;
     bool setKeyFrameRovingAt(const RationalTime& time, bool roving);
     bool getKeyFrameRovingAt(const RationalTime& time) const;
     QVariant interpolateValue(const RationalTime& time) const;

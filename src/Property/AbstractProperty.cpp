@@ -1036,8 +1036,29 @@ bool AbstractProperty::keyFrameBoundaryValue(
 
 bool AbstractProperty::hasKeyFrameAt(const RationalTime& time) const {
     std::shared_lock lock(pImpl->m_mutex);
-    return std::any_of(pImpl->m_keyFrames.begin(), pImpl->m_keyFrames.end(),
-        [&time](const KeyFrame& kf) { return sameKeyFrameTime(kf.time, time); });
+    const auto& keys = pImpl->m_keyFrames;
+    const auto key = std::lower_bound(
+        keys.begin(), keys.end(), time,
+        [](const KeyFrame& frame, const RationalTime& target) {
+            return keyFrameTimeLess(frame.time, target);
+        });
+    return key != keys.end() && sameKeyFrameTime(key->time, time);
+}
+
+bool AbstractProperty::keyFrameValueAt(const RationalTime& time,
+                                       QVariant& value) const {
+    std::shared_lock lock(pImpl->m_mutex);
+    const auto& keys = pImpl->m_keyFrames;
+    const auto key = std::lower_bound(
+        keys.begin(), keys.end(), time,
+        [](const KeyFrame& frame, const RationalTime& target) {
+            return keyFrameTimeLess(frame.time, target);
+        });
+    if (key == keys.end() || !sameKeyFrameTime(key->time, time)) {
+        return false;
+    }
+    value = key->value;
+    return true;
 }
 
 bool AbstractProperty::setKeyFrameRovingAt(const RationalTime& time, bool roving) {

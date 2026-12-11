@@ -1,8 +1,10 @@
 module;
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 #include <box2d/box2d.h>
 #include <QVector2D>
@@ -14,6 +16,7 @@ export module Physics2D;
 
 import Memory.SharedPtr;
 import Utils.Id;
+import Core.ArtifactArray;
 
 export namespace ArtifactCore {
 
@@ -49,6 +52,28 @@ export namespace ArtifactCore {
         b2BodyId bodyId{};
         int cloneIndex = -1; // Clonerの何番目のクローンとリンクしているか
         LayerID ownerLayerId; // composition world 内での所有レイヤー
+        static constexpr int MaximumPolygonColliderVertices = 8;
+
+        int polygonColliderVertexCount() const {
+            return polygonColliderVertexCount_;
+        }
+
+        QVector2D polygonColliderVertexAt(int index) const {
+            if (index < 0 || index >= polygonColliderVertexCount_) return {};
+            return polygonColliderVertices_[static_cast<std::size_t>(index)];
+        }
+
+        void setPolygonColliderVertices(const b2Vec2* vertices, int count) {
+            polygonColliderVertexCount_ = 0;
+            if (!vertices || count < 3) return;
+            polygonColliderVertexCount_ = std::min(
+                count, MaximumPolygonColliderVertices);
+            for (int index = 0; index < polygonColliderVertexCount_; ++index) {
+                polygonColliderVertices_[static_cast<std::size_t>(index)] =
+                    QVector2D(vertices[index].x, vertices[index].y);
+            }
+        }
+
         QVector2D worldToLocalPoint(QVector2D point) const {
             if (!b2Body_IsValid(bodyId)) return {};
             const auto local = b2Body_GetLocalPoint(bodyId, {point.x(), point.y()});
@@ -205,7 +230,8 @@ export namespace ArtifactCore {
             if (!b2Body_IsValid(bodyId) || collisionMeshSimplified_) return;
             const int shapeCount = b2Body_GetShapeCount(bodyId);
             if (shapeCount <= 0) return;
-            std::vector<b2ShapeId> shapes(static_cast<std::size_t>(shapeCount));
+            ArtifactArray<b2ShapeId> shapes;
+            shapes.resize(static_cast<std::size_t>(shapeCount));
             const int count = b2Body_GetShapes(bodyId, shapes.data(), shapeCount);
             for (int i = 0; i < count; ++i) {
                 if (!b2Shape_IsValid(shapes[static_cast<std::size_t>(i)]) ||
@@ -230,12 +256,18 @@ export namespace ArtifactCore {
                 b2ShapeDef shapeDef = b2DefaultShapeDef();
                 shapeDef.density = density;
                 shapeDef.material = material;
+                shapeDef.filter = currentCollisionFilter();
                 b2DestroyShape(shapes[static_cast<std::size_t>(i)], false);
                 const b2Polygon box = b2MakeOffsetBox(
                     std::max(0.001f, (maxX - minX) * 0.5f),
                     std::max(0.001f, (maxY - minY) * 0.5f),
                     b2Vec2{(minX + maxX) * 0.5f, (minY + maxY) * 0.5f},
                     b2MakeRot(0.0f));
+                if (collisionPolygonBackups_.size() == 1) {
+                    setPolygonColliderVertices(box.vertices, box.count);
+                } else {
+                    polygonColliderVertexCount_ = 0;
+                }
                 b2CreatePolygonShape(bodyId, &shapeDef, &box);
             }
             collisionMeshSimplified_ = true;
@@ -245,7 +277,10 @@ export namespace ArtifactCore {
         void restoreCollisionMesh() {
             if (!b2Body_IsValid(bodyId) || !collisionMeshSimplified_) return;
             const int shapeCount = b2Body_GetShapeCount(bodyId);
-            std::vector<b2ShapeId> shapes(static_cast<std::size_t>(std::max(0, shapeCount)));
+            ArtifactArray<b2ShapeId> shapes;
+            if (shapeCount > 0) {
+                shapes.resize(static_cast<std::size_t>(shapeCount));
+            }
             const int count = shapeCount > 0 ? b2Body_GetShapes(bodyId, shapes.data(), shapeCount) : 0;
             for (int i = 0; i < count; ++i) {
                 const auto shape = shapes[static_cast<std::size_t>(i)];
@@ -257,7 +292,14 @@ export namespace ArtifactCore {
                 b2ShapeDef shapeDef = b2DefaultShapeDef();
                 shapeDef.density = backup.density;
                 shapeDef.material = backup.material;
+                shapeDef.filter = currentCollisionFilter();
                 b2CreatePolygonShape(bodyId, &shapeDef, &backup.polygon);
+            }
+            if (collisionPolygonBackups_.size() == 1) {
+                const auto& polygon = collisionPolygonBackups_.front().polygon;
+                setPolygonColliderVertices(polygon.vertices, polygon.count);
+            } else {
+                polygonColliderVertexCount_ = 0;
             }
             collisionPolygonBackups_.clear();
             collisionMeshSimplified_ = false;
@@ -270,11 +312,36 @@ export namespace ArtifactCore {
             }
         }
 
+        void setCollisionFilter(std::uint64_t categoryBits,
+                                std::uint64_t maskBits) {
+            collisionCategoryBits_ = categoryBits;
+            collisionMaskBits_ = maskBits;
+            if (!b2Body_IsValid(bodyId)) return;
+            const int shapeCount = b2Body_GetShapeCount(bodyId);
+            if (shapeCount <= 0) return;
+            // This is a cold settings path. Box2D exposes shape IDs as a
+            // caller-owned contiguous buffer, so size it to the body's
+            // bounded collider count and update every fixture consistently.
+            ArtifactArray<b2ShapeId> shapes;
+            shapes.resize(static_cast<std::size_t>(shapeCount));
+            const int count = b2Body_GetShapes(
+                bodyId, shapes.data(), shapeCount);
+            const b2Filter filter = currentCollisionFilter();
+            for (int index = 0; index < count; ++index) {
+                const b2ShapeId shape =
+                    shapes[static_cast<std::size_t>(index)];
+                if (b2Shape_IsValid(shape)) {
+                    b2Shape_SetFilter(shape, filter);
+                }
+            }
+        }
+
         void addBoxCollider(float width, float height, float density = 1.0f) {
             if (!b2Body_IsValid(bodyId)) return;
             b2Polygon box = b2MakeBox(width * 0.5f, height * 0.5f);
             b2ShapeDef shapeDef = b2DefaultShapeDef();
             shapeDef.density = density;
+            shapeDef.filter = currentCollisionFilter();
             b2CreatePolygonShape(bodyId, &shapeDef, &box);
         }
 
@@ -283,19 +350,32 @@ export namespace ArtifactCore {
             b2Circle circle = { {0.0f, 0.0f}, radius };
             b2ShapeDef shapeDef = b2DefaultShapeDef();
             shapeDef.density = density;
+            shapeDef.filter = currentCollisionFilter();
             b2CreateCircleShape(bodyId, &shapeDef, &circle);
         }
 
         b2BodyId getId() const { return bodyId; }
 
     private:
+        b2Filter currentCollisionFilter() const {
+            b2Filter filter = b2DefaultShapeDef().filter;
+            filter.categoryBits = collisionCategoryBits_;
+            filter.maskBits = collisionMaskBits_;
+            return filter;
+        }
+
         struct CollisionPolygonBackup {
             b2Polygon polygon;
             b2SurfaceMaterial material;
             float density = 0.0f;
         };
         bool collisionMeshSimplified_ = false;
+        std::uint64_t collisionCategoryBits_ = 1;
+        std::uint64_t collisionMaskBits_ = ~std::uint64_t{0};
         std::vector<CollisionPolygonBackup> collisionPolygonBackups_;
+        std::array<QVector2D, MaximumPolygonColliderVertices>
+            polygonColliderVertices_{};
+        int polygonColliderVertexCount_ = 0;
     };
 
     // Box2D ids are runtime handles and must not be used as cache identity.
@@ -360,6 +440,8 @@ export namespace ArtifactCore {
         std::vector<PhysicsContactEvent> takeContactEvents();
 
         Physics2DSnapshot snapshot() const;
+        // Read-only internal view; iterate synchronously without body mutation.
+        std::span<const SharedPtr<RigidBody2D>> getBodiesView() const noexcept;
         bool canRestoreSnapshot(const Physics2DSnapshot& snapshot) const;
         bool restoreSnapshot(const Physics2DSnapshot& snapshot);
 
@@ -457,6 +539,14 @@ export namespace ArtifactCore {
 
         // 登録されている全ボディを取得
         std::vector<SharedPtr<RigidBody2D>> getBodies() const;
+
+        // Look up one owned body without allocating the getBodies() copy.
+        SharedPtr<RigidBody2D> findLayerBody(LayerID owner,
+                                             int cloneIndex) const;
+        // Return the first non-proxy body for a layer in storage order. The
+        // result remains valid until the world removes or replaces that body.
+        SharedPtr<RigidBody2D> findFirstRenderableLayerBody(
+            LayerID owner) const;
 
         // PERF: getBodies() は全コピー (alloc + refcount) のため、空判定専用の
         // 軽量クエリ。tick 毎の step/評価スキップ判定に使う。

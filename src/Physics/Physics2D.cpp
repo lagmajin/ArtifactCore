@@ -1,6 +1,7 @@
 module;
 #include <QVector2D>
 #include <box2d/box2d.h>
+#include <span>
 #include <vector>
 #include <memory>
 
@@ -67,6 +68,16 @@ namespace ArtifactCore {
         SharedPtr<RigidBody2D> floorBody;
         std::vector<PhysicsContactEvent> contactEvents;
 
+        void registerBody(const SharedPtr<RigidBody2D>& body) {
+            if (!body) return;
+            bodies.add(body);
+            if (b2Body_IsValid(body->bodyId)) {
+                // The wrapper has a stable shared allocation and remains owned
+                // by bodies until its user data is cleared or its body is destroyed.
+                b2Body_SetUserData(body->bodyId, body.get());
+            }
+        }
+
         // Screen-space convention (+Y down), matching MPM/SoftBody gravity.
         Impl() : gravity{0.0f, 9.8f} {
             b2WorldDef worldDef = b2DefaultWorldDef();
@@ -101,11 +112,11 @@ namespace ArtifactCore {
         const auto ownerForShape = [this](b2ShapeId shapeId) {
             if (!b2Shape_IsValid(shapeId)) return LayerID{};
             const b2BodyId bodyId = b2Shape_GetBody(shapeId);
-            for (const auto& body : impl_->bodies) {
-                if (body && b2StoreBodyId(body->getId()) == b2StoreBodyId(bodyId) &&
-                    body->cloneIndex == -1) return body->ownerLayerId;
-            }
-            return LayerID{};
+            if (!b2Body_IsValid(bodyId)) return LayerID{};
+            const auto* body = static_cast<const RigidBody2D*>(
+                b2Body_GetUserData(bodyId));
+            return body && body->cloneIndex == -1
+                ? body->ownerLayerId : LayerID{};
         };
         const auto append = [&](PhysicsContactPhase phase, b2ShapeId shapeA,
                                 b2ShapeId shapeB, b2Vec2 point = {},
@@ -171,15 +182,29 @@ namespace ArtifactCore {
     }
 
     bool Physics2D::canRestoreSnapshot(const Physics2DSnapshot& state) const {
+        if (!std::isfinite(state.gravity.x()) ||
+            !std::isfinite(state.gravity.y())) {
+            return false;
+        }
         if (state.bodies.size() != impl_->bodies.size()) return false;
 
         std::size_t bodyIndex = 0;
         for (const auto& body : impl_->bodies) {
             if (!body || bodyIndex >= state.bodies.size()) return false;
             const auto& saved = state.bodies[bodyIndex];
+            const bool validType =
+                saved.type == RigidBody2D::Type::Static ||
+                saved.type == RigidBody2D::Type::Kinematic ||
+                saved.type == RigidBody2D::Type::Dynamic;
             if (saved.bodyIndex != bodyIndex ||
                 saved.cloneIndex != body->cloneIndex ||
-                saved.ownerLayerId != body->ownerLayerId) {
+                saved.ownerLayerId != body->ownerLayerId || !validType ||
+                !std::isfinite(saved.position.x()) ||
+                !std::isfinite(saved.position.y()) ||
+                !std::isfinite(saved.angle) ||
+                !std::isfinite(saved.linearVelocity.x()) ||
+                !std::isfinite(saved.linearVelocity.y()) ||
+                !std::isfinite(saved.angularVelocity)) {
                 return false;
             }
             ++bodyIndex;
@@ -229,7 +254,7 @@ namespace ArtifactCore {
         b2CreatePolygonShape(bodyId, &shapeDef, &box);
         auto rb = makeShared<RigidBody2D>();
         rb->bodyId = bodyId;
-        impl_->bodies.add(rb);
+        impl_->registerBody(rb);
     }
 
     void Physics2D::setStaticFloor(float topY, float width, float thickness, float friction) {
@@ -255,7 +280,7 @@ namespace ArtifactCore {
         auto rb = makeShared<RigidBody2D>();
         rb->bodyId = bodyId;
         rb->cloneIndex = -3;
-        impl_->bodies.add(rb);
+        impl_->registerBody(rb);
         impl_->floorBody = rb;
     }
 
@@ -273,7 +298,7 @@ namespace ArtifactCore {
         b2CreateCircleShape(bodyId, &shapeDef, &circle);
         auto rb = makeShared<RigidBody2D>();
         rb->bodyId = bodyId;
-        impl_->bodies.add(rb);
+        impl_->registerBody(rb);
     }
 
     SharedPtr<RigidBody2D> Physics2D::addStaticAnchor(float x, float y, float radius) {
@@ -290,7 +315,7 @@ namespace ArtifactCore {
         b2CreateCircleShape(bodyId, &shapeDef, &circle);
         auto rb = makeShared<RigidBody2D>();
         rb->bodyId = bodyId;
-        impl_->bodies.add(rb);
+        impl_->registerBody(rb);
         return rb;
     }
 
@@ -314,7 +339,7 @@ namespace ArtifactCore {
 
         auto rb = makeShared<RigidBody2D>();
         rb->bodyId = bodyId;
-        impl_->bodies.add(rb);
+        impl_->registerBody(rb);
         
         return rb;
     }
@@ -339,7 +364,7 @@ namespace ArtifactCore {
 
         auto rb = makeShared<RigidBody2D>();
         rb->bodyId = bodyId;
-        impl_->bodies.add(rb);
+        impl_->registerBody(rb);
         
         return rb;
     }
@@ -392,7 +417,8 @@ namespace ArtifactCore {
 
         auto rb = makeShared<RigidBody2D>();
         rb->bodyId = bodyId;
-        impl_->bodies.add(rb);
+        rb->setPolygonColliderVertices(poly.vertices, poly.count);
+        impl_->registerBody(rb);
         return rb;
     }
 
@@ -1024,7 +1050,11 @@ namespace ArtifactCore {
         clearJoints();
         impl_->contactEvents.clear();
         for (const auto& body : impl_->bodies) {
-            if (body) body->bodyId = b2_nullBodyId;
+            if (!body) continue;
+            if (b2Body_IsValid(body->bodyId)) {
+                b2Body_SetUserData(body->bodyId, nullptr);
+            }
+            body->bodyId = b2_nullBodyId;
         }
         impl_->floorBody.reset();
         impl_->mouseAnchorBody = b2_nullBodyId;
@@ -1039,6 +1069,32 @@ namespace ArtifactCore {
 
     std::vector<SharedPtr<RigidBody2D>> Physics2D::getBodies() const {
         return impl_->bodies.toStdVector();
+    }
+
+    std::span<const SharedPtr<RigidBody2D>>
+    Physics2D::getBodiesView() const noexcept {
+        return {impl_->bodies.data(), impl_->bodies.size()};
+    }
+
+    SharedPtr<RigidBody2D> Physics2D::findLayerBody(
+        LayerID owner, int cloneIndex) const {
+        for (const auto& body : impl_->bodies) {
+            if (body && body->ownerLayerId == owner &&
+                body->cloneIndex == cloneIndex) {
+                return body;
+            }
+        }
+        return nullptr;
+    }
+
+    SharedPtr<RigidBody2D> Physics2D::findFirstRenderableLayerBody(
+        LayerID owner) const {
+        for (const auto& body : impl_->bodies) {
+            if (body && body->ownerLayerId == owner && body->cloneIndex >= -1) {
+                return body;
+            }
+        }
+        return nullptr;
     }
 
     bool Physics2D::hasBodies() const {

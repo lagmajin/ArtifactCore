@@ -145,6 +145,12 @@ export struct PhysicsTimelineSettings {
     std::size_t maxCachedFrames = 480;
 };
 
+export struct CompositionRigidBodyPose2D {
+    QVector2D position{};
+    float angle = 0.0f;
+    bool valid = false;
+};
+
 // Renderer-facing snapshot of a Cloth3D grid.  Keep the solver type and its
 // implementation-only module behind PhysicsSystem so high-level consumers do
 // not import Physics.Cloth3D merely to read current deformation.
@@ -2030,6 +2036,69 @@ public:
             frames.push_back(Physics2DFrameSnapshot{frame, state});
         }
         return frames;
+    }
+
+    // Resolve a body's stable snapshot index once, then let viewport history
+    // reads avoid scanning every body in each sampled frame.
+    bool compositionRigidBodyIndexAtFrame(
+        CompositionID compositionId, int64_t frame, LayerID ownerLayerId,
+        int cloneIndex, std::size_t& bodyIndex) const {
+        const auto cacheIt = compositionRigidSnapshots_.find(compositionId);
+        if (cacheIt == compositionRigidSnapshots_.end()) return false;
+        const auto frameIt = cacheIt->second.find(frame);
+        if (frameIt == cacheIt->second.end()) return false;
+        for (const auto& body : frameIt->second.bodies) {
+            if (body.ownerLayerId != ownerLayerId ||
+                body.cloneIndex != cloneIndex ||
+                body.type == RigidBody2D::Type::Static) {
+                continue;
+            }
+            bodyIndex = body.bodyIndex;
+            return true;
+        }
+        return false;
+    }
+
+    // Copy a bounded pose range in one ordered-cache traversal and return the
+    // number of valid samples copied. The body index remains valid while the
+    // composition's authoring revision is unchanged, which is also the
+    // lifetime of its rigid snapshot cache.
+    std::size_t compositionRigidBodyPosesInRange(
+        CompositionID compositionId, int64_t firstFrame, int64_t lastFrame,
+        std::size_t bodyIndex, LayerID ownerLayerId, int cloneIndex,
+        CompositionRigidBodyPose2D* output, std::size_t outputCapacity) const {
+        if (!output || outputCapacity == 0 || lastFrame < firstFrame) return 0;
+        std::fill_n(output, outputCapacity, CompositionRigidBodyPose2D{});
+        const auto cacheIt = compositionRigidSnapshots_.find(compositionId);
+        if (cacheIt == compositionRigidSnapshots_.end()) return 0;
+        std::size_t copied = 0;
+        for (const auto& entry : cacheIt->second) {
+            if (entry.first < firstFrame) continue;
+            if (entry.first > lastFrame) break;
+            // Unsigned distance preserves the range offset across negative
+            // composition frames without signed-overflow arithmetic.
+            const std::uint64_t offset =
+                static_cast<std::uint64_t>(entry.first) -
+                static_cast<std::uint64_t>(firstFrame);
+            if (offset >= outputCapacity ||
+                bodyIndex >= entry.second.bodies.size()) {
+                continue;
+            }
+            const auto& body = entry.second.bodies[bodyIndex];
+            if (body.bodyIndex != bodyIndex ||
+                body.ownerLayerId != ownerLayerId ||
+                body.cloneIndex != cloneIndex ||
+                body.type == RigidBody2D::Type::Static ||
+                !std::isfinite(body.position.x()) ||
+                !std::isfinite(body.position.y()) ||
+                !std::isfinite(body.angle)) {
+                continue;
+            }
+            output[static_cast<std::size_t>(offset)] =
+                CompositionRigidBodyPose2D{body.position, body.angle, true};
+            ++copied;
+        }
+        return copied;
     }
 
     bool canRestoreCompositionRigid2DSnapshot(CompositionID compositionId,

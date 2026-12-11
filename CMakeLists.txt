@@ -5195,7 +5195,7 @@ target_include_directories(ArtifactCoreAudio PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreAudio PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreAudio PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreAudio PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -5339,7 +5339,7 @@ target_include_directories(ArtifactCoreComposition PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreComposition PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreComposition PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreComposition PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -5749,7 +5749,7 @@ target_include_directories(ArtifactCoreUI PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreUI PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreUI PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreUI PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -5817,7 +5817,7 @@ target_include_directories(ArtifactCoreCommand PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreCommand PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreCommand PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreCommand PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -5849,7 +5849,7 @@ target_include_directories(ArtifactCoreAsset PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreAsset PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreAsset PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreAsset PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -5883,7 +5883,7 @@ target_include_directories(ArtifactCoreAcoustic PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreAcoustic PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreAcoustic PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreAcoustic PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -5917,7 +5917,7 @@ target_include_directories(ArtifactCoreShape PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreShape PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreShape PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreShape PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -5951,7 +5951,7 @@ target_include_directories(ArtifactCorePlatform PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCorePlatform PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCorePlatform PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCorePlatform PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6022,7 +6022,7 @@ target_include_directories(ArtifactCoreAnalyze PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreAnalyze PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreAnalyze PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreAnalyze PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6056,7 +6056,7 @@ target_include_directories(ArtifactCoreTracking PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreTracking PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreTracking PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreTracking PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6090,7 +6090,7 @@ target_include_directories(ArtifactCoreIPC PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreIPC PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreIPC PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreIPC PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6124,7 +6124,7 @@ target_include_directories(ArtifactCoreNLE PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreNLE PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- $<$<BOOL:${ARTIFACT_COMPILER_CLANG_CL}>:/EHsc>)
+    target_compile_options(ArtifactCoreNLE PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreNLE PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6158,7 +6158,7 @@ target_include_directories(ArtifactCorePlayback PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCorePlayback PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- $<$<BOOL:${ARTIFACT_COMPILER_CLANG_CL}>:/EHsc>)
+    target_compile_options(ArtifactCorePlayback PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCorePlayback PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6192,7 +6192,7 @@ target_include_directories(ArtifactCorePreview PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCorePreview PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCorePreview PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCorePreview PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6281,7 +6281,7 @@ target_include_directories(ArtifactCoreEvent PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreEvent PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- $<$<BOOL:${ARTIFACT_COMPILER_CLANG_CL}>:/EHsc>)
+    target_compile_options(ArtifactCoreEvent PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreEvent PRIVATE PLATFORM_WIN32 _GUARDOVERFLOW_CRT_ALLOCATORS=1 _WIN32_WINNT=0x0A00 WINVER=0x0A00 _UNICODE UNICODE GLOG_USE_GLOG_EXPORT)
 endif()
 
@@ -6307,7 +6307,7 @@ target_include_directories(ArtifactCoreFile PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreFile PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreFile PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreFile PRIVATE PLATFORM_WIN32 _GUARDOVERFLOW_CRT_ALLOCATORS=1 _WIN32_WINNT=0x0A00 WINVER=0x0A00 _UNICODE UNICODE GLOG_USE_GLOG_EXPORT)
 endif()
 
@@ -6333,7 +6333,7 @@ target_include_directories(ArtifactCorePlugin PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCorePlugin PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCorePlugin PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCorePlugin PRIVATE PLATFORM_WIN32 _GUARDOVERFLOW_CRT_ALLOCATORS=1 _WIN32_WINNT=0x0A00 WINVER=0x0A00 _UNICODE UNICODE GLOG_USE_GLOG_EXPORT)
 endif()
 
@@ -6359,7 +6359,7 @@ target_include_directories(ArtifactCoreControl PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreControl PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreControl PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreControl PRIVATE PLATFORM_WIN32 _GUARDOVERFLOW_CRT_ALLOCATORS=1 _WIN32_WINNT=0x0A00 WINVER=0x0A00 _UNICODE UNICODE GLOG_USE_GLOG_EXPORT)
 endif()
 
@@ -6385,7 +6385,7 @@ target_include_directories(ArtifactCoreDatabase PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreDatabase PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreDatabase PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreDatabase PRIVATE PLATFORM_WIN32 _GUARDOVERFLOW_CRT_ALLOCATORS=1 _WIN32_WINNT=0x0A00 WINVER=0x0A00 _UNICODE UNICODE GLOG_USE_GLOG_EXPORT)
 endif()
 
@@ -6418,7 +6418,7 @@ target_include_directories(ArtifactCoreMask PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreMask PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreMask PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreMask PRIVATE PLATFORM_WIN32 _GUARDOVERFLOW_CRT_ALLOCATORS=1 _WIN32_WINNT=0x0A00 WINVER=0x0A00 _UNICODE UNICODE GLOG_USE_GLOG_EXPORT)
 endif()
 
@@ -6444,7 +6444,7 @@ target_include_directories(ArtifactCoreConfiguration PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreConfiguration PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- $<$<BOOL:${ARTIFACT_COMPILER_CLANG_CL}>:/EHsc>)
+    target_compile_options(ArtifactCoreConfiguration PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreConfiguration PRIVATE PLATFORM_WIN32 _GUARDOVERFLOW_CRT_ALLOCATORS=1 _WIN32_WINNT=0x0A00 WINVER=0x0A00 _UNICODE UNICODE GLOG_USE_GLOG_EXPORT)
 endif()
 target_sources(ArtifactCoreExport
@@ -6457,7 +6457,7 @@ target_include_directories(ArtifactCoreExport PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreExport PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreExport PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreExport PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6497,7 +6497,7 @@ target_include_directories(ArtifactCoreText PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreText PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreText PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreText PRIVATE PLATFORM_WIN32 _GUARDOVERFLOW_CRT_ALLOCATORS=1 _WIN32_WINNT=0x0A00 WINVER=0x0A00 _UNICODE UNICODE GLOG_USE_GLOG_EXPORT)
 endif()
 
@@ -6508,7 +6508,7 @@ target_sources(ArtifactCoreScene PRIVATE ${ARTIFACTCORE_SCENE_IMPL} PUBLIC FILE_
 target_link_libraries(ArtifactCoreScene PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreScene PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreScene PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreScene PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
 endif()
 
 add_library(ArtifactCoreRig STATIC)
@@ -6522,7 +6522,7 @@ target_sources(ArtifactCoreRig PRIVATE ${ARTIFACTCORE_RIG_IMPL} PUBLIC FILE_SET 
 target_link_libraries(ArtifactCoreRig PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreRig PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreRig PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreRig PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
 endif()
 
 add_library(ArtifactCoreGrid STATIC)
@@ -6536,7 +6536,7 @@ target_sources(ArtifactCoreGrid PRIVATE ${ARTIFACTCORE_GRID_IMPL} PUBLIC FILE_SE
 target_link_libraries(ArtifactCoreGrid PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreGrid PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreGrid PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- $<$<BOOL:${ARTIFACT_COMPILER_CLANG_CL}>:/EHsc>)
+    target_compile_options(ArtifactCoreGrid PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
 endif()
 
 add_library(ArtifactCoreColorCollection STATIC)
@@ -6550,7 +6550,7 @@ target_sources(ArtifactCoreColorCollection PRIVATE ${ARTIFACTCORE_COLORCOLLECTIO
 target_link_libraries(ArtifactCoreColorCollection PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreColorCollection PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreColorCollection PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreColorCollection PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
 endif()
 
 add_library(ArtifactCoreSound STATIC)
@@ -6563,6 +6563,9 @@ endif()
 target_sources(ArtifactCoreSound PRIVATE ${ARTIFACTCORE_SOUND_IMPL} PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_SOUND_MODULES})
 target_link_libraries(ArtifactCoreSound PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreSound PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+if(ARTIFACT_FRONTEND_MSVC)
+    target_compile_options(ArtifactCoreSound PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
+endif()
 
 add_library(ArtifactCoreSequence STATIC)
 set_target_properties(ArtifactCoreSequence PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF FOLDER "ArtifactCore/Libraries")
@@ -6574,6 +6577,9 @@ endif()
 target_sources(ArtifactCoreSequence PRIVATE ${ARTIFACTCORE_SEQUENCE_IMPL} PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_SEQUENCE_MODULES})
 target_link_libraries(ArtifactCoreSequence PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreSequence PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+if(ARTIFACT_FRONTEND_MSVC)
+    target_compile_options(ArtifactCoreSequence PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
+endif()
 
 target_link_libraries(ArtifactCoreComposition PUBLIC ArtifactCoreScene)
 target_link_libraries(ArtifactCoreExport PUBLIC ArtifactCoreRig)
@@ -6590,6 +6596,9 @@ endif()
 target_sources(ArtifactCoreMaterial PRIVATE ${ARTIFACTCORE_MATERIAL_IMPL} PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_MATERIAL_MODULES})
 target_link_libraries(ArtifactCoreMaterial PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreMaterial PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+if(ARTIFACT_FRONTEND_MSVC)
+    target_compile_options(ArtifactCoreMaterial PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
+endif()
 
 add_library(ArtifactCoreEnvironment STATIC)
 set_target_properties(ArtifactCoreEnvironment PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF FOLDER "ArtifactCore/Libraries")
@@ -6601,6 +6610,9 @@ endif()
 target_sources(ArtifactCoreEnvironment PRIVATE ${ARTIFACTCORE_ENVIRONMENT_IMPL} PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_ENVIRONMENT_MODULES})
 target_link_libraries(ArtifactCoreEnvironment PUBLIC Qt6::Core)
 target_include_directories(ArtifactCoreEnvironment PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+if(ARTIFACT_FRONTEND_MSVC)
+    target_compile_options(ArtifactCoreEnvironment PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
+endif()
 
 # Script.Expression.Evaluator imports EnvironmentVariable.  The aggregate
 # target must therefore build the split environment module before compiling
@@ -6617,6 +6629,9 @@ endif()
 target_sources(ArtifactCoreLight PRIVATE ${ARTIFACTCORE_LIGHT_IMPL} PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_LIGHT_MODULES})
 target_link_libraries(ArtifactCoreLight PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreLight PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+if(ARTIFACT_FRONTEND_MSVC)
+    target_compile_options(ArtifactCoreLight PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
+endif()
 
 add_library(ArtifactCoreCrowd STATIC)
 set_target_properties(ArtifactCoreCrowd PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF FOLDER "ArtifactCore/Libraries")
@@ -6628,24 +6643,36 @@ endif()
 target_sources(ArtifactCoreCrowd PRIVATE ${ARTIFACTCORE_CROWD_IMPL} PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_CROWD_MODULES})
 target_link_libraries(ArtifactCoreCrowd PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreCrowd PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+if(ARTIFACT_FRONTEND_MSVC)
+    target_compile_options(ArtifactCoreCrowd PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
+endif()
 
 add_library(ArtifactCoreDomain STATIC)
 set_target_properties(ArtifactCoreDomain PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF FOLDER "ArtifactCore/Libraries")
 target_sources(ArtifactCoreDomain PRIVATE ${ARTIFACTCORE_DOMAIN_IMPL} PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_DOMAIN_MODULES})
 target_link_libraries(ArtifactCoreDomain PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreDomain PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+if(ARTIFACT_FRONTEND_MSVC)
+    target_compile_options(ArtifactCoreDomain PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
+endif()
 
 add_library(ArtifactCoreFileSystem STATIC)
 set_target_properties(ArtifactCoreFileSystem PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF FOLDER "ArtifactCore/Libraries")
 target_sources(ArtifactCoreFileSystem PRIVATE ${ARTIFACTCORE_FILESYSTEM_IMPL} PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_FILESYSTEM_MODULES})
 target_link_libraries(ArtifactCoreFileSystem PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreFileSystem PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+if(ARTIFACT_FRONTEND_MSVC)
+    target_compile_options(ArtifactCoreFileSystem PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
+endif()
 
 add_library(ArtifactCoreIcon STATIC)
 set_target_properties(ArtifactCoreIcon PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF FOLDER "ArtifactCore/Libraries")
 target_sources(ArtifactCoreIcon PRIVATE ${ARTIFACTCORE_ICON_IMPL} PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_ICON_MODULES})
 target_link_libraries(ArtifactCoreIcon PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreIcon PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+if(ARTIFACT_FRONTEND_MSVC)
+    target_compile_options(ArtifactCoreIcon PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
+endif()
 
 
 add_library(ArtifactCoreNetwork STATIC)
@@ -6658,6 +6685,9 @@ endif()
 target_sources(ArtifactCoreNetwork PRIVATE ${ARTIFACTCORE_NETWORK_IMPL} PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_NETWORK_MODULES})
 target_link_libraries(ArtifactCoreNetwork PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreNetwork PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+if(ARTIFACT_FRONTEND_MSVC)
+    target_compile_options(ArtifactCoreNetwork PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
+endif()
 
 add_library(ArtifactCoreCollaborate STATIC)
 set_target_properties(ArtifactCoreCollaborate PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF FOLDER "ArtifactCore/Libraries")
@@ -6669,6 +6699,9 @@ endif()
 target_sources(ArtifactCoreCollaborate PRIVATE ${ARTIFACTCORE_COLLABORATE_IMPL} PUBLIC FILE_SET CXX_MODULES FILES ${ARTIFACTCORE_COLLABORATE_MODULES})
 target_link_libraries(ArtifactCoreCollaborate PUBLIC ArtifactCore ArtifactCoreNetwork)
 target_include_directories(ArtifactCoreCollaborate PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+if(ARTIFACT_FRONTEND_MSVC)
+    target_compile_options(ArtifactCoreCollaborate PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
+endif()
 
 add_library(ArtifactCoreGenerate STATIC)
 set_target_properties(ArtifactCoreGenerate PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF FOLDER "ArtifactCore/Libraries")
@@ -6681,7 +6714,7 @@ target_sources(ArtifactCoreGenerate PRIVATE ${ARTIFACTCORE_GENERATE_IMPL} PUBLIC
 target_link_libraries(ArtifactCoreGenerate PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreGenerate PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreGenerate PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreGenerate PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
 endif()
 
 add_library(ArtifactCoreSimulation STATIC)
@@ -6695,7 +6728,7 @@ target_sources(ArtifactCoreSimulation PRIVATE ${ARTIFACTCORE_SIMULATION_IMPL} PU
 target_link_libraries(ArtifactCoreSimulation PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreSimulation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreSimulation PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreSimulation PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
 endif()
 
 add_library(ArtifactCoreTrack STATIC)
@@ -6709,7 +6742,7 @@ target_sources(ArtifactCoreTrack PRIVATE ${ARTIFACTCORE_TRACK_IMPL} PUBLIC FILE_
 target_link_libraries(ArtifactCoreTrack PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreTrack PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreTrack PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreTrack PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
 endif()
 
 add_library(ArtifactCoreSource STATIC)
@@ -6723,7 +6756,7 @@ target_sources(ArtifactCoreSource PRIVATE ${ARTIFACTCORE_SOURCE_IMPL} PUBLIC FIL
 target_link_libraries(ArtifactCoreSource PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreSource PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreSource PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreSource PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
 endif()
 
 add_library(ArtifactCoreProject STATIC)
@@ -6737,7 +6770,7 @@ target_sources(ArtifactCoreProject PRIVATE ${ARTIFACTCORE_PROJECT_IMPL} PUBLIC F
 target_link_libraries(ArtifactCoreProject PUBLIC ArtifactCore)
 target_include_directories(ArtifactCoreProject PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreProject PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreProject PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
 endif()
 
 add_library(ArtifactCoreVST3 STATIC)
@@ -6762,7 +6795,7 @@ target_include_directories(ArtifactCoreVST3 PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreVST3 PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreVST3 PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreVST3 PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6797,7 +6830,7 @@ target_include_directories(ArtifactCoreLocalization PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreLocalization PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreLocalization PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreLocalization PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
@@ -6831,7 +6864,7 @@ target_include_directories(ArtifactCoreCoordinate PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
 )
 if(ARTIFACT_FRONTEND_MSVC)
-    target_compile_options(ArtifactCoreCoordinate PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive-)
+    target_compile_options(ArtifactCoreCoordinate PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
     target_compile_definitions(ArtifactCoreCoordinate PRIVATE
         PLATFORM_WIN32
         _GUARDOVERFLOW_CRT_ALLOCATORS=1
