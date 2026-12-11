@@ -1,70 +1,72 @@
-# MFFrameExtractor �g�p�K�C�h
+# MFFrameExtractor 使用ガイド
 
-## �T�v
+**最終更新:** 2026-12-11
 
-`MFFrameExtractor` �́AWindows Media Foundation ���g�p���ē���t�@�C������t���[���i�摜�j�𒊏o����N���X�ł��B
+## 概要
 
-## ��ȋ@�\
+`MFFrameExtractor` は、Windows Media Foundation を使用して動画ファイルからフレーム（画像）を抽出するクラスです。
 
-- ����̃t���[���ԍ��⎞���̃t���[�����o
-- �����t���[���̈ꊇ���o
-- �T���l�C�������p�̋ϓ��Ԋu�t���[�����o
-- �o�̓t�H�[�}�b�g�ϊ��iRGBA, RGB, BGR, BGRA�j
-- �o�̓T�C�Y�̃��T�C�Y
-- �n�[�h�E�F�A�A�N�Z�����[�V�����Ή�
-- ���v���̎擾
+## 主な機能
 
-## ��{�I�Ȏg����
+- 特定のフレーム番号や時刻のフレーム抽出
+- 複数フレームの一括抽出
+- サムネイル生成用の均等間隔フレーム抽出
+- 出力フォーマット変換（RGBA, RGB, BGR, BGRA）
+- 出力サイズのリサイズ
+- ハードウェアアクセラレーション対応
+- 統計情報の取得
 
-### 1. ����t�@�C�����J���ăt���[���𒊏o
+## 基本的な使い方
+
+### 1. 動画ファイルを開いてフレームを抽出
 
 ```cpp
 import Codec.MFFrameExtractor;
 
-// �t���[�����o����쐬
+// フレーム抽出器を作成
 MFFrameExtractor extractor;
 
-// ����t�@�C�����J��
+// 動画ファイルを開く
 if (!extractor.open("C:/Videos/sample.mp4")) {
     qWarning() << "Failed to open video:" << extractor.lastError();
     return;
 }
 
-// ��������擾
+// 動画情報を取得
 qDebug() << "Width:" << extractor.getWidth();
 qDebug() << "Height:" << extractor.getHeight();
 qDebug() << "Duration:" << extractor.getDurationSeconds() << "seconds";
 qDebug() << "Frame Rate:" << extractor.getFrameRate() << "fps";
 qDebug() << "Total Frames:" << extractor.getTotalFrames();
 
-// 100�t���[���ڂ𒊏o
+// 100フレーム目を抽出
 auto frame = extractor.extractFrameAtIndex(100);
 if (frame && frame->isValid()) {
     qDebug() << "Extracted frame:" << frame->width << "x" << frame->height;
     qDebug() << "Data size:" << frame->dataSize() << "bytes";
     
-    // QImage �ɕϊ�
+    // QImage に変換
     QImage image(frame->data.data(), 
                 frame->width, 
                 frame->height, 
                 frame->stride,
                 QImage::Format_RGBA8888);
     
-    // �摜��ۑ�
+    // 画像を保存
     image.save("frame_100.png");
 }
 
-// �t�@�C�������
+// ファイルを閉じる
 extractor.close();
 ```
 
-### 2. �T���l�C�������i�ϓ��Ԋu�Ńt���[�����o�j
+### 2. サムネイル生成（均等間隔でフレーム抽出）
 
 ```cpp
 MFFrameExtractor extractor;
 extractor.open("C:/Videos/sample.mp4");
 
-// 10���̃T���l�C�����ϓ��Ԋu�Œ��o
+// 10枚のサムネイルを均等間隔で抽出
 auto frames = extractor.extractUniformFrames(10);
 
 for (size_t i = 0; i < frames.size(); ++i) {
@@ -80,30 +82,30 @@ for (size_t i = 0; i < frames.size(); ++i) {
 }
 ```
 
-### 3. ����̎����̃t���[�����o
+### 3. 特定の時刻のフレーム抽出
 
 ```cpp
 MFFrameExtractor extractor;
 extractor.open("C:/Videos/sample.mp4");
 
-// 5.5�b�̈ʒu�̃t���[���𒊏o
+// 5.5秒の位置のフレームを抽出
 auto frame = extractor.extractFrameAtSeconds(5.5);
 
-// �܂���100�i�m�b�P�ʂŎw��
-int64_t timestamp = 55000000; // 5.5�b = 55,000,000 x 100ns
+// または100ナノ秒単位で指定
+int64_t timestamp = 55000000; // 5.5秒 = 55,000,000 x 100ns
 auto frame2 = extractor.extractFrameAtTime(timestamp);
 ```
 
-### 4. �͈͓��̃t���[���𒊏o�i�A�j���[�V�����p�j
+### 4. 範囲内のフレームを抽出（アニメーション用）
 
 ```cpp
 MFFrameExtractor extractor;
 extractor.open("C:/Videos/sample.mp4");
 
-// �t���[��100?200��2�t���[�����Ƃɒ��o
+// フレーム100?200を2フレームごとに抽出
 auto frames = extractor.extractFrameRange(100, 200, 2);
 
-// �A�j���[�V����GIF���쐬
+// アニメーションGIFを作成
 QVector<QImage> images;
 for (auto& frame : frames) {
     QImage image(frame->data.data(), 
@@ -115,62 +117,62 @@ for (auto& frame : frames) {
 }
 ```
 
-### 5. �o�̓t�H�[�}�b�g�̕ύX
+### 5. 出力フォーマットの変更
 
 ```cpp
 MFFrameExtractor extractor;
 
-// BGR�`���ŏo�́iOpenCV�݊��j
+// BGR形式で出力（OpenCV互換）
 extractor.setOutputFormat(MFFrameExtractor::OutputFormat::BGR);
 
 extractor.open("C:/Videos/sample.mp4");
 
 auto frame = extractor.extractFrameAtIndex(0);
 
-// OpenCV Mat �ɕϊ�
+// OpenCV Mat に変換
 cv::Mat mat(frame->height, frame->width, CV_8UC3, frame->data.data());
 cv::imwrite("frame.jpg", mat);
 ```
 
-### 6. �o�̓T�C�Y�̃��T�C�Y
+### 6. 出力サイズのリサイズ
 
 ```cpp
 MFFrameExtractor extractor;
 
-// 640x360�Ƀ��T�C�Y���ďo��
+// 640x360にリサイズして出力
 extractor.setOutputSize(640, 360);
 
 extractor.open("C:/Videos/sample.mp4");
 
 auto frame = extractor.extractFrameAtIndex(0);
-// frame �� 640x360 �̃T�C�Y�ŕԂ����
+// frame は 640x360 のサイズで返される
 
-// �I���W�i���T�C�Y�ɖ߂�
+// オリジナルサイズに戻す
 extractor.clearOutputSize();
 ```
 
-### 7. �n�[�h�E�F�A�A�N�Z�����[�V����
+### 7. ハードウェアアクセラレーション
 
 ```cpp
 MFFrameExtractor extractor;
 
-// �n�[�h�E�F�A�A�N�Z�����[�V������L�����i�f�t�H���g�j
+// ハードウェアアクセラレーションを有効化（デフォルト）
 extractor.setHardwareAcceleration(true);
 
-// GPU �Ńf�R�[�h�����i�Ή����Ă���ꍇ�j
+// GPU でデコードされる（対応している場合）
 extractor.open("C:/Videos/sample.mp4");
 
 qDebug() << "Hardware acceleration:" 
          << (extractor.isHardwareAccelerationEnabled() ? "Enabled" : "Disabled");
 ```
 
-### 8. �����̓���t���[���𒊏o
+### 8. 複数の特定フレームを抽出
 
 ```cpp
 MFFrameExtractor extractor;
 extractor.open("C:/Videos/sample.mp4");
 
-// ���o�������t���[���ԍ��̃��X�g
+// 抽出したいフレーム番号のリスト
 std::vector<int64_t> frameIndices = {0, 100, 500, 1000, 1500};
 
 auto frames = extractor.extractFrames(frameIndices);
@@ -183,7 +185,7 @@ for (size_t i = 0; i < frames.size(); ++i) {
 }
 ```
 
-## �G���[�n���h�����O
+## エラーハンドリング
 
 ```cpp
 MFFrameExtractor extractor;
@@ -198,32 +200,32 @@ if (!frame) {
     qWarning() << "Frame extraction failed:" << extractor.lastError();
 }
 
-// �G���[���N���A
+// エラーをクリア
 extractor.clearError();
 ```
 
-## ���v���̎擾
+## 統計情報の取得
 
 ```cpp
 MFFrameExtractor extractor;
 extractor.open("C:/Videos/sample.mp4");
 
-// �����t���[���𒊏o
+// 複数フレームを抽出
 for (int i = 0; i < 100; ++i) {
     extractor.extractFrameAtIndex(i * 10);
 }
 
-// ���v�����擾
+// 統計情報を取得
 auto stats = extractor.getStatistics();
 qDebug() << "Total frames extracted:" << stats.totalFramesExtracted;
 qDebug() << "Total bytes processed:" << stats.totalBytesProcessed;
 qDebug() << "Average extraction time:" << stats.averageExtractionTimeMs << "ms";
 
-// ���v�����Z�b�g
+// 統計をリセット
 extractor.resetStatistics();
 ```
 
-## �^�C�����C���v���r���[�p�̎g�p��
+## タイムラインプレビュー用の使用例
 
 ```cpp
 class TimelinePreviewGenerator {
@@ -232,7 +234,7 @@ private:
     
 public:
     bool loadVideo(const QString& path) {
-        extractor_.setOutputSize(160, 90);  // �v���r���[�T�C�Y
+        extractor_.setOutputSize(160, 90);  // プレビューサイズ
         extractor_.setOutputFormat(MFFrameExtractor::OutputFormat::RGBA);
         return extractor_.open(path);
     }
@@ -247,7 +249,7 @@ public:
                         frame->height, 
                         frame->stride,
                         QImage::Format_RGBA8888);
-            images.append(image.copy());  // �f�B�[�v�R�s�[
+            images.append(image.copy());  // ディープコピー
         }
         
         return images;
@@ -266,35 +268,62 @@ public:
 };
 ```
 
-## ���ӎ���
+## 注意事項
 
-### �������Ǘ�
-- `ExtractedFrame` �� `std::unique_ptr` �ŕԂ���邽�߁A�����I�Ƀ������Ǘ�����܂�
-- `QImage` ���쐬����ۂ́A�t���[���f�[�^���R�s�[���邩�A�t���[���̃��C�t�^�C���ɒ��ӂ��Ă�������
+### メモリ管理
+- `ExtractedFrame` は `std::unique_ptr` で返されるため、自動的にメモリ管理されます
+- `QImage` を作成する際は、フレームデータをコピーするか、フレームのライフタイムに注意してください
 
-### �X���b�h�Z�[�t
-- `MFFrameExtractor` �� **�X���b�h�Z�[�t�ł͂���܂���**
-- �����X���b�h����g�p����ꍇ�́A�C���X�^���X�𕪂��邩�A�~���[�e�b�N�X�ŕی삵�Ă�������
+### スレッドセーフ
+- `MFFrameExtractor` は **スレッドセーフではありません**
+- 複数スレッドから使用する場合は、インスタンスを分けるか、ミューテックスで保護してください
 
-### �p�t�H�[�}���X
-- �n�[�h�E�F�A�A�N�Z�����[�V������L���ɂ��邱�ƂŁA�f�R�[�h���x���啝�Ɍ��サ�܂�
-- ��ʂ̃t���[���𒊏o����ꍇ�́A`extractFrames()` ���g�p���Ă܂Ƃ߂Ē��o���邱�Ƃ𐄏�
+### パフォーマンス
+- ハードウェアアクセラレーションを有効にすることで、デコード速度が大幅に向上します
+- 大量のフレームを抽出する場合は、`extractFrames()` を使用してまとめて抽出することを推奨
 
-### �Ή��t�H�[�}�b�g
-- Windows Media Foundation ���Ή����Ă��邷�ׂĂ̓���`���ɑΉ�
-- ��ʓI: MP4, AVI, MKV, MOV, WMV, FLV �Ȃ�
+### 対応フォーマット
+- Windows Media Foundation が対応しているすべての動画形式に対応
+- 一般的: MP4, AVI, MKV, MOV, WMV, FLV など
 
-## ���N���X�iMFEncoder�j����̈ڍs
+## 旧クラス（MFEncoder）からの移行
+
+**最終更新:** 2026-12-11 の整備で、`MFEncoder`（旧エイリアスおよび未使用のエンコーダスタブ）と
+`MfEncoderEnumerator` は削除された。いずれも製品コードから利用されていなかった。
 
 ```cpp
-// ��
-MFEncoder encoder;
-// ...
-
-// �V�i�݊����G�C���A�X�j
-MFEncoder extractor;  // MFFrameExtractor �̃G�C���A�X
+// 旧: MFEncoder extractor;  // エイリアス（削除済み）
+// 新: MFFrameExtractor を直接使う
+MFFrameExtractor extractor;
 extractor.open("video.mp4");
 auto frame = extractor.extractFrameAtIndex(0);
 ```
 
-�� `MFEncoder` �� `MFFrameExtractor` �̃G�C���A�X�Ƃ��Ē�`����Ă��邽�߁A�����R�[�h�����삵�܂��B
+動画の書出し（トランスコード）については `Artifact` 側の ProxyWorker 内の
+Media Foundation 経路（`generateWithMediaFoundation`）と FFmpeg 経路が現行実装である。
+
+その後（2026-12-11）、旧スタブとは無関係の本物のエンコーダとして `MFEncoder` を再新設した
+（モジュール `Codec.MFEncoder`、内部実装は共通部品 `Codec/MFSupport.hpp` の `H264Writer`）。
+現時点で製品コードからの呼出側はない。
+
+```cpp
+import Codec.MFEncoder;
+
+MFEncoder encoder;
+if (!encoder.open("out.mp4", 1280, 720, 30.0)) {
+    qWarning() << encoder.lastError();
+    return;
+}
+// bgra は4バイト/ピクセル、timestamp/duration は100ns単位
+for (...) {
+    if (!encoder.writeFrame(bgra.data(), width * 4, timestamp, duration)) {
+        qWarning() << encoder.lastError();
+        break;
+    }
+}
+encoder.finalize();
+```
+
+- `width`/`height` は偶数必須（H.264 MFT の制約）。`frameRate` が 0 以下なら 30fps。
+- 入力タイプは新規作成した RGB32 型を使う。Reader 由来の型と一部属性が異なるため、
+  一部のコーデック/ドライバでの受付可否はビルド・実機検証が未実施（未検証）。

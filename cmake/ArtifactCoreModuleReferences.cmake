@@ -519,6 +519,8 @@ set(ARTIFACTCORE_IMPLEMENTATION_IMPORTED_MODULE_REFERENCES
     "src/Asset/AbstractAssetFile.cpp|Utils.Id|include/Utils/Id.ixx"
     "src/Asset/AbstractAssetFile.cpp|Utils.String.UniString|include/Utils/UniString.ixx"
     "src/Asset/AssetDatabase.cpp|AssetType|include/Asset/AssetType.ixx"
+    "src/Graphics/MeshRenderer.cpp|Asset.Database|include/Asset/AssetDatabase.ixx"
+    "src/Graphics/MeshRenderer.cpp|AssetType|include/Asset/AssetType.ixx"
     "src/Asset/AssetMetaFile.cpp|AssetType|include/Asset/AssetType.ixx"
     "src/Asset/AssetImporter.cpp|Asset.Database|include/Asset/AssetDatabase.ixx"
     "src/Asset/AssetImporter.cpp|File.TypeDetector|include/File/FileTypeDetector.ixx"

@@ -4,6 +4,7 @@
 * text=auto
 /.gitattributes text eol=lf
 *.cpp text eol=lf
+*.hpp text eol=lf
 *.cppm text eol=lf
 *.ixx text eol=lf
 *.cmake text eol=lf

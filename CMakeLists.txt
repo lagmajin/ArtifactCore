@@ -265,9 +265,6 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
     elseif(_artifact_impl_relative STREQUAL "src/Codec/GStreamerDecoder.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
             "/reference;Video.GStreamerDecoder=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreVideo.dir/Video.GStreamerDecoder.ifc")
-    elseif(_artifact_impl_relative STREQUAL "src/Codec/MFEncoder.cpp")
-        # The provider IFC is already included by CMake; avoid a duplicate
-        # aggregate-target reference (MSVC C7684).
     elseif(_artifact_impl_relative STREQUAL "src/Animation/AnimationDynamics.cpp")
         # Use the CMake-generated provider references; manual aggregate paths
         # duplicate the same module IFCs and trigger MSVC C7684.
@@ -952,18 +949,6 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY OBJECT_DEPENDS
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Artifact.ShaderNode.Core.ifc"
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.Parallel.ifc")
-        if(ARTIFACT_COMPILER_CLANG_CL)
-            # Asset.Database and AssetType are provided by the split asset
-            # target rather than ArtifactCore's own module file set. Expose
-            # those PCMs explicitly to this implementation unit without
-            # creating a target-level dependency cycle back to ArtifactCore.
-            set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
-                "-fmodule-file=Asset.Database=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/Asset.Database.pcm"
-                "-fmodule-file=AssetType=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/AssetType.pcm")
-            set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY OBJECT_DEPENDS
-                "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/include/Asset/AssetDatabase.ixx.obj"
-                "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/include/Asset/AssetType.ixx.obj")
-        endif()
     elseif(_artifact_impl_relative STREQUAL "src/ImageProcessing/NoiseImageGenerator.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
             "/reference;Generator=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Generator.ifc"
@@ -3423,15 +3408,15 @@ set(ARTIFACTCORE_DATA_IMPL
 list(REMOVE_ITEM CORE_MODULES ${ARTIFACTCORE_DATA_MODULES})
 list(REMOVE_ITEM CORE_IMPL ${ARTIFACTCORE_DATA_IMPL})
 
+# Asset.Database and AssetType stay in CORE_MODULES because its MeshRenderer
+# imports them. The other asset modules can depend on Core through the split target.
 set(ARTIFACTCORE_ASSET_MODULES
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Asset/AbstractAssetFile.ixx"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Asset/AssetConverter.ixx"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/Asset/AssetDatabase.ixx"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Asset/AssetImportSetting.ixx"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Asset/AssetImporter.ixx"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Asset/AssetMetaFile.ixx"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Asset/AssetSequence.ixx"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/Asset/AssetType.ixx"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Asset/DataAssetFile.ixx"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Asset/ImageAsset.ixx"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Asset/VectorImport.ixx"
@@ -3441,7 +3426,6 @@ set(ARTIFACTCORE_ASSET_IMPL
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Asset/AssetSequence.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Asset/AbstractAssetFile.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Asset/AssetConverter.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/Asset/AssetDatabase.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Asset/AssetImporter.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Asset/AssetManager.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Asset/AssetMetaFile.cpp"
@@ -6887,6 +6871,19 @@ if(ARTIFACT_FRONTEND_MSVC AND ARTIFACT_COMPILER_MSVC_CL)
         if(_artifact_core_target MATCHES "^ArtifactCore")
             target_compile_options(${_artifact_core_target} PRIVATE
                 "/FI${CMAKE_CURRENT_SOURCE_DIR}/include/Compat/QtListForward.h")
+        endif()
+    endforeach()
+endif()
+
+# ArtifactWidgets carries a target-level /reference for the explicit std IFC.
+# Mirror the identical token on every ArtifactCore target so consumer usage
+# hashes match the providers and no compatibility BMI rebuilds are generated.
+if(MSVC AND _artifact_std_ifc)
+    get_property(_artifact_core_all_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_artifact_core_target IN LISTS _artifact_core_all_targets)
+        if(_artifact_core_target MATCHES "^ArtifactCore")
+            target_compile_options(${_artifact_core_target} PRIVATE
+                "/reference;std=${_artifact_std_ifc}")
         endif()
     endforeach()
 endif()

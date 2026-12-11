@@ -3,6 +3,8 @@ module;
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <Codec/MFSupport.hpp>
+#include <mfreadwrite.h>
 #include <mferror.h>
 #include <wrl/client.h>
 #include "../Define/DllExportMacro.hpp"
@@ -29,201 +31,133 @@ namespace ArtifactCore {
 
  class MFFrameExtractor::Impl {
  public:
-  bool comInitialized_ = false;
-  bool mfInitialized_ = false;
+   MediaFoundationSupport::Session session_;
+   MediaFoundationSupport::VideoReader reader_;
   
-  ComPtr<IMFSourceReader> sourceReader_;
-  
-  // 
+  // メタデータ
   int64_t duration_ = 0;
   int width_ = 0;
   int height_ = 0;
   double frameRate_ = 0.0;
   QString codecName_;
+   int rotationDegrees_ = 0;
   
-  // ݒ
+  // 出力設定
   OutputFormat outputFormat_ = OutputFormat::RGBA;
   int outputWidth_ = 0;
   int outputHeight_ = 0;
   Quality quality_ = Quality::Normal;
   bool hardwareAcceleration_ = true;
   
-  // G[
+  // エラー情報
   QString lastError_;
   
-  // v
+  // 統計
   Statistics stats_;
   
-  Impl() {
-   // COM 
-   HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-   comInitialized_ = SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE;
+   Impl() = default;
 
-   // Media Foundation 
-   hr = MFStartup(MF_VERSION, MFSTARTUP_FULL);
-   if (FAILED(hr)) {
-    lastError_ = "MFStartup failed";
-    return;
+   ~Impl() {
+    close();
    }
-   mfInitialized_ = true;
-  }
-  
-  ~Impl() {
-   close();
-   
-   if (mfInitialized_) {
-    MFShutdown();
-   }
-   if (comInitialized_) {
-    CoUninitialize();
-   }
-  }
-  
-  bool open(const std::wstring& videoPath) {
-   close();
-   lastError_.clear();
-   
-   if (!mfInitialized_) {
-    lastError_ = "Media Foundation not initialized";
-    return false;
-   }
-   
-   // \[X[_[쐬
-   ComPtr<IMFAttributes> attributes;
-   HRESULT hr = MFCreateAttributes(&attributes, 2);
-   if (FAILED(hr)) {
-    lastError_ = QString("MFCreateAttributes failed: 0x%1").arg(hr, 0, 16);
-    return false;
-   }
-   
-   // n[hEFAANZ[Vݒ
-   if (hardwareAcceleration_) {
-    attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
-    attributes->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE);
-   }
-   
-   hr = MFCreateSourceReaderFromURL(videoPath.c_str(), attributes.Get(), &sourceReader_);
-   if (FAILED(hr)) {
-    lastError_ = QString("Failed to open video file: 0x%1").arg(hr, 0, 16);
-    return false;
-   }
-   
-   // rfIXg[I
-   hr = sourceReader_->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
-   if (FAILED(hr)) {
-    lastError_ = QString("SetStreamSelection(all streams) failed: 0x%1").arg(hr, 0, 16);
-    return false;
-   }
-   hr = sourceReader_->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
-   if (FAILED(hr)) {
-    lastError_ = QString("SetStreamSelection(video stream) failed: 0x%1").arg(hr, 0, 16);
-    return false;
-   }
-   
-   // o̓fBA^CvݒiRGB32ɕϊj
-   ComPtr<IMFMediaType> outputType;
-   hr = MFCreateMediaType(&outputType);
-   if (FAILED(hr)) {
-    lastError_ = "MFCreateMediaType failed";
+
+   bool open(const std::wstring& videoPath) {
+    close();
+    lastError_.clear();
+
+    if (!session_.ok()) {
+     lastError_ = QString("MFStartup failed: 0x%1").arg(static_cast<quint32>(session_.mfStartupHr()), 8, 16, QChar('0'));
+     return false;
+    }
+
+    if (openReader(videoPath, hardwareAcceleration_)) {
+     return true;
+    }
+    if (hardwareAcceleration_) {
+     // Hardware transforms can reject the RGB32 output type on some
+     // driver/codec combinations. Retry once with software decoding;
+     // the reported error then covers both attempts.
+     const QString hardwareError = lastError_;
+     close();
+     if (openReader(videoPath, false)) {
+      return true;
+     }
+     lastError_ = QStringLiteral("Hardware and software Media Foundation decode both failed (hardware: %1; software: %2)")
+         .arg(hardwareError, lastError_);
+    }
     close();
     return false;
    }
-   
-   outputType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-   outputType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-   
-   hr = sourceReader_->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 
-                                           nullptr, outputType.Get());
-   if (FAILED(hr)) {
-    lastError_ = QString("SetCurrentMediaType failed: 0x%1").arg(hr, 0, 16);
-    close();
-    return false;
+
+   bool openReader(const std::wstring& videoPath, bool useHardware) {
+    if (!reader_.Open(videoPath, useHardware, &lastError_)) {
+     close();
+     return false;
+    }
+    width_ = reader_.Width();
+    height_ = reader_.Height();
+    frameRate_ = reader_.FrameRate();
+    duration_ = reader_.Duration();
+    codecName_ = reader_.CodecName();
+    rotationDegrees_ = reader_.RotationDegrees();
+    return true;
    }
-   
-   // 擾
-   if (!readVideoInfo()) {
-    close();
-    return false;
-   }
-   
-   return true;
-  }
-  
-  bool readVideoInfo() {
-   ComPtr<IMFMediaType> mediaType;
-   HRESULT hr = sourceReader_->GetCurrentMediaType(
-    (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &mediaType);
-   
-   if (FAILED(hr)) {
-    lastError_ = "Failed to get media type";
-    return false;
-   }
-   
-   // 𑜓x擾
-   UINT32 width = 0, height = 0;
-   hr = MFGetAttributeSize(mediaType.Get(), MF_MT_FRAME_SIZE, &width, &height);
-   if (SUCCEEDED(hr)) {
-    width_ = width;
-    height_ = height;
-   } else {
-    lastError_ = QString("MFGetAttributeSize failed: 0x%1").arg(hr, 0, 16);
-    return false;
-   }
-   
-   // t[[g擾
-   UINT32 numerator = 0, denominator = 0;
-   hr = MFGetAttributeRatio(mediaType.Get(), MF_MT_FRAME_RATE, &numerator, &denominator);
-   if (SUCCEEDED(hr) && denominator > 0) {
-    frameRate_ = static_cast<double>(numerator) / denominator;
-   } else {
-    lastError_ = QString("MFGetAttributeRatio(frame rate) failed: 0x%1").arg(hr, 0, 16);
-    return false;
-   }
-   
-   // ̒擾
-   PROPVARIANT var;
-   PropVariantInit(&var);
-   hr = sourceReader_->GetPresentationAttribute(
-    (DWORD)MF_SOURCE_READER_MEDIASOURCE,
-    MF_PD_DURATION,
-    &var);
-   
-   if (SUCCEEDED(hr)) {
-    duration_ = var.uhVal.QuadPart;
-    PropVariantClear(&var);
-   } else {
-    PropVariantClear(&var);
-    lastError_ = QString("GetPresentationAttribute(duration) failed: 0x%1").arg(hr, 0, 16);
-    return false;
-   }
-   
-   return true;
-  }
-  
+
   void close() {
-   sourceReader_.Reset();
+   reader_.Close();
    duration_ = 0;
    width_ = 0;
    height_ = 0;
    frameRate_ = 0.0;
    codecName_.clear();
+   rotationDegrees_ = 0;
   }
   
+   // 4バイト/ピクセルのフレームを時計回りに回転する。width/height は表示向きに更新される。
+   static void RotateFrameClockwise(std::vector<uint8_t>& data, int& width, int& height, int degrees) {
+    if (degrees == 0 || data.empty() || width <= 0 || height <= 0) {
+     return;
+    }
+    const int sourceWidth = width;
+    const int sourceHeight = height;
+    const bool swapDimensions = degrees == 90 || degrees == 270;
+    const int destinationWidth = swapDimensions ? sourceHeight : sourceWidth;
+    const int destinationHeight = swapDimensions ? sourceWidth : sourceHeight;
+    std::vector<uint8_t> rotated(data.size());
+    for (int y = 0; y < sourceHeight; ++y) {
+     for (int x = 0; x < sourceWidth; ++x) {
+      int destinationX = x;
+      int destinationY = y;
+      switch (degrees) {
+       case 90: destinationX = sourceHeight - 1 - y; destinationY = x; break;
+       case 180: destinationX = sourceWidth - 1 - x; destinationY = sourceHeight - 1 - y; break;
+       case 270: destinationX = y; destinationY = sourceWidth - 1 - x; break;
+       default: return;
+      }
+      const size_t sourceIndex = (static_cast<size_t>(y) * sourceWidth + x) * 4;
+      const size_t destinationIndex = (static_cast<size_t>(destinationY) * destinationWidth + destinationX) * 4;
+      std::memcpy(&rotated[destinationIndex], &data[sourceIndex], 4);
+     }
+    }
+    data = std::move(rotated);
+    width = destinationWidth;
+    height = destinationHeight;
+   }
   std::unique_ptr<ExtractedFrame> extractFrame(int64_t timestamp) {
-   if (!sourceReader_) {
+   if (!reader_.IsOpen()) {
     lastError_ = "Video not opened";
     return nullptr;
    }
    
    const ULONGLONG startTimeMs = GetTickCount64();
    
-   // V[N
+   // シーク
    PROPVARIANT var;
    PropVariantInit(&var);
    var.vt = VT_I8;
    var.hVal.QuadPart = timestamp;
    
-   HRESULT hr = sourceReader_->SetCurrentPosition(GUID_NULL, var);
+   HRESULT hr = reader_.sourceReader()->SetCurrentPosition(GUID_NULL, var);
    PropVariantClear(&var);
    
    if (FAILED(hr)) {
@@ -231,22 +165,24 @@ namespace ArtifactCore {
     return nullptr;
    }
    
-   // SetCurrentPosition 直後は stream tick / empty sample が返ることがあるため、少し待つ
+   // SetCurrentPosition 直後は stream tick / empty sample が返ることがあるため、少し待つ。
+   // またキーフレームから復号が始まるため、目標時刻より前のサンプルを読み捨て、
+   // 目標時刻を含むフレーム（直前サンプルしか得られない場合はその直前フレーム）を返す。
+   const LONGLONG frameInterval = frameRate_ > 0.0
+       ? static_cast<LONGLONG>(10000000.0 / frameRate_) : 0;
+   const LONGLONG tolerance = frameInterval > 0 ? frameInterval : 1;
    ComPtr<IMFSample> sample;
-   DWORD streamFlags = 0;
+   ComPtr<IMFSample> fallbackSample;
    LONGLONG sampleTimestamp = 0;
-   constexpr int kMaxReadAttempts = 12;
-   for (int attempt = 0; attempt < kMaxReadAttempts; ++attempt) {
-    sample.Reset();
-    streamFlags = 0;
-    sampleTimestamp = 0;
-    hr = sourceReader_->ReadSample(
-     (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM,
-     0,
-     nullptr,
-     &streamFlags,
-     &sampleTimestamp,
-     &sample);
+   LONGLONG fallbackTimestamp = 0;
+   bool haveFallback = false;
+   bool endOfStream = false;
+   constexpr int kMaxReadAttempts = 300;
+   for (int attempt = 0; attempt < kMaxReadAttempts && !sample; ++attempt) {
+    ComPtr<IMFSample> current;
+    LONGLONG currentTimestamp = 0;
+    DWORD streamFlags = 0;
+    hr = reader_.ReadNext(&current, &streamFlags, &currentTimestamp);
 
     if (FAILED(hr)) {
      lastError_ = QString("ReadSample failed: 0x%1").arg(hr, 0, 16);
@@ -254,34 +190,55 @@ namespace ArtifactCore {
     }
 
     if (streamFlags & MF_SOURCE_READERF_ENDOFSTREAM) {
-      lastError_ = "End of stream";
-      return nullptr;
+     endOfStream = true;
+     break;
     }
 
-    if (sample) {
-      break;
+    if (!current) {
+     ::Sleep(1);
+     continue;
     }
+
+    if (currentTimestamp < timestamp - tolerance) {
+     fallbackSample = current;
+     fallbackTimestamp = currentTimestamp;
+     haveFallback = true;
+     continue;
+    }
+
+    if (currentTimestamp > timestamp && haveFallback) {
+     sample = fallbackSample;
+     sampleTimestamp = fallbackTimestamp;
+    } else {
+     sample = current;
+     sampleTimestamp = currentTimestamp;
+    }
+   }
+
+   if (!sample && haveFallback) {
+    sample = fallbackSample;
+    sampleTimestamp = fallbackTimestamp;
    }
 
    if (!sample) {
-    lastError_ = "No sample returned after seek";
+    lastError_ = endOfStream ? QStringLiteral("End of stream")
+                             : QStringLiteral("No sample returned after seek");
     return nullptr;
    }
-   
-   // fBAobt@[擾
+   // バッファ取得
    ComPtr<IMFMediaBuffer> buffer;
    hr = sample->ConvertToContiguousBuffer(&buffer);
    if (FAILED(hr)) {
-    lastError_ = "ConvertToContiguousBuffer failed";
+    lastError_ = QString("ConvertToContiguousBuffer failed: 0x%1").arg(hr, 0, 16);
     return nullptr;
    }
    
-   // f[^bN
+   // バッファをロック
    BYTE* data = nullptr;
    DWORD maxLength = 0, currentLength = 0;
    hr = buffer->Lock(&data, &maxLength, &currentLength);
    if (FAILED(hr)) {
-    lastError_ = "Buffer Lock failed";
+    lastError_ = QString("Buffer Lock failed: 0x%1").arg(hr, 0, 16);
     return nullptr;
    }
    struct BufferUnlockGuard {
@@ -293,7 +250,7 @@ namespace ArtifactCore {
     }
    } unlockGuard{buffer.Get()};
    
-   // ExtractedFrame 쐬
+   // ExtractedFrame を作成
    auto frame = std::make_unique<ExtractedFrame>();
    
    int outputWidth = (outputWidth_ > 0) ? outputWidth_ : width_;
@@ -309,9 +266,9 @@ namespace ArtifactCore {
        : 0;
    frame->data.resize(stride * outputHeight);
    
-   // f[^Rs[iRGB32  RGBAj
+   // データをコピー（RGB32 → RGBA）
    if (outputWidth == width_ && outputHeight == height_) {
-    // TCYsv
+    // サイズ分コピー
     const size_t copySize = std::min<size_t>(currentLength, frame->data.size());
     std::memcpy(frame->data.data(), data, copySize);
    } else {
@@ -323,16 +280,10 @@ namespace ArtifactCore {
     const size_t sourceBytes = sourceRowBytes * static_cast<size_t>(std::max(0, height_));
     if (data && sourceRowBytes > 0 && sourceBytes <= currentLength) {
       Parallel::For(0, outputHeight, outputWidth * outputHeight, [&](int y) {
-        const int sourceY = std::min(height_ - 1,
-            static_cast<int>((static_cast<int64_t>(y) * height_) / outputHeight));
-        const BYTE* sourceRow = data + static_cast<size_t>(sourceY) * sourceRowBytes;
-        uint8_t* destinationRow = frame->data.data() + static_cast<size_t>(y) * stride;
-        for (int x = 0; x < outputWidth; ++x) {
-          const int sourceX = std::min(width_ - 1,
-              static_cast<int>((static_cast<int64_t>(x) * width_) / outputWidth));
-          std::memcpy(destinationRow + static_cast<size_t>(x) * 4u,
-                      sourceRow + static_cast<size_t>(sourceX) * 4u, 4u);
-        }
+       MediaFoundationSupport::ResizeNearestBGRARow(
+           data, width_, height_, width_ * 4,
+           frame->data.data() + static_cast<size_t>(y) * static_cast<size_t>(stride),
+           outputWidth, y, outputHeight, stride);
       });
     } else {
       frame->data.clear();
@@ -341,14 +292,20 @@ namespace ArtifactCore {
     }
    }
    
-   // tH[}bgϊ
+   // メタデータの回転を適用する（ピクセル自体を表示向きにする）
+   if (rotationDegrees_ != 0) {
+    RotateFrameClockwise(frame->data, frame->width, frame->height, rotationDegrees_);
+   }
+   frame->rotationDegrees = rotationDegrees_;
+
+   // フォーマット変換
    if (outputFormat_ != OutputFormat::RGBA) {
     convertFormat(frame->data, frame->width, frame->height, outputFormat_);
    }
    frame->stride = frame->width *
        ((outputFormat_ == OutputFormat::RGB || outputFormat_ == OutputFormat::BGR) ? 3 : 4);
    
-   // vXV
+   // 統計を更新
    const ULONGLONG durationMs = GetTickCount64() - startTimeMs;
    
    stats_.totalFramesExtracted++;
@@ -361,13 +318,13 @@ namespace ArtifactCore {
   }
   
   void convertFormat(std::vector<uint8_t>& data, int width, int height, OutputFormat format) {
-   // RGBA  ̃tH[}bgւ̕ϊ
-   //  format ɉĕύX
-   // ȈՎiSł͊etH[}bgɑΉj
+   // RGBA 以外のフォーマットへの変換
+   // 指定された format に変換する
+   // 未対応の場合は変換せずそのまま返す
    
    switch (format) {
    case OutputFormat::BGR:
-    // RGBA  BGRiAt@`l폜 & R/Bւj
+    // RGBA から BGR へ：アルファを除去し R/B を入れ替え
     {
      std::vector<uint8_t> temp(static_cast<size_t>(width) * height * 3);
      Parallel::For(0, width * height, width * height, [&](int pixel) {
@@ -382,7 +339,7 @@ namespace ArtifactCore {
     break;
     
    case OutputFormat::RGB:
-    // RGBA  RGBiAt@`l폜j
+    // RGBA から RGB へ：アルファを除去
     {
      std::vector<uint8_t> temp(static_cast<size_t>(width) * height * 3);
      Parallel::For(0, width * height, width * height, [&](int pixel) {
@@ -397,7 +354,7 @@ namespace ArtifactCore {
     break;
     
    case OutputFormat::BGRA:
-    // RGBA  BGRAiR/Bւj
+    // RGBA から BGRA へ：R/B を入れ替え
     Parallel::For(0, width * height, width * height, [&](int pixel) {
      const size_t i = static_cast<size_t>(pixel) * 4;
      std::swap(data[i], data[i + 2]);
@@ -429,7 +386,7 @@ MFFrameExtractor::MFFrameExtractor() : impl_(std::make_unique<Impl>()) {}
  }
 
  bool MFFrameExtractor::isOpen() const {
-  return impl_->sourceReader_ != nullptr;
+  return impl_->reader_.IsOpen();
  }
 
  int64_t MFFrameExtractor::getDuration() const {
@@ -441,11 +398,11 @@ MFFrameExtractor::MFFrameExtractor() : impl_(std::make_unique<Impl>()) {}
  }
 
  int MFFrameExtractor::getWidth() const {
-  return impl_->width_;
+  return (impl_->rotationDegrees_ == 90 || impl_->rotationDegrees_ == 270) ? impl_->height_ : impl_->width_;
  }
 
  int MFFrameExtractor::getHeight() const {
-  return impl_->height_;
+  return (impl_->rotationDegrees_ == 90 || impl_->rotationDegrees_ == 270) ? impl_->width_ : impl_->height_;
  }
 
  double MFFrameExtractor::getFrameRate() const {
@@ -459,6 +416,10 @@ MFFrameExtractor::MFFrameExtractor() : impl_(std::make_unique<Impl>()) {}
 
  QString MFFrameExtractor::getCodecName() const {
   return impl_->codecName_;
+ }
+
+ int MFFrameExtractor::getRotationDegrees() const {
+  return impl_->rotationDegrees_;
  }
 
  std::unique_ptr<ExtractedFrame> MFFrameExtractor::extractFrameAtTime(int64_t timestamp) {
@@ -516,6 +477,7 @@ MFFrameExtractor::MFFrameExtractor() : impl_(std::make_unique<Impl>()) {}
  std::vector<std::unique_ptr<ExtractedFrame>> MFFrameExtractor::extractFrameRange(
   int64_t startFrame, int64_t endFrame, int step) {
   std::vector<int64_t> indices;
+  if (step <= 0) step = 1;
   for (int64_t i = startFrame; i <= endFrame; i += step) {
    indices.push_back(i);
   }
@@ -578,54 +540,6 @@ MFFrameExtractor::MFFrameExtractor() : impl_(std::make_unique<Impl>()) {}
 
  void MFFrameExtractor::resetStatistics() {
   impl_->stats_ = Statistics{};
- }
-
- // MfEncoderEnumerator i݊j
- 
- std::vector<MfEncoderEnumerator::EncoderInfo> MfEncoderEnumerator::ListAvailableVideoEncoders(GUID subtype) {
-  HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  hr = MFStartup(MF_VERSION, MFSTARTUP_FULL);
-  if (FAILED(hr)) {
-   return {};
-  }
-
-  std::vector<EncoderInfo> list;
-
-  IMFActivate** ppActivate = nullptr;
-  UINT32 count = 0;
-
-  MFT_REGISTER_TYPE_INFO info = {};
-  info.guidMajorType = MFMediaType_Video;
-  info.guidSubtype = subtype;
-
-  hr = MFTEnumEx(
-   MFT_CATEGORY_VIDEO_ENCODER,
-   MFT_ENUM_FLAG_SYNCMFT,
-   &info,
-   nullptr,
-   &ppActivate,
-   &count);
-
-  if (SUCCEEDED(hr)) {
-   for (UINT32 i = 0; i < count; ++i) {
-    WCHAR* szName = nullptr;
-    UINT32 cchName = 0;
-    if (SUCCEEDED(ppActivate[i]->GetAllocatedString(
-     MFT_FRIENDLY_NAME_Attribute, &szName, &cchName))) {
-     EncoderInfo info{ szName, GUID_NULL };
-     ppActivate[i]->GetGUID(MFT_TRANSFORM_CLSID_Attribute, &info.clsid);
-     list.push_back(info);
-     CoTaskMemFree(szName);
-    }
-    ppActivate[i]->Release();
-   }
-   CoTaskMemFree(ppActivate);
-  }
-  
-  MFShutdown();
-  CoUninitialize();
-
-  return list;
  }
 
 }
