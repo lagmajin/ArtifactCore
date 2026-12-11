@@ -53,6 +53,15 @@ export namespace ArtifactCore {
         int cloneIndex = -1; // Clonerの何番目のクローンとリンクしているか
         LayerID ownerLayerId; // composition world 内での所有レイヤー
         static constexpr int MaximumPolygonColliderVertices = 8;
+        // Reserved negative clone indices identify bounded fracture shard
+        // bodies. Ordinary layer bodies remain -1 and joint proxies remain -2.
+        static constexpr int FractureShardCloneIndexBase = -1000000;
+        static constexpr int MaximumFractureShardBodies = 256;
+        static constexpr bool isFractureShardCloneIndex(int index) noexcept {
+            return index <= FractureShardCloneIndexBase &&
+                   index > FractureShardCloneIndexBase -
+                               MaximumFractureShardBodies;
+        }
 
         int polygonColliderVertexCount() const {
             return polygonColliderVertexCount_;

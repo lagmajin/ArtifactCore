@@ -115,7 +115,9 @@ namespace ArtifactCore {
             if (!b2Body_IsValid(bodyId)) return LayerID{};
             const auto* body = static_cast<const RigidBody2D*>(
                 b2Body_GetUserData(bodyId));
-            return body && body->cloneIndex == -1
+            return body && (body->cloneIndex == -1 ||
+                            RigidBody2D::isFractureShardCloneIndex(
+                                body->cloneIndex))
                 ? body->ownerLayerId : LayerID{};
         };
         const auto append = [&](PhysicsContactPhase phase, b2ShapeId shapeA,

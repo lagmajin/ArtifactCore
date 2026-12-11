@@ -162,6 +162,43 @@ static std::vector<QPolygonF> generateGridPolygons(const QRectF& bounds,
  return polygons;
 }
 
+static std::vector<QPolygonF> generateSplinterPolygons(
+    const QRectF& bounds, int shardCount, ArtifactCore::RandomStream& rng,
+    float jitterFactor) {
+ const int safeShardCount = std::max(1, shardCount);
+ const double width = std::max(1.0, bounds.width());
+ const double height = std::max(1.0, bounds.height());
+ // Keep cells narrow and long, with a slight aspect correction for portrait
+ // sources. This produces wood-like splinters while retaining a bounded,
+ // deterministic polygon count.
+ const double desiredColumnsPerRow = 3.0 * width / height;
+ const int columns = std::clamp(
+     static_cast<int>(std::lround(std::sqrt(
+         static_cast<double>(safeShardCount) * desiredColumnsPerRow))),
+     1, safeShardCount);
+ const int rows = std::max(
+     1, static_cast<int>(std::ceil(
+            static_cast<double>(safeShardCount) / columns)));
+ const double cellWidth = bounds.width() / columns;
+ const double cellHeight = bounds.height() / rows;
+ const float splinterJitter = std::clamp(jitterFactor * 1.5f, 0.0f, 0.42f);
+
+ std::vector<QPolygonF> polygons;
+ polygons.reserve(static_cast<std::size_t>(safeShardCount));
+ for (int row = 0; row < rows &&
+                    static_cast<int>(polygons.size()) < safeShardCount;
+      ++row) {
+  for (int column = 0; column < columns &&
+                       static_cast<int>(polygons.size()) < safeShardCount;
+       ++column) {
+   const QRectF cell(bounds.left() + column * cellWidth,
+                     bounds.top() + row * cellHeight, cellWidth, cellHeight);
+   polygons.push_back(makeJitteredCell(cell, rng, splinterJitter));
+  }
+ }
+ return polygons;
+}
+
 static std::vector<QPolygonF> generateRadialPolygons(const QRectF& bounds,
                                                      const QPointF& pivot,
                                                      int shardCount,
@@ -459,6 +496,10 @@ bool FractureEffect::generate() {
   case FracturePattern::Hybrid:
    generated = generateHybridPolygons(bounds, pivot, remaining, rng, impl_->settings.edgeJitter * 1.2f);
    break;
+  case FracturePattern::Splinter:
+   generated = generateSplinterPolygons(
+       bounds, remaining, rng, impl_->settings.cellJitter);
+   break;
   case FracturePattern::Radial:
   default:
    generated = generateRadialPolygons(bounds, pivot, remaining, rng, impl_->settings.edgeJitter);
@@ -676,7 +717,7 @@ FractureSettings makeFracturePreset(FracturePreset preset) {
  settings.protectedCenterRadius = 24.0f;
   break;
  case FracturePreset::Concrete:
-  settings.pattern = FracturePattern::Hybrid;
+  settings.pattern = FracturePattern::Voronoi;
   settings.shardCount = 20;
   settings.debrisCount = 70;
   settings.impulseStrength = 135.0f;
@@ -693,7 +734,7 @@ FractureSettings makeFracturePreset(FracturePreset preset) {
   settings.protectedCenterRadius = 18.0f;
   break;
  case FracturePreset::Stone:
-  settings.pattern = FracturePattern::Grid;
+  settings.pattern = FracturePattern::Voronoi;
   settings.shardCount = 14;
   settings.debrisCount = 32;
   settings.impulseStrength = 95.0f;
@@ -728,7 +769,7 @@ FractureSettings makeFracturePreset(FracturePreset preset) {
   settings.damping = 0.992f;
   break;
  case FracturePreset::Wood:
-  settings.pattern = FracturePattern::Grid;
+  settings.pattern = FracturePattern::Splinter;
   settings.shardCount = 10;
   settings.debrisCount = 24;
   settings.impulseStrength = 110.0f;
@@ -802,7 +843,12 @@ void primeFractureShardMotion(FractureState& state,
  const int shardCount = std::max(1, settings.shardCount);
  state.shards.reserve(static_cast<size_t>(shardCount));
 
- const QPointF center = sourceBounds.center();
+ const QPointF requestedCenter(impact.position.x(), impact.position.y());
+ const QPointF center = impact.hasPosition &&
+         std::isfinite(requestedCenter.x()) &&
+         std::isfinite(requestedCenter.y())
+     ? clampPointToRect(requestedCenter, sourceBounds)
+     : sourceBounds.center();
  const float extent = std::max(1.0f, static_cast<float>(std::max(sourceBounds.width(), sourceBounds.height())));
  const float impulseScale = std::max(0.0f, impact.impulse) * std::max(0.0f, settings.impulseStrength);
  const float baseSpeed = std::max(15.0f, impulseScale * 0.18f);

@@ -26,6 +26,7 @@ enum class FracturePattern : quint8 {
  Grid,
  Voronoi,
  Hybrid,
+ Splinter,
 };
 
 enum class FracturePreset : quint8 {
@@ -99,6 +100,8 @@ struct LIBRARY_DLL_API FractureImpact {
  float stress = 0.0f;
  float speed = 0.0f;
  float area = 1.0f;
+ QVector2D position{0.0f, 0.0f};
+ bool hasPosition = false;
 };
 
 struct LIBRARY_DLL_API FractureShardMotion {
