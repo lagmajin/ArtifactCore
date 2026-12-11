@@ -26,6 +26,7 @@ enum class FracturePattern : quint8 {
  Grid,
  Voronoi,
  Hybrid,
+ Splinter,
 };
 
 enum class FracturePreset : quint8 {

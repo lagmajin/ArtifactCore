@@ -162,6 +162,56 @@ static std::vector<QPolygonF> generateGridPolygons(const QRectF& bounds,
  return polygons;
 }
 
+static std::vector<QPolygonF> generateSplinterPolygons(
+    const QRectF& bounds, int shardCount, ArtifactCore::RandomStream& rng,
+    float jitterFactor) {
+ const int count = std::max(1, shardCount);
+ const bool grainRunsAlongX = bounds.width() >= bounds.height();
+ constexpr int kBoundarySamples = 3;
+ const double shortSpan = grainRunsAlongX ? bounds.width() : bounds.height();
+ const double grainSpan = grainRunsAlongX ? bounds.height() : bounds.width();
+ const double nominalWidth = shortSpan / static_cast<double>(count);
+ const float jitter = static_cast<float>(nominalWidth) *
+     std::clamp(jitterFactor, 0.0f, 0.35f);
+
+ std::vector<std::vector<QPointF>> boundaries(
+     static_cast<std::size_t>(count + 1));
+ for (int boundary = 0; boundary <= count; ++boundary) {
+  auto& points = boundaries[static_cast<std::size_t>(boundary)];
+  points.reserve(kBoundarySamples);
+  for (int sample = 0; sample < kBoundarySamples; ++sample) {
+   const double t = static_cast<double>(sample) /
+                    static_cast<double>(kBoundarySamples - 1);
+   const double along = t * grainSpan;
+   double across = boundary == count
+       ? shortSpan
+       : nominalWidth * static_cast<double>(boundary);
+   if (boundary > 0 && boundary < count && sample == 1 && jitter > 0.0f) {
+    across += randomRange(rng, -jitter, jitter);
+   }
+   if (grainRunsAlongX) {
+    points.emplace_back(bounds.left() + across, bounds.top() + along);
+   } else {
+    points.emplace_back(bounds.left() + along, bounds.top() + across);
+   }
+  }
+ }
+
+ std::vector<QPolygonF> polygons;
+ polygons.reserve(static_cast<std::size_t>(count));
+ for (int index = 0; index < count; ++index) {
+  QPolygonF polygon;
+  const auto& first = boundaries[static_cast<std::size_t>(index)];
+  const auto& second = boundaries[static_cast<std::size_t>(index + 1)];
+  for (const QPointF& point : first) polygon << point;
+  for (auto point = second.crbegin(); point != second.crend(); ++point) {
+   polygon << *point;
+  }
+  if (polygon.size() >= 3) polygons.push_back(std::move(polygon));
+ }
+ return polygons;
+}
+
 static std::vector<QPolygonF> generateRadialPolygons(const QRectF& bounds,
                                                      const QPointF& pivot,
                                                      int shardCount,
@@ -459,6 +509,10 @@ bool FractureEffect::generate() {
   case FracturePattern::Hybrid:
    generated = generateHybridPolygons(bounds, pivot, remaining, rng, impl_->settings.edgeJitter * 1.2f);
    break;
+  case FracturePattern::Splinter:
+   generated = generateSplinterPolygons(
+       bounds, remaining, rng, impl_->settings.edgeJitter);
+   break;
   case FracturePattern::Radial:
   default:
    generated = generateRadialPolygons(bounds, pivot, remaining, rng, impl_->settings.edgeJitter);
@@ -676,7 +730,7 @@ FractureSettings makeFracturePreset(FracturePreset preset) {
  settings.protectedCenterRadius = 24.0f;
   break;
  case FracturePreset::Concrete:
-  settings.pattern = FracturePattern::Hybrid;
+  settings.pattern = FracturePattern::Voronoi;
   settings.shardCount = 20;
   settings.debrisCount = 70;
   settings.impulseStrength = 135.0f;
@@ -693,7 +747,7 @@ FractureSettings makeFracturePreset(FracturePreset preset) {
   settings.protectedCenterRadius = 18.0f;
   break;
  case FracturePreset::Stone:
-  settings.pattern = FracturePattern::Grid;
+  settings.pattern = FracturePattern::Voronoi;
   settings.shardCount = 14;
   settings.debrisCount = 32;
   settings.impulseStrength = 95.0f;
@@ -728,7 +782,7 @@ FractureSettings makeFracturePreset(FracturePreset preset) {
   settings.damping = 0.992f;
   break;
  case FracturePreset::Wood:
-  settings.pattern = FracturePattern::Grid;
+  settings.pattern = FracturePattern::Splinter;
   settings.shardCount = 10;
   settings.debrisCount = 24;
   settings.impulseStrength = 110.0f;

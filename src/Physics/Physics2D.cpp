@@ -1041,6 +1041,16 @@ namespace ArtifactCore {
         return impl_->bodies.toStdVector();
     }
 
+    std::size_t Physics2D::bodyCount() const noexcept {
+        return impl_->bodies.size();
+    }
+
+    const SharedPtr<RigidBody2D>& Physics2D::bodyAt(
+        const std::size_t index) const noexcept {
+        static const SharedPtr<RigidBody2D> empty;
+        return index < impl_->bodies.size() ? impl_->bodies[index] : empty;
+    }
+
     bool Physics2D::hasBodies() const {
         for (const auto& body : impl_->bodies) {
             if (body) return true;
