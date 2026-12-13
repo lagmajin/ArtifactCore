@@ -1,4 +1,5 @@
 module;
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -120,4 +121,18 @@ export namespace ArtifactCore
  // "file"), "reloadAllShaders". Returns true if any request was handled.
  // Inert when hot reload is disabled.
  bool LIBRARY_DLL_API processShaderHotReloadCommands(const std::string& commandsDir);
+ // App-layer actions for the command channel (e.g. OFX plugin rescan,
+ // owned by the Artifact app layer). The handler returns handled=false
+ // for actions it does not own; the processor then reports the action as
+ // unknown. Registration is process-lifetime; pass an empty handler to
+ // clear it. Execution stays gated by shaderHotReloadEnabled().
+ struct ShaderHotReloadActionResult
+ {
+  bool handled = false;
+  bool ok = false;
+  std::string message;
+ };
+ using ShaderHotReloadActionHandler =
+     std::function<ShaderHotReloadActionResult(const std::string& action)>;
+ void LIBRARY_DLL_API setShaderHotReloadActionHandler(ShaderHotReloadActionHandler handler);
 }

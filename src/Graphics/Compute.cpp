@@ -1,6 +1,7 @@
 module;
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -91,6 +92,12 @@ namespace ArtifactCore
   {
    static std::mutex mutex;
    return mutex;
+  }
+
+  ShaderHotReloadActionHandler& shaderHotReloadActionHandlerSlot()
+  {
+   static ShaderHotReloadActionHandler handler;
+   return handler;
   }
 
   std::string shaderSourceHash(const std::string& source)
@@ -222,6 +229,12 @@ namespace ArtifactCore
   return reloaded;
  }
 
+ void setShaderHotReloadActionHandler(ShaderHotReloadActionHandler handler)
+ {
+  std::lock_guard lock(shaderHotReloadRegistryMutex());
+  shaderHotReloadActionHandlerSlot() = std::move(handler);
+ }
+
  bool processShaderHotReloadCommands(const std::string& commandsDirArg)
  {
   if (!shaderHotReloadEnabled())
@@ -334,8 +347,28 @@ namespace ArtifactCore
     }
     else
     {
-     result.insert(QStringLiteral("ok"), false);
-     result.insert(QStringLiteral("error"), QStringLiteral("unknown action: %1").arg(action));
+     bool handled = false;
+     ShaderHotReloadActionHandler handler;
+     {
+      std::lock_guard lock(shaderHotReloadRegistryMutex());
+      handler = shaderHotReloadActionHandlerSlot();
+     }
+     if (handler)
+     {
+      const ShaderHotReloadActionResult actionResult = handler(action.toStdString());
+      handled = actionResult.handled;
+      if (actionResult.handled)
+      {
+       result.insert(QStringLiteral("ok"), actionResult.ok);
+       if (!actionResult.message.empty())
+        result.insert(QStringLiteral("message"), QString::fromStdString(actionResult.message));
+      }
+     }
+     if (!handled)
+     {
+      result.insert(QStringLiteral("ok"), false);
+      result.insert(QStringLiteral("error"), QStringLiteral("unknown action: %1").arg(action));
+     }
     }
    }
 
