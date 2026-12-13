@@ -54,6 +54,7 @@ void DuotoneGPUComputer::createPipeline() {
     desc.name = "Duotone/Apply";
     desc.shaderSource = Shaders::Duotone::DuotoneSource;
     desc.entryPoint = Shaders::Duotone::DuotoneEntryPoint;
+    desc.hotReloadFileName = "DuotoneApply.hlsl";
     desc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
     desc.variables = vars;
     desc.variableCount = 3;

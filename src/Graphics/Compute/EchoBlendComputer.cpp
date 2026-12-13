@@ -49,6 +49,7 @@ void EchoBlendGPUComputer::createPipeline() {
     desc.name = "EchoBlend/Apply";
     desc.shaderSource = Shaders::EchoBlend::EchoBlendSource;
     desc.entryPoint = Shaders::EchoBlend::EchoBlendEntryPoint;
+    desc.hotReloadFileName = "EchoBlendApply.hlsl";
     desc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
     desc.variables = vars;
     desc.variableCount = 11;

@@ -39,6 +39,7 @@ void HalftoneGPUComputer::createPipeline() {
     desc.name = "Halftone/Apply";
     desc.shaderSource = Shaders::Halftone::HalftoneSource;
     desc.entryPoint = Shaders::Halftone::HalftoneEntryPoint;
+    desc.hotReloadFileName = "HalftoneApply.hlsl";
     desc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
     desc.variables = vars;
     desc.variableCount = 3;

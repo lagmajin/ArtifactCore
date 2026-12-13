@@ -1,6 +1,7 @@
 module;
 #include <utility>
 #include <cstring>
+#include <string>
 #include <algorithm>
 #include <cmath>
 #include <DiligentCore/Graphics/GraphicsEngine/interface/RenderDevice.h>
@@ -30,6 +31,25 @@ void sanitizeMatteOpacities(MatteTrackParams& params)
     params.matteOpacity0 = sanitizeBlendOpacity(params.matteOpacity0);
     params.matteOpacity1 = sanitizeBlendOpacity(params.matteOpacity1);
     params.matteOpacity2 = sanitizeBlendOpacity(params.matteOpacity2);
+}
+
+// Hot-reload override file names are Blend_<Mode>.hlsl, indexed by the
+// BlendMode enum order (Layer.Blend); keep in sync with that enum.
+const char* blendModeHotReloadName(BlendMode mode)
+{
+    static const char* const kBlendModeNames[] = {
+        "Normal", "Add", "Subtract", "Multiply", "Screen", "Overlay", "Darken",
+        "Lighten", "ColorDodge", "ColorBurn", "HardLight", "SoftLight",
+        "Difference", "Exclusion", "Hue", "Saturation", "Color", "Luminosity",
+        "LinearBurn", "Divide", "PinLight", "VividLight", "LinearLight",
+        "HardMix", "Dissolve", "DancingDissolve", "ClassicColorBurn",
+        "LinearDodge", "ClassicColorDodge", "ClassicDifference",
+        "StencilAlpha", "StencilLuma", "SilhouetteAlpha", "SilhouetteLuma",
+    };
+    const int index = static_cast<int>(mode);
+    return (index >= 0 && index < static_cast<int>(std::size(kBlendModeNames)))
+        ? kBlendModeNames[index]
+        : "Unknown";
 }
 
 }
@@ -114,6 +134,7 @@ bool LayerBlendPipeline::createExecutors()
  crossfadeDesc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
  crossfadeDesc.variables = crossfadeVars;
  crossfadeDesc.variableCount = 4;
+ crossfadeDesc.hotReloadFileName = "BlendCrossfade.hlsl";
  crossfadeDesc.defaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
  if (!crossfadeExecutor_->build(crossfadeDesc) ||
      !crossfadeExecutor_->createShaderResourceBinding(true)) {
@@ -134,6 +155,7 @@ bool LayerBlendPipeline::createExecutors()
  layerToFloatDesc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
  layerToFloatDesc.variables = layerToFloatVars;
  layerToFloatDesc.variableCount = 3;
+ layerToFloatDesc.hotReloadFileName = "BlendLayerToFloat.hlsl";
  layerToFloatDesc.defaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
  if (!layerToFloatExecutor_->build(layerToFloatDesc) ||
      !layerToFloatExecutor_->createShaderResourceBinding(true)) {
@@ -155,6 +177,7 @@ bool LayerBlendPipeline::createExecutors()
  bgraAccumulatorToStraightRgbaDesc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
  bgraAccumulatorToStraightRgbaDesc.variables = bgraAccumulatorToStraightRgbaVars;
  bgraAccumulatorToStraightRgbaDesc.variableCount = 2;
+ bgraAccumulatorToStraightRgbaDesc.hotReloadFileName = "BlendBgraToStraight.hlsl";
  bgraAccumulatorToStraightRgbaDesc.defaultVariableType =
      SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
  if (!bgraAccumulatorToStraightRgbaExecutor_->build(
@@ -176,6 +199,7 @@ bool LayerBlendPipeline::createExecutors()
  clearRegionDesc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
  clearRegionDesc.variables = clearRegionVars;
  clearRegionDesc.variableCount = 2;
+ clearRegionDesc.hotReloadFileName = "BlendClearRegion.hlsl";
  clearRegionDesc.defaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
  if (!clearRegionExecutor_->build(clearRegionDesc) ||
      !clearRegionExecutor_->createShaderResourceBinding(true)) {
@@ -197,6 +221,7 @@ bool LayerBlendPipeline::createExecutors()
  channelComponentDisplayDesc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
  channelComponentDisplayDesc.variables = channelComponentDisplayVars;
  channelComponentDisplayDesc.variableCount = 3;
+ channelComponentDisplayDesc.hotReloadFileName = "BlendChannelDisplay.hlsl";
  channelComponentDisplayDesc.defaultVariableType =
      SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
  if (!channelComponentDisplayExecutor_->build(channelComponentDisplayDesc) ||
@@ -228,6 +253,11 @@ bool LayerBlendPipeline::createExecutors()
   desc.variables          = Vars;
   desc.variableCount      = 4;
   desc.defaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
+  // Per-mode hot-reload file (Blend_<Mode>.hlsl); the executor copies the
+  // name at build() time, so the loop-local string is safe.
+  const std::string hotReloadFile =
+      std::string("Blend_") + blendModeHotReloadName(mode) + ".hlsl";
+  desc.hotReloadFileName = hotReloadFile.c_str();
 
   if (!entry.executor->build(desc)) {
    qWarning() << "[LayerBlendPipeline] PSO build FAILED for blend mode" << static_cast<int>(mode);
@@ -279,6 +309,7 @@ bool LayerBlendPipeline::createMatteTrackExecutor()
     desc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
     desc.variables = vars;
     desc.variableCount = 7;
+    desc.hotReloadFileName = "MatteTrack.hlsl";
     desc.defaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
     if (!matteTrackExecutor_->build(desc)) {
         qWarning() << "[LayerBlendPipeline] MatteTrack PSO build failed";

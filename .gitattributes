@@ -8,6 +8,8 @@
 *.cppm text eol=lf
 *.ixx text eol=lf
 *.cmake text eol=lf
+*.hlsl text eol=lf
+*.hlsli text eol=lf
 CMakeLists.txt text eol=lf
 
 ###############################################################################

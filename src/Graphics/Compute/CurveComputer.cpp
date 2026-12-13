@@ -48,6 +48,7 @@ void CurveGPUComputer::createPipeline() {
   desc.name = "Curves/Apply";
   desc.shaderSource = Shaders::ColorCurves::ColorCurvesSource;
   desc.entryPoint = Shaders::ColorCurves::ColorCurvesEntryPoint;
+  desc.hotReloadFileName = "CurvesApply.hlsl";
   desc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
   desc.variables = vars;
   desc.variableCount = 4;

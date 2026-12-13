@@ -46,6 +46,7 @@ void EdgeEchoGPUComputer::createPipelines() {
         desc.name = "EdgeEcho/Sobel";
         desc.shaderSource = Shaders::EdgeEcho::SobelSource;
         desc.entryPoint = Shaders::EdgeEcho::SobelEntryPoint;
+        desc.hotReloadFileName = "EdgeEchoSobel.hlsl";
         desc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
         desc.variables = vars;
         desc.variableCount = 3;
@@ -65,6 +66,7 @@ void EdgeEchoGPUComputer::createPipelines() {
         desc.name = "EdgeEcho/Warp";
         desc.shaderSource = Shaders::EdgeEcho::WarpSource;
         desc.entryPoint = Shaders::EdgeEcho::WarpEntryPoint;
+        desc.hotReloadFileName = "EdgeEchoWarp.hlsl";
         desc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
         desc.variables = vars;
         desc.variableCount = 4;
@@ -84,6 +86,7 @@ void EdgeEchoGPUComputer::createPipelines() {
         desc.name = "EdgeEcho/Composite";
         desc.shaderSource = Shaders::EdgeEcho::CompositeSource;
         desc.entryPoint = Shaders::EdgeEcho::CompositeEntryPoint;
+        desc.hotReloadFileName = "EdgeEchoComposite.hlsl";
         desc.sourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
         desc.variables = vars;
         desc.variableCount = 4;

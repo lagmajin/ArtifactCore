@@ -50,6 +50,7 @@ void LUT3DGPUComputer::createPipeline() {
   desc.variables = vars;
   desc.variableCount = 4;
   desc.defaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
+  desc.hotReloadFileName = "LUT3DApply.hlsl";
   executor_.build(desc);
   executor_.createShaderResourceBinding(true);
 
