@@ -71,6 +71,7 @@ private:
 
 public:
     ArtifactFunction() noexcept = default;
+    ArtifactFunction(std::nullptr_t) noexcept {}
 
     template<typename F, typename = std::enable_if_t<
         !std::is_same_v<std::decay_t<F>, ArtifactFunction> &&
@@ -123,6 +124,19 @@ public:
                 other.onHeap_ = false;
             }
         }
+        return *this;
+    }
+
+    ArtifactFunction& operator=(std::nullptr_t) noexcept {
+        clear();
+        return *this;
+    }
+
+    template<typename F, typename = std::enable_if_t<
+        !std::is_same_v<std::decay_t<F>, ArtifactFunction> &&
+        std::is_invocable_r_v<R, F, Args...>>>
+    ArtifactFunction& operator=(F&& f) {
+        *this = ArtifactFunction(std::forward<F>(f));
         return *this;
     }
 
