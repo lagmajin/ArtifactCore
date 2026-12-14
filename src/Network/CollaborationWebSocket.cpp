@@ -16,6 +16,8 @@ module;
 
 module Network.CollaborationWebSocket;
 
+import Core.ArtifactFunction;
+
 namespace ArtifactCore {
 
 // ─── JSON helpers ───
@@ -86,10 +88,10 @@ public:
     QString serverUrl;
     QString sessionId;
     std::deque<std::function<void()>> pendingQueue;
-    std::function<void(CollabConnectionState)> connectionStateCallback;
-    std::function<void()> roomReadyCallback;
-    std::function<void(const QString&)> protocolErrorCallback;
-    std::function<void(const QString&, qint64, const QString&)>
+    ArtifactFunction<void(CollabConnectionState)> connectionStateCallback;
+    ArtifactFunction<void()> roomReadyCallback;
+    ArtifactFunction<void(const QString&)> protocolErrorCallback;
+    ArtifactFunction<void(const QString&, qint64, const QString&)>
         operationRejectedCallback;
     int reconnectAttempt = 0;
     static constexpr int kMaxQueue = 256, kMaxReconnect = 6;

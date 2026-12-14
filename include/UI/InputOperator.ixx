@@ -13,6 +13,7 @@ module;
 #include <functional>
 export module Input.Operator;
 
+import Core.ArtifactFunction;
 export import InputEvent;
 class QKeyEvent;
 
@@ -157,8 +158,8 @@ private:
     std::map<QString, QVariant> properties_;
     
     // Callback
-    std::function<void(const QVariantMap&)> executeCallback_;
-    std::function<bool(const QVariantMap&)> confirmCallback_;
+    ArtifactFunction<void(const QVariantMap&)> executeCallback_;
+    ArtifactFunction<bool(const QVariantMap&)> confirmCallback_;
     
 public:
     explicit Action(const QString& id, QObject* parent = nullptr);
@@ -194,10 +195,10 @@ public:
     void execute(const QVariantMap& params = QVariantMap());
     
     // Callbacks
-    std::function<void(const QVariantMap&)>& executeCallback() { return executeCallback_; }
+    ArtifactFunction<void(const QVariantMap&)>& executeCallback() { return executeCallback_; }
     void setExecuteCallback(const std::function<void(const QVariantMap&)>& cb) { executeCallback_ = cb; }
     
-    std::function<bool(const QVariantMap&)>& confirmCallback() { return confirmCallback_; }
+    ArtifactFunction<bool(const QVariantMap&)>& confirmCallback() { return confirmCallback_; }
     void setConfirmCallback(const std::function<bool(const QVariantMap&)>& cb) { confirmCallback_ = cb; }
 
     void triggered(const QVariantMap& params) W_SIGNAL(triggered, params);
