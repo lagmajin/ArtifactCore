@@ -1,7 +1,6 @@
 module;
 #include <cstddef>
 #include <initializer_list>
-#include <functional>
 #include <memory>
 #include <typeinfo>
 #include <utility>

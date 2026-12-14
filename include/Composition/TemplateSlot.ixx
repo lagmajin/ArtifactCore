@@ -3,7 +3,6 @@ module;
 #include <QVector>
 #include <QJsonObject>
 #include <QMetaType>
-#include <functional>
 
 export module Composition.TemplateSlot;
 

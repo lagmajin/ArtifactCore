@@ -9,7 +9,6 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <functional>
 #include <optional>
 #include <utility>
 #include <array>

@@ -11,7 +11,6 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <functional>
 #include <optional>
 #include <utility>
 #include <array>

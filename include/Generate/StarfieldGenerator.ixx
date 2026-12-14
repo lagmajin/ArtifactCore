@@ -8,7 +8,6 @@ module;
 #include <memory>
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <optional>
 #include <array>
 #include <random>

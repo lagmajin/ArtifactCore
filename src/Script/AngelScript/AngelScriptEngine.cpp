@@ -11,7 +11,6 @@ module;
 #include <string>
 #include <vector>
 #include <unordered_map>
-#include <functional>
 #include <sstream>
 #include <iostream>
 

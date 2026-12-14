@@ -5,7 +5,6 @@ module;
 #include <map>
 #include <mutex>
 #include <algorithm>
-#include <functional>
 #include <QString>
 #include <QStringList>
 #include <QJsonDocument>

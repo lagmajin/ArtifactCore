@@ -1,7 +1,6 @@
 module;
 #include <utility>
 #include <memory>
-#include <functional>
 #include <QString>
 
 export module Audio.Backend.WASAPI;

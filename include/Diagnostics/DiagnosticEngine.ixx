@@ -2,7 +2,6 @@ module;
 #include <utility>
 #include <vector>
 #include <memory>
-#include <functional>
 #include <unordered_map>
 #include <QString>
 

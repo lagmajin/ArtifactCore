@@ -2,7 +2,6 @@ module;
 #include <utility>
 #include <cmath>
 #include <algorithm>
-#include <functional>
 #include <cstdint>
 #include <cstddef>
 #include <vector>

@@ -5,7 +5,6 @@ module;
 #include <QJsonArray>
 #include <QDebug>
 #include <utility>
-#include <functional>
 #include <optional>
 
 export module Coordinate.Profile;

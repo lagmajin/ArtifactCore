@@ -1,7 +1,6 @@
 module;
 #include <memory>
 #include <algorithm>
-#include <functional>
 #include <QString>
 #include <QByteArray>
 #include <QJsonDocument>

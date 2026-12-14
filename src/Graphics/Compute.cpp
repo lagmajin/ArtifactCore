@@ -1,7 +1,6 @@
 module;
 #include <algorithm>
 #include <atomic>
-#include <functional>
 #include <mutex>
 #include <string>
 #include <utility>

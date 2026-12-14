@@ -7,7 +7,6 @@ module;
 #include <string_view>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <limits>
 #include <vector>
