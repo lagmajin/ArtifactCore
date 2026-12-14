@@ -3,7 +3,6 @@ module;
 #include <string>
 #include <vector>
 #include <memory>
-#include <functional>
 #include <mutex>
 #include <QString>
 #include <QDebug>

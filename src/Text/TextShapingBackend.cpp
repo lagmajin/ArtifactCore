@@ -26,6 +26,7 @@ module;
 #include <unicode/ubidi.h>
 #include <unicode/utypes.h>
 #include <unicode/uscript.h>
+#include <functional>
 
 module Text.ShapingBackend;
 

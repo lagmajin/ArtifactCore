@@ -13,6 +13,7 @@ class tst_QList;
 #include <QDebug>
 #include <QVector>
 #include <limits>
+#include <memory>
 
 export module Audio.Backend.Qt;
 
