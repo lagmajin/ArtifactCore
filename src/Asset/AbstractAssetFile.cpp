@@ -32,7 +32,6 @@ module;
 #include <list>
 #include <tuple>
 #include <numeric>
-#include <regex>
 #include <random>
 #include <QFile>
 #include <wobjectimpl.h>

@@ -2,8 +2,6 @@ module;
 
 #include <cstddef>
 #include <cstdint>
-#include <algorithm>
-#include <functional>
 #include <iterator>
 #include <limits>
 #include <stdexcept>
@@ -13,10 +11,11 @@ module;
 export module Core.ArtifactHashMap;
 
 import Core.ArtifactOptional;
+import Core.ArtifactUtility;
 
 export namespace ArtifactCore {
 
-template<typename K, typename V, typename Hasher = std::hash<K>, typename KeyEqual = std::equal_to<K>>
+template<typename K, typename V, typename Hasher = ArtifactHash<K>, typename KeyEqual = ArtifactEqual<K>>
 class ArtifactHashMap {
 public:
     using key_type = K;
@@ -295,11 +294,12 @@ public:
     size_type bucket_count() const noexcept { return bucketCount_; }
 
     void reserve(size_type elementCount) {
-        rehashStorage(minBucketCountFor((std::max)(elementCount, size_)));
+        rehashStorage(minBucketCountFor(elementCount >= size_ ? elementCount : size_));
     }
 
     void rehash(size_type requestedBuckets) {
-        rehashStorage((std::max)(requestedBuckets, minBucketCountFor(size_)));
+        const size_type minBuckets = minBucketCountFor(size_);
+        rehashStorage(requestedBuckets >= minBuckets ? requestedBuckets : minBuckets);
     }
     
     V& operator[](const K& key) {

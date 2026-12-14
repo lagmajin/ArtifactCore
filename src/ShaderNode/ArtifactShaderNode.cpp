@@ -11,7 +11,10 @@ module;
 #include <memory>
 #include <limits>
 #include <vector>
-#include <format>
+#include <charconv>
+#include <cstdio>
+#include <cstring>
+#include <type_traits>
 #include <QByteArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -149,6 +152,317 @@ namespace ShaderNode {
 
     namespace {
     std::string matFloatLit(float v);
+
+    // Minimal std::format replacement for this file. Supported placeholder
+    // forms: {} (sequential), {N} (indexed), and {:spec} with the spec
+    // subset [0][width][.precision][type]. The parsing/rendering core is
+    // non-template; only the per-argument type dispatch in makeShaderFmtArg
+    // is templated, and each instantiation is a few stores. This keeps
+    // <format> (one of the slowest standard headers to parse) out of the
+    // build.
+    struct ShaderFmtArg {
+        enum class Kind { Signed, Unsigned, Double, Float, Bool, Char, String, Pointer };
+        Kind kind = Kind::String;
+        long long signedValue = 0;
+        unsigned long long unsignedValue = 0;
+        double doubleValue = 0.0;
+        float floatValue = 0.0f;
+        bool boolValue = false;
+        char charValue = 0;
+        const char* textData = "";
+        std::size_t textSize = 0;
+    };
+
+    template<typename T>
+    ShaderFmtArg makeShaderFmtArg(T&& value) {
+        using Decayed = std::decay_t<T>;
+        ShaderFmtArg arg;
+        if constexpr (std::is_same_v<Decayed, bool>) {
+            arg.kind = ShaderFmtArg::Kind::Bool;
+            arg.boolValue = value;
+        } else if constexpr (std::is_same_v<Decayed, char>) {
+            arg.kind = ShaderFmtArg::Kind::Char;
+            arg.charValue = value;
+        } else if constexpr (std::is_same_v<Decayed, float>) {
+            arg.kind = ShaderFmtArg::Kind::Float;
+            arg.floatValue = value;
+        } else if constexpr (std::is_floating_point_v<Decayed>) {
+            arg.kind = ShaderFmtArg::Kind::Double;
+            arg.doubleValue = static_cast<double>(value);
+        } else if constexpr (std::is_integral_v<Decayed>) {
+            if constexpr (std::is_signed_v<Decayed>) {
+                arg.kind = ShaderFmtArg::Kind::Signed;
+                arg.signedValue = static_cast<long long>(value);
+                arg.unsignedValue = static_cast<unsigned long long>(value);
+            } else {
+                arg.kind = ShaderFmtArg::Kind::Unsigned;
+                arg.unsignedValue = static_cast<unsigned long long>(value);
+                arg.signedValue = static_cast<long long>(value);
+            }
+        } else if constexpr (std::is_enum_v<Decayed>) {
+            arg.kind = ShaderFmtArg::Kind::Signed;
+            arg.signedValue = static_cast<long long>(
+                static_cast<std::underlying_type_t<Decayed>>(value));
+            arg.unsignedValue = static_cast<unsigned long long>(arg.signedValue);
+        } else if constexpr (std::is_same_v<Decayed, char*> ||
+                             std::is_same_v<Decayed, const char*>) {
+            arg.kind = ShaderFmtArg::Kind::String;
+            arg.textData = value ? value : "";
+            arg.textSize = value ? std::strlen(value) : 0;
+        } else if constexpr (std::is_pointer_v<Decayed>) {
+            arg.kind = ShaderFmtArg::Kind::Pointer;
+            arg.unsignedValue = static_cast<unsigned long long>(
+                reinterpret_cast<std::uintptr_t>(value));
+        } else if constexpr (requires { value.data(); value.size(); }) {
+            const char* data = value.data();
+            arg.kind = ShaderFmtArg::Kind::String;
+            arg.textData = data ? data : "";
+            arg.textSize = value.size();
+        } else if constexpr (requires { value.data(); value.length(); }) {
+            const char* data = value.data();
+            arg.kind = ShaderFmtArg::Kind::String;
+            arg.textData = data ? data : "";
+            arg.textSize = value.length();
+        } else {
+            static_assert(!std::is_same_v<Decayed, Decayed>,
+                "shaderFmt: unsupported argument type");
+        }
+        return arg;
+    }
+
+    template<typename T>
+    void appendShaderFmtSnprintf(std::string& out, const char* fmt, const T value) {
+        const int needed = std::snprintf(nullptr, 0, fmt, value);
+        if (needed <= 0) return;
+        std::string buffer(static_cast<std::size_t>(needed), '\0');
+        std::snprintf(buffer.data(), buffer.size() + 1, fmt, value);
+        out += buffer;
+    }
+
+    std::string shaderFmtDefaultText(const ShaderFmtArg& arg) {
+        using Kind = ShaderFmtArg::Kind;
+        char buffer[64];
+        switch (arg.kind) {
+        case Kind::Signed: {
+            const auto result = std::to_chars(buffer, buffer + sizeof(buffer), arg.signedValue);
+            return std::string(buffer, result.ptr);
+        }
+        case Kind::Unsigned: {
+            const auto result = std::to_chars(buffer, buffer + sizeof(buffer), arg.unsignedValue);
+            return std::string(buffer, result.ptr);
+        }
+        case Kind::Double: {
+            const auto result = std::to_chars(buffer, buffer + sizeof(buffer), arg.doubleValue);
+            return std::string(buffer, result.ptr);
+        }
+        case Kind::Float: {
+            const auto result = std::to_chars(buffer, buffer + sizeof(buffer), arg.floatValue);
+            return std::string(buffer, result.ptr);
+        }
+        case Kind::Bool:
+            return arg.boolValue ? "true" : "false";
+        case Kind::Char:
+            return std::string(1, arg.charValue);
+        case Kind::String:
+            return std::string(arg.textData, arg.textSize);
+        case Kind::Pointer: {
+            const auto result = std::to_chars(buffer, buffer + sizeof(buffer), arg.unsignedValue, 16);
+            return std::string("0x") + std::string(buffer, result.ptr);
+        }
+        }
+        return {};
+    }
+
+    // Width padding using std::format's default alignment for this subset:
+    // numbers right-aligned, everything else left-aligned.
+    void appendShaderFmtPadded(std::string& out, std::string text,
+                               const std::size_t width, const bool zeroPad,
+                               const bool numeric) {
+        if (width <= text.size()) {
+            out += text;
+            return;
+        }
+        const std::size_t padCount = width - text.size();
+        if (!numeric) {
+            out += text;
+            out.append(padCount, ' ');
+            return;
+        }
+        if (zeroPad) {
+            std::size_t insertAt = 0;
+            if (!text.empty() && (text[0] == '-' || text[0] == '+')) insertAt = 1;
+            text.insert(insertAt, padCount, '0');
+        } else {
+            text.insert(0, padCount, ' ');
+        }
+        out += text;
+    }
+
+    void appendShaderFmtArg(std::string& out, const ShaderFmtArg& arg,
+                            const char* specBegin, const char* specEnd) {
+        using Kind = ShaderFmtArg::Kind;
+        if (specBegin == specEnd) {
+            out += shaderFmtDefaultText(arg);
+            return;
+        }
+        bool zeroPad = false;
+        std::size_t width = 0;
+        int precision = -1;
+        char type = 0;
+        const char* p = specBegin;
+        if (p < specEnd && *p == '0') {
+            zeroPad = true;
+            ++p;
+        }
+        while (p < specEnd && *p >= '0' && *p <= '9') {
+            width = width * 10 + static_cast<std::size_t>(*p - '0');
+            ++p;
+        }
+        if (p < specEnd && *p == '.') {
+            ++p;
+            precision = 0;
+            while (p < specEnd && *p >= '0' && *p <= '9') {
+                precision = precision * 10 + (*p - '0');
+                ++p;
+            }
+        }
+        if (p < specEnd) type = *p;
+
+        std::string printfFmt = "%";
+        if (zeroPad) printfFmt += '0';
+        if (width > 0) printfFmt += std::to_string(width);
+        if (precision >= 0) {
+            printfFmt += '.';
+            printfFmt += std::to_string(precision);
+        }
+
+        switch (arg.kind) {
+        case Kind::Signed:
+            if (type == 'x' || type == 'X' || type == 'o') {
+                printfFmt += (type == 'o') ? "llo" : (type == 'X') ? "llX" : "llx";
+                appendShaderFmtSnprintf(out, printfFmt.c_str(), arg.unsignedValue);
+            } else if (type == 'u') {
+                printfFmt += "llu";
+                appendShaderFmtSnprintf(out, printfFmt.c_str(), arg.unsignedValue);
+            } else {
+                printfFmt += "lld";
+                appendShaderFmtSnprintf(out, printfFmt.c_str(), arg.signedValue);
+            }
+            return;
+        case Kind::Unsigned:
+        case Kind::Pointer:
+            if (type == 'd' || type == 'i') {
+                printfFmt += "lld";
+                appendShaderFmtSnprintf(out, printfFmt.c_str(), arg.signedValue);
+            } else if (type == 'x' || type == 'X' || type == 'o') {
+                printfFmt += (type == 'o') ? "llo" : (type == 'X') ? "llX" : "llx";
+                appendShaderFmtSnprintf(out, printfFmt.c_str(), arg.unsignedValue);
+            } else {
+                printfFmt += "llu";
+                appendShaderFmtSnprintf(out, printfFmt.c_str(), arg.unsignedValue);
+            }
+            return;
+        case Kind::Double:
+        case Kind::Float: {
+            const double v = (arg.kind == Kind::Float)
+                ? static_cast<double>(arg.floatValue)
+                : arg.doubleValue;
+            if (type == 'f' || type == 'F' || type == 'e' || type == 'E' ||
+                type == 'g' || type == 'G') {
+                printfFmt += type;
+                appendShaderFmtSnprintf(out, printfFmt.c_str(), v);
+            } else {
+                appendShaderFmtPadded(out, shaderFmtDefaultText(arg), width,
+                                      zeroPad, true);
+            }
+            return;
+        }
+        case Kind::Bool:
+        case Kind::Char: {
+            if (type == 'd' || type == 'i' || type == 'u' || type == 'x' ||
+                type == 'X' || type == 'o') {
+                ShaderFmtArg asInt;
+                asInt.kind = Kind::Signed;
+                asInt.signedValue = (arg.kind == Kind::Bool)
+                    ? (arg.boolValue ? 1 : 0)
+                    : static_cast<long long>(arg.charValue);
+                asInt.unsignedValue =
+                    static_cast<unsigned long long>(asInt.signedValue);
+                appendShaderFmtArg(out, asInt, specBegin, specEnd);
+            } else {
+                appendShaderFmtPadded(out, shaderFmtDefaultText(arg), width,
+                                      false, false);
+            }
+            return;
+        }
+        case Kind::String: {
+            std::size_t count = arg.textSize;
+            if (precision >= 0 &&
+                static_cast<std::size_t>(precision) < count) {
+                count = static_cast<std::size_t>(precision);
+            }
+            appendShaderFmtPadded(
+                out, std::string(arg.textData, count), width, false, false);
+            return;
+        }
+        }
+    }
+
+    std::string shaderFmtImpl(const char* fmt, const ShaderFmtArg* args,
+                              const std::size_t argCount) {
+        std::string out;
+        std::size_t autoIndex = 0;
+        for (const char* p = fmt; *p != '\0';) {
+            if (*p == '{' && p[1] == '{') {
+                out.push_back('{');
+                p += 2;
+                continue;
+            }
+            if (*p == '}' && p[1] == '}') {
+                out.push_back('}');
+                p += 2;
+                continue;
+            }
+            if (*p != '{') {
+                out.push_back(*p);
+                ++p;
+                continue;
+            }
+            const char* q = p + 1;
+            std::size_t index = autoIndex;
+            bool explicitIndex = false;
+            if (*q >= '0' && *q <= '9') {
+                explicitIndex = true;
+                index = 0;
+                while (*q >= '0' && *q <= '9') {
+                    index = index * 10 + static_cast<std::size_t>(*q - '0');
+                    ++q;
+                }
+            }
+            const char* specBegin = q;
+            const char* specEnd = q;
+            if (*q == ':') {
+                ++q;
+                specBegin = q;
+                while (*q != '\0' && *q != '}') ++q;
+                specEnd = q;
+            }
+            if (*q == '}') ++q;
+            if (!explicitIndex) ++autoIndex;
+            if (index < argCount) {
+                appendShaderFmtArg(out, args[index], specBegin, specEnd);
+            }
+            p = q;
+        }
+        return out;
+    }
+
+    template<typename... Args>
+    std::string shaderFmt(const char* fmt, Args&&... args) {
+        const ShaderFmtArg argArray[sizeof...(Args) == 0 ? 1 : sizeof...(Args)] = {
+            makeShaderFmtArg(std::forward<Args>(args))...};
+        return shaderFmtImpl(fmt, argArray, sizeof...(Args));
+    }
     }
 
     std::string Pin::getDefaultValueString() const {
@@ -157,13 +471,13 @@ namespace ShaderNode {
                 case PinType::Float:
                     return matFloatLit(defaultValue[0]);
                 case PinType::Vector2:
-                    return std::format("float2({0},{1})", matFloatLit(defaultValue[0]),
+                    return shaderFmt("float2({0},{1})", matFloatLit(defaultValue[0]),
                                        matFloatLit(defaultValue[1]));
                 case PinType::Vector3:
-                    return std::format("float3({0},{1},{2})", matFloatLit(defaultValue[0]),
+                    return shaderFmt("float3({0},{1},{2})", matFloatLit(defaultValue[0]),
                                        matFloatLit(defaultValue[1]), matFloatLit(defaultValue[2]));
                 case PinType::Vector4:
-                    return std::format("float4({0},{1},{2},{3})", matFloatLit(defaultValue[0]),
+                    return shaderFmt("float4({0},{1},{2},{3})", matFloatLit(defaultValue[0]),
                                        matFloatLit(defaultValue[1]), matFloatLit(defaultValue[2]),
                                        matFloatLit(defaultValue[3]));
                 default:
@@ -268,7 +582,7 @@ namespace ShaderNode {
     }
 
     std::string ColorNode::generateHLSL() const {
-        return std::format("float4 {}_out = float4({}, {}, {}, {});\n",
+        return shaderFmt("float4 {}_out = float4({}, {}, {}, {});\n",
                            id, matFloatLit(r), matFloatLit(g), matFloatLit(b), matFloatLit(a));
     }
 
@@ -279,7 +593,7 @@ namespace ShaderNode {
     }
 
     std::string OutputNode::generateHLSL() const {
-        return std::format("return {};\n", inputs[0]->name); // Simplified for prototype
+        return shaderFmt("return {};\n", inputs[0]->name); // Simplified for prototype
     }
 
     AddNode::AddNode(const std::string& nodeId) {
@@ -959,7 +1273,7 @@ namespace ShaderNode {
     }
 
     std::string Mapping3DNode::generateHLSL() const {
-        return std::format("// Mapping 3D node {} (material-graph only)\n", id);
+        return shaderFmt("// Mapping 3D node {} (material-graph only)\n", id);
     }
 
     MapRangeNode::MapRangeNode(const std::string& nodeId) {
@@ -984,181 +1298,181 @@ namespace ShaderNode {
     }
     
     std::string AddNode::generateHLSL() const {
-        return std::format("float4 {}_out = {}A + {}B;\n", id, id, id);
+        return shaderFmt("float4 {}_out = {}A + {}B;\n", id, id, id);
     }
 
     // Legacy single-function path does not understand BSDF bundles; these
     // nodes only participate in compileMaterialGraph().
     std::string ValueNode::generateHLSL() const {
-        return std::format("// Value node {} (material-graph only)\n", id);
+        return shaderFmt("// Value node {} (material-graph only)\n", id);
     }
 
     std::string RGBNode::generateHLSL() const {
-        return std::format("// RGB node {} (material-graph only)\n", id);
+        return shaderFmt("// RGB node {} (material-graph only)\n", id);
     }
 
     std::string TexCoordNode::generateHLSL() const {
-        return std::format("// TexCoord node {} (material-graph only)\n", id);
+        return shaderFmt("// TexCoord node {} (material-graph only)\n", id);
     }
 
     std::string GeometryNode::generateHLSL() const {
-        return std::format("// Geometry node {} (material-graph only)\n", id);
+        return shaderFmt("// Geometry node {} (material-graph only)\n", id);
     }
 
     std::string FresnelNode::generateHLSL() const {
-        return std::format("// Fresnel node {} (material-graph only)\n", id);
+        return shaderFmt("// Fresnel node {} (material-graph only)\n", id);
     }
 
     std::string LayerWeightNode::generateHLSL() const {
-        return std::format("// Layer Weight node {} (material-graph only)\n", id);
+        return shaderFmt("// Layer Weight node {} (material-graph only)\n", id);
     }
 
     std::string BlackbodyNode::generateHLSL() const {
-        return std::format("// Blackbody node {} (material-graph only)\n", id);
+        return shaderFmt("// Blackbody node {} (material-graph only)\n", id);
     }
 
     std::string ImageTextureNode::generateHLSL() const {
-        return std::format("// Image Texture node {} (material-graph only)\n", id);
+        return shaderFmt("// Image Texture node {} (material-graph only)\n", id);
     }
 
     std::string NoiseTextureNode::generateHLSL() const {
-        return std::format("// Noise Texture node {} (material-graph only)\n", id);
+        return shaderFmt("// Noise Texture node {} (material-graph only)\n", id);
     }
 
     std::string VoronoiTextureNode::generateHLSL() const {
-        return std::format("// Voronoi Texture node {} (material-graph only)\n", id);
+        return shaderFmt("// Voronoi Texture node {} (material-graph only)\n", id);
     }
 
     std::string CheckerTextureNode::generateHLSL() const {
-        return std::format("// Checker Texture node {} (material-graph only)\n", id);
+        return shaderFmt("// Checker Texture node {} (material-graph only)\n", id);
     }
 
     std::string GradientTextureNode::generateHLSL() const {
-        return std::format("// Gradient Texture node {} (material-graph only)\n", id);
+        return shaderFmt("// Gradient Texture node {} (material-graph only)\n", id);
     }
 
     std::string MixRGBNode::generateHLSL() const {
-        return std::format("// Mix node {} (material-graph only)\n", id);
+        return shaderFmt("// Mix node {} (material-graph only)\n", id);
     }
 
     std::string ColorRampNode::generateHLSL() const {
-        return std::format("// Color Ramp node {} (material-graph only)\n", id);
+        return shaderFmt("// Color Ramp node {} (material-graph only)\n", id);
     }
 
     std::string MathNode::generateHLSL() const {
-        return std::format("// Math node {} (material-graph only)\n", id);
+        return shaderFmt("// Math node {} (material-graph only)\n", id);
     }
 
     std::string PrincipledBSDFNode::generateHLSL() const {
-        return std::format("// Principled BSDF node {} (material-graph only)\n", id);
+        return shaderFmt("// Principled BSDF node {} (material-graph only)\n", id);
     }
 
     std::string DiffuseBSDFNode::generateHLSL() const {
-        return std::format("// Diffuse BSDF node {} (material-graph only)\n", id);
+        return shaderFmt("// Diffuse BSDF node {} (material-graph only)\n", id);
     }
 
     std::string GlossyBSDFNode::generateHLSL() const {
-        return std::format("// Glossy BSDF node {} (material-graph only)\n", id);
+        return shaderFmt("// Glossy BSDF node {} (material-graph only)\n", id);
     }
 
     std::string GlassBSDFNode::generateHLSL() const {
-        return std::format("// Glass BSDF node {} (material-graph only)\n", id);
+        return shaderFmt("// Glass BSDF node {} (material-graph only)\n", id);
     }
 
     std::string HoldoutNode::generateHLSL() const {
-        return std::format("// Holdout node {} (material-graph only)\n", id);
+        return shaderFmt("// Holdout node {} (material-graph only)\n", id);
     }
 
     std::string EmissionNode::generateHLSL() const {
-        return std::format("// Emission node {} (material-graph only)\n", id);
+        return shaderFmt("// Emission node {} (material-graph only)\n", id);
     }
 
     std::string MixShaderNode::generateHLSL() const {
-        return std::format("// Mix Shader node {} (material-graph only)\n", id);
+        return shaderFmt("// Mix Shader node {} (material-graph only)\n", id);
     }
 
     std::string MaterialOutputNode::generateHLSL() const {
-        return std::format("// Material Output node {} (material-graph only)\n", id);
+        return shaderFmt("// Material Output node {} (material-graph only)\n", id);
     }
 
     std::string NormalMapNode::generateHLSL() const {
-        return std::format("// Normal Map node {} (material-graph only)\n", id);
+        return shaderFmt("// Normal Map node {} (material-graph only)\n", id);
     }
 
     std::string BumpNode::generateHLSL() const {
-        return std::format("// Bump node {} (material-graph only)\n", id);
+        return shaderFmt("// Bump node {} (material-graph only)\n", id);
     }
 
     std::string InvertNode::generateHLSL() const {
-        return std::format("// Invert node {} (material-graph only)\n", id);
+        return shaderFmt("// Invert node {} (material-graph only)\n", id);
     }
 
     std::string GammaNode::generateHLSL() const {
-        return std::format("// Gamma node {} (material-graph only)\n", id);
+        return shaderFmt("// Gamma node {} (material-graph only)\n", id);
     }
 
     std::string HueSatValNode::generateHLSL() const {
-        return std::format("// Hue Saturation Value node {} (material-graph only)\n", id);
+        return shaderFmt("// Hue Saturation Value node {} (material-graph only)\n", id);
     }
 
     std::string LuminanceNode::generateHLSL() const {
-        return std::format("// Luminance node {} (material-graph only)\n", id);
+        return shaderFmt("// Luminance node {} (material-graph only)\n", id);
     }
 
     std::string SeparateColorNode::generateHLSL() const {
-        return std::format("// Separate Color node {} (material-graph only)\n", id);
+        return shaderFmt("// Separate Color node {} (material-graph only)\n", id);
     }
 
     std::string CombineColorNode::generateHLSL() const {
-        return std::format("// Combine Color node {} (material-graph only)\n", id);
+        return shaderFmt("// Combine Color node {} (material-graph only)\n", id);
     }
 
     std::string SeparateXYZNode::generateHLSL() const {
-        return std::format("// Separate XYZ node {} (material-graph only)\n", id);
+        return shaderFmt("// Separate XYZ node {} (material-graph only)\n", id);
     }
 
     std::string CombineXYZNode::generateHLSL() const {
-        return std::format("// Combine XYZ node {} (material-graph only)\n", id);
+        return shaderFmt("// Combine XYZ node {} (material-graph only)\n", id);
     }
 
     std::string Vector3ScaleNode::generateHLSL() const {
-        return std::format("// Vector Math Scale node {} (material-graph only)\n", id);
+        return shaderFmt("// Vector Math Scale node {} (material-graph only)\n", id);
     }
 
     std::string Vector3DotNode::generateHLSL() const {
-        return std::format("// Vector Math Dot Product node {} (material-graph only)\n", id);
+        return shaderFmt("// Vector Math Dot Product node {} (material-graph only)\n", id);
     }
 
     std::string Vector3CrossNode::generateHLSL() const {
-        return std::format("// Vector Math Cross Product node {} (material-graph only)\n", id);
+        return shaderFmt("// Vector Math Cross Product node {} (material-graph only)\n", id);
     }
 
     std::string Vector3DistanceNode::generateHLSL() const {
-        return std::format("// Vector Math Distance node {} (material-graph only)\n", id);
+        return shaderFmt("// Vector Math Distance node {} (material-graph only)\n", id);
     }
 
     std::string Vector3LengthNode::generateHLSL() const {
-        return std::format("// Vector Math Length node {} (material-graph only)\n", id);
+        return shaderFmt("// Vector Math Length node {} (material-graph only)\n", id);
     }
 
     std::string Vector3NormalizeNode::generateHLSL() const {
-        return std::format("// Vector Math Normalize node {} (material-graph only)\n", id);
+        return shaderFmt("// Vector Math Normalize node {} (material-graph only)\n", id);
     }
 
     std::string VectorMathNode::generateHLSL() const {
-        return std::format("// Vector Math node {} (material-graph only)\n", id);
+        return shaderFmt("// Vector Math node {} (material-graph only)\n", id);
     }
 
     std::string MappingNode::generateHLSL() const {
-        return std::format("// Mapping node {} (material-graph only)\n", id);
+        return shaderFmt("// Mapping node {} (material-graph only)\n", id);
     }
 
     std::string MapRangeNode::generateHLSL() const {
-        return std::format("// Map Range node {} (material-graph only)\n", id);
+        return shaderFmt("// Map Range node {} (material-graph only)\n", id);
     }
 
     std::string ClampNode::generateHLSL() const {
-        return std::format("// Clamp node {} (material-graph only)\n", id);
+        return shaderFmt("// Clamp node {} (material-graph only)\n", id);
     }
 
     ShaderNodeBase* NodeGraph::addNode(std::unique_ptr<ShaderNodeBase> node) {
@@ -1578,9 +1892,9 @@ namespace ShaderNode {
             // For inputs, resolve their variables before generating the node code
             for (auto& inPin : node->inputs) {
                 Pin* source = getConnectedInput(inPin.get());
-                ArtifactCore::ZeroString varName = std::format("{}{}", node->id, inPin->name);
-                ArtifactCore::ZeroString valCode = source ? std::format("{}_out", source->owner->id) : inPin->getDefaultValueString();
-                hlslCode += std::format("    float4 {} = {};\n", std::string_view(varName), std::string_view(valCode));
+                ArtifactCore::ZeroString varName = shaderFmt("{}{}", node->id, inPin->name);
+                ArtifactCore::ZeroString valCode = source ? shaderFmt("{}_out", source->owner->id) : inPin->getDefaultValueString();
+                hlslCode += shaderFmt("    float4 {} = {};\n", std::string_view(varName), std::string_view(valCode));
             }
             // Generate node's own code
             ArtifactCore::ZeroString nodeCode = node->generateHLSL();
@@ -1609,7 +1923,7 @@ namespace ShaderNode {
         if (!std::isfinite(v)) {
             v = 0.0f;
         }
-        std::string s = std::format("{}", v);
+        std::string s = shaderFmt("{}", v);
         if (s.find('.') == std::string::npos &&
             s.find('e') == std::string::npos &&
             s.find('E') == std::string::npos) {
@@ -1619,7 +1933,7 @@ namespace ShaderNode {
     }
 
     std::string matFloat4Lit(float r, float g, float b, float a) {
-        return std::format("float4({},{},{},{})",
+        return shaderFmt("float4({},{},{},{})",
                            matFloatLit(r), matFloatLit(g),
                            matFloatLit(b), matFloatLit(a));
     }
@@ -1639,27 +1953,27 @@ namespace ShaderNode {
         }
         if (from == PinType::Float) {
             if (to == PinType::Vector2) {
-                return std::format("float2({0},{0})", v);
+                return shaderFmt("float2({0},{0})", v);
             }
             if (to == PinType::Vector3) {
-                return std::format("float3({0},{0},{0})", v);
+                return shaderFmt("float3({0},{0},{0})", v);
             }
             if (to == PinType::Vector4) {
-                return std::format("float4({0},{0},{0},1.0f)", v);
+                return shaderFmt("float4({0},{0},{0},1.0f)", v);
             }
             return fallback;
         }
         if (from == PinType::Vector2 && to == PinType::Vector3) {
-            return std::format("float3({0}.xy,0.0f)", v);
+            return shaderFmt("float3({0}.xy,0.0f)", v);
         }
         if (from == PinType::Vector2 && to == PinType::Vector4) {
-            return std::format("float4({0}.xy,0.0f,1.0f)", v);
+            return shaderFmt("float4({0}.xy,0.0f,1.0f)", v);
         }
         if (from == PinType::Vector3 && to == PinType::Vector2) {
             return v + ".xy";
         }
         if (from == PinType::Vector3 && to == PinType::Vector4) {
-            return std::format("float4({0}.xyz,1.0f)", v);
+            return shaderFmt("float4({0}.xyz,1.0f)", v);
         }
         if (from == PinType::Vector4 && to == PinType::Vector2) {
             return v + ".xy";
@@ -2955,7 +3269,7 @@ namespace ShaderNode {
                 h ^= c;
                 h *= 1099511628211ULL;
             }
-            result.hashHex = std::format("{:016x}", h);
+            result.hashHex = shaderFmt("{:016x}", h);
             return result;
         };
 
@@ -3923,7 +4237,7 @@ namespace ShaderNode {
             typedProgramHash *= 1099511628211ULL;
         }
         result.typedProgramHashHex =
-            std::format("{:016x}", typedProgramHash);
+            shaderFmt("{:016x}", typedProgramHash);
 
         std::string block = "    // Material graph auto-generated block\n";
         // World-normal override channel. Declared up front so any node can
@@ -3933,12 +4247,12 @@ namespace ShaderNode {
         for (const auto& surfaceNode : result.surfaceProgram.nodes) {
             if (surfaceNode.kind !=
                 MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
-                block += std::format("    float artGraphWeight_{0} = 0.0f;\n",
+                block += shaderFmt("    float artGraphWeight_{0} = 0.0f;\n",
                                      sanitizeShaderId(surfaceNode.nodeId));
             }
         }
         if (hasDefaultClosure) {
-            block += std::format("    float {0} = 0.0f;\n",
+            block += shaderFmt("    float {0} = 0.0f;\n",
                                  defaultWeightVariable);
         }
         const auto typedValueNodeFor =
@@ -4006,13 +4320,13 @@ namespace ShaderNode {
                         matFloatLit(operand.defaultValue[0]);
                     break;
                 case PinType::Vector2:
-                    defaultExpression = std::format(
+                    defaultExpression = shaderFmt(
                         "float2({0}, {1})",
                         matFloatLit(operand.defaultValue[0]),
                         matFloatLit(operand.defaultValue[1]));
                     break;
                 case PinType::Vector3:
-                    defaultExpression = std::format(
+                    defaultExpression = shaderFmt(
                         "float3({0}, {1}, {2})",
                         matFloatLit(operand.defaultValue[0]),
                         matFloatLit(operand.defaultValue[1]),
@@ -4105,7 +4419,7 @@ namespace ShaderNode {
                 if (!value.first) {
                     return fail("typed Value parameter is invalid");
                 }
-                block += std::format("    float {0}_Value = {1};\n", sid,
+                block += shaderFmt("    float {0}_Value = {1};\n", sid,
                                      matFloatLit(static_cast<float>(value.second)));
             } else if (typedNode && typedNode->operation == "RGB") {
                 if (!typedOperationV1Matches(
@@ -4119,7 +4433,7 @@ namespace ShaderNode {
                 if (!red.first || !green.first || !blue.first || !alpha.first) {
                     return fail("typed RGB parameters are invalid");
                 }
-                block += std::format("    float4 {0}_Color = {1};\n", sid,
+                block += shaderFmt("    float4 {0}_Color = {1};\n", sid,
                     matFloat4Lit(static_cast<float>(red.second),
                                  static_cast<float>(green.second),
                                  static_cast<float>(blue.second),
@@ -4130,15 +4444,15 @@ namespace ShaderNode {
                         "artifact.value.geometry.texture_coordinates")) {
                     return fail("unsupported typed TexCoord operation contract");
                 }
-                block += std::format("    float2 {0}_UV = In.UV;\n", sid);
-                block += std::format("    float2 {0}_UV1 = In.UV1;\n", sid);
-                block += std::format("    float3 {0}_UV3 = float3(In.UV, 0.0f);\n", sid);
+                block += shaderFmt("    float2 {0}_UV = In.UV;\n", sid);
+                block += shaderFmt("    float2 {0}_UV1 = In.UV1;\n", sid);
+                block += shaderFmt("    float3 {0}_UV3 = float3(In.UV, 0.0f);\n", sid);
             } else if (const auto* n = dynamic_cast<const MappingNode*>(node)) {
                 const std::string vector = resolver.valueExpr(
                     node, "Vector", PinType::Vector2, "In.UV");
-                const std::string location = std::format(
+                const std::string location = shaderFmt(
                     "float2({0},{1})", matFloatLit(n->offsetX), matFloatLit(n->offsetY));
-                const std::string scaleFallback = std::format(
+                const std::string scaleFallback = shaderFmt(
                     "float2({0},{1})", matFloatLit(n->scaleX), matFloatLit(n->scaleY));
                 const std::string scale = resolver.valueExpr(
                     node, "Scale", PinType::Vector2, scaleFallback);
@@ -4147,11 +4461,11 @@ namespace ShaderNode {
                 const std::string angle = resolver.valueExpr(
                     node, "Rotation", PinType::Float,
                     matFloatLit(n->rotationRadians));
-                const std::string cosine = std::format("cos({0})", angle);
-                const std::string sine = std::format("sin({0})", angle);
-                block += std::format("    float2 {0}_Scaled = ({1} * {2});\n",
+                const std::string cosine = shaderFmt("cos({0})", angle);
+                const std::string sine = shaderFmt("sin({0})", angle);
+                block += shaderFmt("    float2 {0}_Scaled = ({1} * {2});\n",
                                      sid, vector, scale);
-                block += std::format(
+                block += shaderFmt(
                     "    float2 {0}_Vector = float2(({1} * {0}_Scaled.x) - ({2} * {0}_Scaled.y), ({2} * {0}_Scaled.x) + ({1} * {0}_Scaled.y)) + {3};\n",
                     sid, cosine, sine, mappedLocation);
             } else if (typedNode && typedNode->operation == "Mapping3D") {
@@ -4183,14 +4497,14 @@ namespace ShaderNode {
                 const std::string& vector = vectorInput.second;
                 const std::string& rotation = rotationInput.second;
                 const std::string& scale = scaleInput.second;
-                block += std::format("    float3 {0}_VectorInput = ({1});\n",
+                block += shaderFmt("    float3 {0}_VectorInput = ({1});\n",
                                      sid, vector);
-                block += std::format("    float3 {0}_Rotation = ({1});\n",
+                block += shaderFmt("    float3 {0}_Rotation = ({1});\n",
                                      sid, rotation);
-                block += std::format("    float3 {0}_Scale = ({1});\n",
+                block += shaderFmt("    float3 {0}_Scale = ({1});\n",
                                      sid, scale);
-                block += std::format("    float3 {0}_Cos = cos({0}_Rotation);\n", sid);
-                block += std::format("    float3 {0}_Sin = sin({0}_Rotation);\n", sid);
+                block += shaderFmt("    float3 {0}_Cos = cos({0}_Rotation);\n", sid);
+                block += shaderFmt("    float3 {0}_Sin = sin({0}_Rotation);\n", sid);
 
                 if (mappingType == 1) {
                     const auto locationInput = typedValueInputExpr(
@@ -4199,38 +4513,38 @@ namespace ShaderNode {
                     if (!locationInput.first) {
                         return fail("typed Mapping 3D Location input is invalid");
                     }
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_Shifted = {1}_VectorInput - ({2});\n",
                         sid, sid, locationInput.second);
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_InverseZ = float3({0}_Cos.z * {0}_Shifted.x + {0}_Sin.z * {0}_Shifted.y, -{0}_Sin.z * {0}_Shifted.x + {0}_Cos.z * {0}_Shifted.y, {0}_Shifted.z);\n",
                         sid);
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_InverseY = float3({0}_Cos.y * {0}_InverseZ.x - {0}_Sin.y * {0}_InverseZ.z, {0}_InverseZ.y, {0}_Sin.y * {0}_InverseZ.x + {0}_Cos.y * {0}_InverseZ.z);\n",
                         sid);
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_InverseX = float3({0}_InverseY.x, {0}_Cos.x * {0}_InverseY.y + {0}_Sin.x * {0}_InverseY.z, -{0}_Sin.x * {0}_InverseY.y + {0}_Cos.x * {0}_InverseY.z);\n",
                         sid);
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_Vector = float3({0}_Scale.x == 0.0f ? 0.0f : {0}_InverseX.x / {0}_Scale.x, {0}_Scale.y == 0.0f ? 0.0f : {0}_InverseX.y / {0}_Scale.y, {0}_Scale.z == 0.0f ? 0.0f : {0}_InverseX.z / {0}_Scale.z);\n",
                         sid);
                 } else {
                     if (mappingType == 3) {
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Scaled = float3({0}_Scale.x == 0.0f ? 0.0f : {0}_VectorInput.x / {0}_Scale.x, {0}_Scale.y == 0.0f ? 0.0f : {0}_VectorInput.y / {0}_Scale.y, {0}_Scale.z == 0.0f ? 0.0f : {0}_VectorInput.z / {0}_Scale.z);\n",
                             sid);
                     } else {
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Scaled = {0}_VectorInput * {0}_Scale;\n",
                             sid);
                     }
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_RotatedX = float3({0}_Scaled.x, {0}_Cos.x * {0}_Scaled.y - {0}_Sin.x * {0}_Scaled.z, {0}_Sin.x * {0}_Scaled.y + {0}_Cos.x * {0}_Scaled.z);\n",
                         sid);
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_RotatedY = float3({0}_Cos.y * {0}_RotatedX.x + {0}_Sin.y * {0}_RotatedX.z, {0}_RotatedX.y, -{0}_Sin.y * {0}_RotatedX.x + {0}_Cos.y * {0}_RotatedX.z);\n",
                         sid);
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_RotatedZ = float3({0}_Cos.z * {0}_RotatedY.x - {0}_Sin.z * {0}_RotatedY.y, {0}_Sin.z * {0}_RotatedY.x + {0}_Cos.z * {0}_RotatedY.y, {0}_RotatedY.z);\n",
                         sid);
                     if (mappingType == 0) {
@@ -4240,56 +4554,56 @@ namespace ShaderNode {
                         if (!locationInput.first) {
                             return fail("typed Mapping 3D Location input is invalid");
                         }
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = {0}_RotatedZ + ({1});\n",
                             sid, locationInput.second);
                     } else if (mappingType == 3) {
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_LengthSquared = dot({0}_RotatedZ, {0}_RotatedZ);\n",
                             sid);
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = {0}_LengthSquared > 1e-20f ? {0}_RotatedZ * rsqrt({0}_LengthSquared) : float3(0.0f, 0.0f, 0.0f);\n",
                             sid);
                     } else {
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = {0}_RotatedZ;\n", sid);
                     }
                 }
             } else if (dynamic_cast<const GeometryNode*>(node)) {
-                block += std::format("    float3 {0}_Position = In.WorldPosition;\n", sid);
-                block += std::format("    float3 {0}_Normal = normalize(In.WorldNormal);\n", sid);
-                block += std::format("    float3 {0}_Incoming = normalize(In.WorldPosition - SceneCameraPosition.xyz);\n", sid);
+                block += shaderFmt("    float3 {0}_Position = In.WorldPosition;\n", sid);
+                block += shaderFmt("    float3 {0}_Normal = normalize(In.WorldNormal);\n", sid);
+                block += shaderFmt("    float3 {0}_Incoming = normalize(In.WorldPosition - SceneCameraPosition.xyz);\n", sid);
             } else if (dynamic_cast<const FresnelNode*>(node)) {
                 const std::string ior = resolver.valueExpr(
                     node, "IOR", PinType::Float, "1.45f");
                 const std::string nrm = resolver.valueExpr(
                     node, "Normal", PinType::Vector3,
                     "normalize(In.WorldNormal)");
-                block += std::format("    float3 {0}_N = normalize({1});\n", sid, nrm);
-                block += std::format("    float3 {0}_V = normalize(SceneCameraPosition.xyz - In.WorldPosition);\n", sid);
-                block += std::format("    float {0}_ior = max({1}, 1.0f);\n", sid, ior);
-                block += std::format("    float {0}_f0 = ({0}_ior - 1.0f) * ({0}_ior - 1.0f) / (({0}_ior + 1.0f) * ({0}_ior + 1.0f));\n", sid);
-                block += std::format("    float {0}_Fac = saturate({0}_f0 + (1.0f - {0}_f0) * pow(1.0f - saturate(dot({0}_N, {0}_V)), 5.0f));\n", sid);
+                block += shaderFmt("    float3 {0}_N = normalize({1});\n", sid, nrm);
+                block += shaderFmt("    float3 {0}_V = normalize(SceneCameraPosition.xyz - In.WorldPosition);\n", sid);
+                block += shaderFmt("    float {0}_ior = max({1}, 1.0f);\n", sid, ior);
+                block += shaderFmt("    float {0}_f0 = ({0}_ior - 1.0f) * ({0}_ior - 1.0f) / (({0}_ior + 1.0f) * ({0}_ior + 1.0f));\n", sid);
+                block += shaderFmt("    float {0}_Fac = saturate({0}_f0 + (1.0f - {0}_f0) * pow(1.0f - saturate(dot({0}_N, {0}_V)), 5.0f));\n", sid);
             } else if (dynamic_cast<const LayerWeightNode*>(node)) {
                 const std::string blend = resolver.valueExpr(
                     node, "Blend", PinType::Float, "0.5f");
                 const std::string nrm = resolver.valueExpr(
                     node, "Normal", PinType::Vector3,
                     "normalize(In.WorldNormal)");
-                block += std::format("    float3 {0}_N = normalize({1});\n", sid, nrm);
-                block += std::format("    float3 {0}_V = normalize(SceneCameraPosition.xyz - In.WorldPosition);\n", sid);
-                block += std::format("    float {0}_ndv = saturate(dot({0}_N, {0}_V));\n", sid);
-                block += std::format("    float {0}_Fresnel = saturate(0.033735f + (1.0f - 0.033735f) * pow(1.0f - {0}_ndv, 5.0f));\n", sid);
-                block += std::format("    float {0}_exp = pow(2.0f, (0.5f - saturate({1})) * 4.0f);\n", sid, blend);
-                block += std::format("    float {0}_Facing = saturate(pow({0}_ndv, {0}_exp));\n", sid);
+                block += shaderFmt("    float3 {0}_N = normalize({1});\n", sid, nrm);
+                block += shaderFmt("    float3 {0}_V = normalize(SceneCameraPosition.xyz - In.WorldPosition);\n", sid);
+                block += shaderFmt("    float {0}_ndv = saturate(dot({0}_N, {0}_V));\n", sid);
+                block += shaderFmt("    float {0}_Fresnel = saturate(0.033735f + (1.0f - 0.033735f) * pow(1.0f - {0}_ndv, 5.0f));\n", sid);
+                block += shaderFmt("    float {0}_exp = pow(2.0f, (0.5f - saturate({1})) * 4.0f);\n", sid, blend);
+                block += shaderFmt("    float {0}_Facing = saturate(pow({0}_ndv, {0}_exp));\n", sid);
             } else if (dynamic_cast<const BlackbodyNode*>(node)) {
                 const std::string temp = resolver.valueExpr(
                     node, "Temperature", PinType::Float, "1500.0f");
-                block += std::format("    float {0}_t = clamp(({1}) / 100.0f, 10.0f, 120.0f);\n", sid, temp);
-                block += std::format("    float {0}_r = ({0}_t <= 66.0f) ? 1.0f : saturate(1.29294f * pow(({0}_t - 60.0f), -0.1332048f));\n", sid);
-                block += std::format("    float {0}_g = ({0}_t <= 66.0f) ? saturate((0.3900816f * log({0}_t) - 0.6318414f)) : saturate(1.1298909f * pow(({0}_t - 60.0f), -0.07551485f));\n", sid);
-                block += std::format("    float {0}_b = ({0}_t >= 66.0f) ? 1.0f : ((({0}_t <= 19.0f) ? 0.0f : saturate(0.5432068f * log({0}_t - 10.0f) - 1.1962541f)));\n", sid);
-                block += std::format("    float4 {0}_Color = float4({0}_r, {0}_g, {0}_b, 1.0f);\n", sid);
+                block += shaderFmt("    float {0}_t = clamp(({1}) / 100.0f, 10.0f, 120.0f);\n", sid, temp);
+                block += shaderFmt("    float {0}_r = ({0}_t <= 66.0f) ? 1.0f : saturate(1.29294f * pow(({0}_t - 60.0f), -0.1332048f));\n", sid);
+                block += shaderFmt("    float {0}_g = ({0}_t <= 66.0f) ? saturate((0.3900816f * log({0}_t) - 0.6318414f)) : saturate(1.1298909f * pow(({0}_t - 60.0f), -0.07551485f));\n", sid);
+                block += shaderFmt("    float {0}_b = ({0}_t >= 66.0f) ? 1.0f : ((({0}_t <= 19.0f) ? 0.0f : saturate(0.5432068f * log({0}_t - 10.0f) - 1.1962541f)));\n", sid);
+                block += shaderFmt("    float4 {0}_Color = float4({0}_r, {0}_g, {0}_b, 1.0f);\n", sid);
             } else if (dynamic_cast<const NormalMapNode*>(node)) {
                 const auto* normalMapNode =
                     static_cast<const NormalMapNode*>(node);
@@ -4300,46 +4614,46 @@ namespace ShaderNode {
                     "float4(0.5f,0.5f,1.0f,1.0f)");
                 const std::string uv = resolver.valueExpr(
                     node, "UV", PinType::Vector2, "normalMapUv");
-                block += std::format(
+                block += shaderFmt(
                     "    float2 {0}_normalUv = {1};\n", sid, uv);
-                block += std::format("    float3 {0}_nm = ({1}).rgb * 2.0f - 1.0f;\n", sid, color);
+                block += shaderFmt("    float3 {0}_nm = ({1}).rgb * 2.0f - 1.0f;\n", sid, color);
                 if (normalMapNode->convention ==
                     NormalMapNode::Convention::DirectX) {
-                    block += std::format("    {0}_nm.y = -{0}_nm.y;\n", sid);
+                    block += shaderFmt("    {0}_nm.y = -{0}_nm.y;\n", sid);
                 }
-                block += std::format(
+                block += shaderFmt(
                     "    float3 {0}_TangentEncoded = {0}_nm * 0.5f + 0.5f;\n",
                     sid);
                 if (normalMapNode->space == NormalMapNode::Space::Tangent) {
-                    block += std::format(
+                    block += shaderFmt(
                         "    {0}_nm.xy *= max(({1}), 0.0f);\n", sid, strength);
-                    block += std::format(
+                    block += shaderFmt(
                         "    {0}_TangentEncoded = {0}_nm * 0.5f + 0.5f;\n",
                         sid);
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_Normal = computeNormalMapped(In.WorldPosition, In.WorldNormal, {0}_normalUv, {0}_TangentEncoded, 1.0f, 1.0f);\n",
                         sid);
                 } else {
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_baseNormal = normalize(In.WorldNormal);\n",
                         sid);
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_spaceNormal = {0}_nm;\n", sid);
                     if (normalMapNode->space == NormalMapNode::Space::Object) {
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3x3 {0}_objectNormalToWorld = float3x3(In.ObjectNormalToWorld0, In.ObjectNormalToWorld1, In.ObjectNormalToWorld2);\n",
                             sid);
-                        block += std::format(
+                        block += shaderFmt(
                             "    {0}_spaceNormal = mul({0}_spaceNormal, {0}_objectNormalToWorld);\n",
                             sid);
                     }
-                    block += std::format(
+                    block += shaderFmt(
                         "    {0}_spaceNormal = dot({0}_spaceNormal, {0}_spaceNormal) > 1e-12f ? normalize({0}_spaceNormal) : {0}_baseNormal;\n",
                         sid);
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_mixedNormal = lerp({0}_baseNormal, {0}_spaceNormal, max(({1}), 0.0f));\n",
                         sid, strength);
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_Normal = dot({0}_mixedNormal, {0}_mixedNormal) > 1e-12f ? normalize({0}_mixedNormal) : {0}_baseNormal;\n",
                         sid);
                 }
@@ -4353,16 +4667,16 @@ namespace ShaderNode {
                 const std::string nrm = resolver.valueExpr(
                     node, "Normal", PinType::Vector3,
                     "normalize(In.WorldNormal)");
-                block += std::format("    float3 {0}_N = normalize({1});\n", sid, nrm);
-                block += std::format("    float {0}_sx = ddx({1}) * ({2});\n", sid, height, strength);
-                block += std::format("    float {0}_sy = ddy({1}) * ({2});\n", sid, height, strength);
-                block += std::format("    float3 {0}_dpx = ddx(In.WorldPosition);\n", sid);
-                block += std::format("    float3 {0}_dpy = ddy(In.WorldPosition);\n", sid);
-                block += std::format("    float3 {0}_r1 = cross({0}_dpy, {0}_N);\n", sid);
-                block += std::format("    float3 {0}_r2 = cross({0}_N, {0}_dpx);\n", sid);
-                block += std::format("    float {0}_det = dot({0}_dpx, {0}_r1);\n", sid);
-                block += std::format("    float3 {0}_grad = sign({0}_det) * ({0}_sx * {0}_r1 + {0}_sy * {0}_r2);\n", sid);
-                block += std::format("    float3 {0}_Normal = normalize(abs({0}_det) * {0}_N - {0}_grad * ({1}));\n",
+                block += shaderFmt("    float3 {0}_N = normalize({1});\n", sid, nrm);
+                block += shaderFmt("    float {0}_sx = ddx({1}) * ({2});\n", sid, height, strength);
+                block += shaderFmt("    float {0}_sy = ddy({1}) * ({2});\n", sid, height, strength);
+                block += shaderFmt("    float3 {0}_dpx = ddx(In.WorldPosition);\n", sid);
+                block += shaderFmt("    float3 {0}_dpy = ddy(In.WorldPosition);\n", sid);
+                block += shaderFmt("    float3 {0}_r1 = cross({0}_dpy, {0}_N);\n", sid);
+                block += shaderFmt("    float3 {0}_r2 = cross({0}_N, {0}_dpx);\n", sid);
+                block += shaderFmt("    float {0}_det = dot({0}_dpx, {0}_r1);\n", sid);
+                block += shaderFmt("    float3 {0}_grad = sign({0}_det) * ({0}_sx * {0}_r1 + {0}_sy * {0}_r2);\n", sid);
+                block += shaderFmt("    float3 {0}_Normal = normalize(abs({0}_det) * {0}_N - {0}_grad * ({1}));\n",
                                      sid, dist);
             } else if (dynamic_cast<const InvertNode*>(node)) {
                 const std::string f = resolver.valueExpr(
@@ -4370,8 +4684,8 @@ namespace ShaderNode {
                 const std::string c = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
                     "float4(0.0f,0.0f,0.0f,1.0f)");
-                block += std::format("    float {0}_f = saturate({1});\n", sid, f);
-                block += std::format("    float4 {0}_Color = lerp(({1}), float4(1.0f,1.0f,1.0f,1.0f) - ({1}), {0}_f);\n",
+                block += shaderFmt("    float {0}_f = saturate({1});\n", sid, f);
+                block += shaderFmt("    float4 {0}_Color = lerp(({1}), float4(1.0f,1.0f,1.0f,1.0f) - ({1}), {0}_f);\n",
                                      sid, c);
             } else if (dynamic_cast<const GammaNode*>(node)) {
                 const std::string g = resolver.valueExpr(
@@ -4379,10 +4693,10 @@ namespace ShaderNode {
                 const std::string c = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
                     "float4(0.5f,0.5f,0.5f,1.0f)");
-                block += std::format("    float {0}_g = max(({1}), 1e-5f);\n", sid, g);
-                block += std::format("    float3 {0}_gc = pow(max(({1}).rgb, float3(0.0f,0.0f,0.0f)), float3({0}_g, {0}_g, {0}_g));\n",
+                block += shaderFmt("    float {0}_g = max(({1}), 1e-5f);\n", sid, g);
+                block += shaderFmt("    float3 {0}_gc = pow(max(({1}).rgb, float3(0.0f,0.0f,0.0f)), float3({0}_g, {0}_g, {0}_g));\n",
                                      sid, c);
-                block += std::format("    float4 {0}_Color = float4({0}_gc, ({1}).a);\n", sid, c);
+                block += shaderFmt("    float4 {0}_Color = float4({0}_gc, ({1}).a);\n", sid, c);
             } else if (dynamic_cast<const HueSatValNode*>(node)) {
                 const std::string h = resolver.valueExpr(
                     node, "Hue", PinType::Float, "0.5f");
@@ -4395,18 +4709,18 @@ namespace ShaderNode {
                 const std::string c = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
                     "float4(0.8f,0.8f,0.8f,1.0f)");
-                block += std::format("    float3 {0}_hsv = artMatGraph_rgb2hsv(saturate(({1}).rgb));\n", sid, c);
-                block += std::format("    {0}_hsv.x = frac({0}_hsv.x + (({1}) - 0.5f));\n", sid, h);
-                block += std::format("    {0}_hsv.y = saturate({0}_hsv.y * ({1}));\n", sid, s);
-                block += std::format("    {0}_hsv.z = saturate({0}_hsv.z * ({1}));\n", sid, v);
-                block += std::format("    float3 {0}_adj = artMatGraph_hsv2rgb(saturate({0}_hsv));\n", sid);
-                block += std::format("    float4 {0}_Color = float4(lerp(({1}).rgb, {0}_adj, saturate({2})), ({1}).a);\n",
+                block += shaderFmt("    float3 {0}_hsv = artMatGraph_rgb2hsv(saturate(({1}).rgb));\n", sid, c);
+                block += shaderFmt("    {0}_hsv.x = frac({0}_hsv.x + (({1}) - 0.5f));\n", sid, h);
+                block += shaderFmt("    {0}_hsv.y = saturate({0}_hsv.y * ({1}));\n", sid, s);
+                block += shaderFmt("    {0}_hsv.z = saturate({0}_hsv.z * ({1}));\n", sid, v);
+                block += shaderFmt("    float3 {0}_adj = artMatGraph_hsv2rgb(saturate({0}_hsv));\n", sid);
+                block += shaderFmt("    float4 {0}_Color = float4(lerp(({1}).rgb, {0}_adj, saturate({2})), ({1}).a);\n",
                                      sid, c, f);
             } else if (dynamic_cast<const LuminanceNode*>(node)) {
                 const std::string c = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
                     "float4(0.0f,0.0f,0.0f,1.0f)");
-                block += std::format("    float {0}_Val = dot(({1}).rgb, float3(0.2126f, 0.7152f, 0.0722f));\n",
+                block += shaderFmt("    float {0}_Val = dot(({1}).rgb, float3(0.2126f, 0.7152f, 0.0722f));\n",
                                      sid, c);
             } else if (dynamic_cast<const SeparateColorNode*>(node)) {
                 const auto* separateColor =
@@ -4415,25 +4729,25 @@ namespace ShaderNode {
                     node, "Color", PinType::Vector4,
                     "float4(0.0f,0.0f,0.0f,1.0f)");
                 if (separateColor->mode == SeparateColorNode::Mode::RGB) {
-                    block += std::format("    float {0}_R = ({1}).r;\n", sid, c);
-                    block += std::format("    float {0}_G = ({1}).g;\n", sid, c);
-                    block += std::format("    float {0}_B = ({1}).b;\n", sid, c);
+                    block += shaderFmt("    float {0}_R = ({1}).r;\n", sid, c);
+                    block += shaderFmt("    float {0}_G = ({1}).g;\n", sid, c);
+                    block += shaderFmt("    float {0}_B = ({1}).b;\n", sid, c);
                 } else if (separateColor->mode == SeparateColorNode::Mode::HSV) {
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_hsv = artMatGraph_rgb2hsv(({1}).rgb);\n",
                         sid, c);
-                    block += std::format("    float {0}_H = {0}_hsv.x;\n", sid);
-                    block += std::format("    float {0}_S = {0}_hsv.y;\n", sid);
-                    block += std::format("    float {0}_V = {0}_hsv.z;\n", sid);
+                    block += shaderFmt("    float {0}_H = {0}_hsv.x;\n", sid);
+                    block += shaderFmt("    float {0}_S = {0}_hsv.y;\n", sid);
+                    block += shaderFmt("    float {0}_V = {0}_hsv.z;\n", sid);
                 } else {
-                    block += std::format(
+                    block += shaderFmt(
                         "    float3 {0}_hsl = artMatGraph_rgb2hsl(({1}).rgb);\n",
                         sid, c);
-                    block += std::format("    float {0}_H = {0}_hsl.x;\n", sid);
-                    block += std::format("    float {0}_S = {0}_hsl.y;\n", sid);
-                    block += std::format("    float {0}_L = {0}_hsl.z;\n", sid);
+                    block += shaderFmt("    float {0}_H = {0}_hsl.x;\n", sid);
+                    block += shaderFmt("    float {0}_S = {0}_hsl.y;\n", sid);
+                    block += shaderFmt("    float {0}_L = {0}_hsl.z;\n", sid);
                 }
-                block += std::format("    float {0}_A = ({1}).a;\n", sid, c);
+                block += shaderFmt("    float {0}_A = ({1}).a;\n", sid, c);
             } else if (const auto* combineColor =
                            dynamic_cast<const CombineColorNode*>(node)) {
                 const auto channel = [&](const char* name,
@@ -4444,22 +4758,22 @@ namespace ShaderNode {
                 const std::string alpha = channel("Alpha", "1.0f");
                 std::string color;
                 if (combineColor->mode == CombineColorNode::Mode::RGB) {
-                    color = std::format(
+                    color = shaderFmt(
                         "float4({0}, {1}, {2}, {3})",
                         channel("R", "0.0f"), channel("G", "0.0f"),
                         channel("B", "0.0f"), alpha);
                 } else if (combineColor->mode == CombineColorNode::Mode::HSV) {
-                    color = std::format(
+                    color = shaderFmt(
                         "float4(artMatGraph_hsv2rgb(float3(frac({0}), saturate({1}), {2})), {3})",
                         channel("H", "0.0f"), channel("S", "0.0f"),
                         channel("V", "0.0f"), alpha);
                 } else {
-                    color = std::format(
+                    color = shaderFmt(
                         "float4(artMatGraph_hsl2rgb(float3(frac({0}), {1}, {2})), {3})",
                         channel("H", "0.0f"), channel("S", "0.0f"),
                         channel("L", "0.5f"), alpha);
                 }
-                block += std::format("    float4 {0}_Color = {1};\n",
+                block += shaderFmt("    float4 {0}_Color = {1};\n",
                                      sid, color);
             } else if (typedNode && typedNode->operation == "SeparateXYZ") {
                 if (!typedOperationV1Matches(
@@ -4473,9 +4787,9 @@ namespace ShaderNode {
                     return fail("typed Separate XYZ input is invalid");
                 }
                 const std::string& vector = vectorInput.second;
-                block += std::format("    float {0}_X = ({1}).x;\n", sid, vector);
-                block += std::format("    float {0}_Y = ({1}).y;\n", sid, vector);
-                block += std::format("    float {0}_Z = ({1}).z;\n", sid, vector);
+                block += shaderFmt("    float {0}_X = ({1}).x;\n", sid, vector);
+                block += shaderFmt("    float {0}_Y = ({1}).y;\n", sid, vector);
+                block += shaderFmt("    float {0}_Z = ({1}).z;\n", sid, vector);
             } else if (typedNode && typedNode->operation == "CombineXYZ") {
                 if (!typedOperationV1Matches(
                         *typedNode, "artifact.value.vector3.combine_xyz")) {
@@ -4490,7 +4804,7 @@ namespace ShaderNode {
                 if (!xInput.first || !yInput.first || !zInput.first) {
                     return fail("typed Combine XYZ input is invalid");
                 }
-                block += std::format("    float3 {0}_Vector = float3({1}, {2}, {3});\n",
+                block += shaderFmt("    float3 {0}_Vector = float3({1}, {2}, {3});\n",
                                      sid, xInput.second, yInput.second,
                                      zInput.second);
             } else if (typedNode && typedNode->operation == "VectorMath") {
@@ -4526,7 +4840,7 @@ namespace ShaderNode {
                         const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = ({1}) + ({2});\n",
                             sid, a, b);
                         break;
@@ -4538,7 +4852,7 @@ namespace ShaderNode {
                         const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = ({1}) - ({2});\n",
                             sid, a, b);
                         break;
@@ -4550,7 +4864,7 @@ namespace ShaderNode {
                         const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = ({1}) * ({2});\n",
                             sid, a, b);
                         break;
@@ -4561,7 +4875,7 @@ namespace ShaderNode {
                             "float3(0.0f,0.0f,0.0f)");
                         const std::string scale = valueExpr(
                             node, "Scale", PinType::Float, "1.0f");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = ({1}) * ({2});\n",
                             sid, vector, scale);
                         break;
@@ -4573,7 +4887,7 @@ namespace ShaderNode {
                         const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_Value = dot(({1}), ({2}));\n",
                             sid, a, b);
                         break;
@@ -4585,7 +4899,7 @@ namespace ShaderNode {
                         const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = cross(({1}), ({2}));\n",
                             sid, a, b);
                         break;
@@ -4597,7 +4911,7 @@ namespace ShaderNode {
                         const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_Value = distance(({1}), ({2}));\n",
                             sid, a, b);
                         break;
@@ -4606,7 +4920,7 @@ namespace ShaderNode {
                         const std::string vector = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_Value = length({1});\n",
                             sid, vector);
                         break;
@@ -4615,7 +4929,7 @@ namespace ShaderNode {
                         const std::string vector = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = float3(0.0f,0.0f,0.0f);\n"
                             "    float {0}_lengthSquared = dot(({1}), ({1}));\n"
                             "    if ({0}_lengthSquared > 0.0f) {{ {0}_Vector = ({1}) * rsqrt({0}_lengthSquared); }}\n",
@@ -4629,7 +4943,7 @@ namespace ShaderNode {
                         const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = float3(({2}).x != 0.0f ? ({1}).x / ({2}).x : 0.0f, ({2}).y != 0.0f ? ({1}).y / ({2}).y : 0.0f, ({2}).z != 0.0f ? ({1}).z / ({2}).z : 0.0f);\n",
                             sid, a, b);
                         break;
@@ -4644,7 +4958,7 @@ namespace ShaderNode {
                         const std::string c = valueExpr(
                             node, "Addend", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = ({1}) * ({2}) + ({3});\n",
                             sid, a, b, c);
                         break;
@@ -4656,7 +4970,7 @@ namespace ShaderNode {
                         const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_denom = dot(({2}), ({2}));\n"
                             "    float3 {0}_Vector = {0}_denom > 0.0f ? ({2}) * (dot(({1}), ({2})) / {0}_denom) : float3(0.0f,0.0f,0.0f);\n",
                             sid, a, b);
@@ -4669,7 +4983,7 @@ namespace ShaderNode {
                         const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_denom = dot(({2}), ({2}));\n"
                             "    float3 {0}_Vector = {0}_denom > 0.0f ? ({1}) - (2.0f * dot(({1}), ({2})) / {0}_denom) * ({2}) : ({1});\n",
                             sid, a, b);
@@ -4684,7 +4998,7 @@ namespace ShaderNode {
                             "float3(0.0f,0.0f,0.0f)");
                         const std::string ior = valueExpr(
                             node, "IOR", PinType::Float, "1.0f");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = refract(({1}), ({2}), ({3}));\n",
                             sid, a, b, ior);
                         break;
@@ -4699,7 +5013,7 @@ namespace ShaderNode {
                         const std::string reference = valueExpr(
                             node, "Reference", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = dot(({1}), ({2})) < 0.0f ? ({3}) : -({3});\n",
                             sid, incident, reference, a);
                         break;
@@ -4708,7 +5022,7 @@ namespace ShaderNode {
                         const std::string vector = valueExpr(
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = abs({1});\n", sid, vector);
                         break;
                     }
@@ -4719,7 +5033,7 @@ namespace ShaderNode {
                         const std::string exponent = valueExpr(
                             node, "Exponent", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = pow(({1}), ({2}));\n",
                             sid, base, exponent);
                         break;
@@ -4731,7 +5045,7 @@ namespace ShaderNode {
                             node, "Vector", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
                         if (operation == VectorMathNode::Op::Sign) {
-                            block += std::format(
+                            block += shaderFmt(
                                 "    float3 {0}_Vector = sign({1});\n",
                                 sid, a);
                         } else {
@@ -4741,7 +5055,7 @@ namespace ShaderNode {
                             const char* function =
                                 operation == VectorMathNode::Op::Minimum
                                     ? "min" : "max";
-                            block += std::format(
+                            block += shaderFmt(
                                 "    float3 {0}_Vector = {1}(({2}), ({3}));\n",
                                 sid, function, a, b);
                         }
@@ -4761,7 +5075,7 @@ namespace ShaderNode {
                         std::string input = vector;
                         switch (operation) {
                             case VectorMathNode::Op::Round:
-                                input = std::format("({} + 0.5f)", vector);
+                                input = shaderFmt("({} + 0.5f)", vector);
                                 break;
                             case VectorMathNode::Op::Ceil: function = "ceil"; break;
                             case VectorMathNode::Op::Fraction: function = "frac"; break;
@@ -4770,7 +5084,7 @@ namespace ShaderNode {
                             case VectorMathNode::Op::Tangent: function = "tan"; break;
                             default: break;
                         }
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = {1}({2});\n",
                             sid, function, input);
                         break;
@@ -4782,7 +5096,7 @@ namespace ShaderNode {
                         const std::string b = valueExpr(
                             node, "Vector 2", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = float3(({2}).x != 0.0f ? fmod(({1}).x, ({2}).x) : 0.0f, ({2}).y != 0.0f ? fmod(({1}).y, ({2}).y) : 0.0f, ({2}).z != 0.0f ? fmod(({1}).z, ({2}).z) : 0.0f);\n",
                             sid, a, b);
                         break;
@@ -4797,7 +5111,7 @@ namespace ShaderNode {
                         const std::string minimum = valueExpr(
                             node, "Min", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_range = ({1}) - ({2});\n"
                             "    float3 {0}_Vector = float3({0}_range.x != 0.0f ? ({3}).x - {0}_range.x * floor((({3}).x - ({2}).x) / {0}_range.x) : ({2}).x, {0}_range.y != 0.0f ? ({3}).y - {0}_range.y * floor((({3}).y - ({2}).y) / {0}_range.y) : ({2}).y, {0}_range.z != 0.0f ? ({3}).z - {0}_range.z * floor((({3}).z - ({2}).z) / {0}_range.z) : ({2}).z);\n",
                             sid, maximum, minimum, vector);
@@ -4810,7 +5124,7 @@ namespace ShaderNode {
                         const std::string increment = valueExpr(
                             node, "Increment", PinType::Vector3,
                             "float3(0.0f,0.0f,0.0f)");
-                        block += std::format(
+                        block += shaderFmt(
                             "    float3 {0}_Vector = float3(({2}).x != 0.0f ? floor(({1}).x / ({2}).x) * ({2}).x : 0.0f, ({2}).y != 0.0f ? floor(({1}).y / ({2}).y) * ({2}).y : 0.0f, ({2}).z != 0.0f ? floor(({1}).z / ({2}).z) * ({2}).z : 0.0f);\n",
                             sid, vector, increment);
                         break;
@@ -4832,7 +5146,7 @@ namespace ShaderNode {
                 if (!vectorInput.first || !scaleInput.first) {
                     return fail("typed Vector Scale input is invalid");
                 }
-                block += std::format(
+                block += shaderFmt(
                     "    float3 {0}_Vector = ({1}) * ({2});\n",
                     sid, vectorInput.second, scaleInput.second);
             } else if (typedNode && typedNode->operation == "Vector3Dot") {
@@ -4849,7 +5163,7 @@ namespace ShaderNode {
                 if (!aInput.first || !bInput.first) {
                     return fail("typed Vector Dot input is invalid");
                 }
-                block += std::format(
+                block += shaderFmt(
                     "    float {0}_Value = dot(({1}), ({2}));\n",
                     sid, aInput.second, bInput.second);
             } else if (typedNode && typedNode->operation == "Vector3Cross") {
@@ -4866,7 +5180,7 @@ namespace ShaderNode {
                 if (!aInput.first || !bInput.first) {
                     return fail("typed Vector Cross input is invalid");
                 }
-                block += std::format(
+                block += shaderFmt(
                     "    float3 {0}_Vector = cross(({1}), ({2}));\n",
                     sid, aInput.second, bInput.second);
             } else if (typedNode && typedNode->operation == "Vector3Distance") {
@@ -4883,7 +5197,7 @@ namespace ShaderNode {
                 if (!aInput.first || !bInput.first) {
                     return fail("typed Vector Distance input is invalid");
                 }
-                block += std::format(
+                block += shaderFmt(
                     "    float {0}_Value = distance(({1}), ({2}));\n",
                     sid, aInput.second, bInput.second);
             } else if (typedNode && typedNode->operation == "Vector3Length") {
@@ -4897,7 +5211,7 @@ namespace ShaderNode {
                 if (!vectorInput.first) {
                     return fail("typed Vector Length input is invalid");
                 }
-                block += std::format(
+                block += shaderFmt(
                     "    float {0}_Value = length({1});\n",
                     sid, vectorInput.second);
             } else if (typedNode && typedNode->operation == "Vector3Normalize") {
@@ -4911,7 +5225,7 @@ namespace ShaderNode {
                 if (!vectorInput.first) {
                     return fail("typed Vector Normalize input is invalid");
                 }
-                block += std::format(
+                block += shaderFmt(
                     "    float3 {0}_Vector = float3(0.0f,0.0f,0.0f);\n"
                     "    float {0}_lengthSquared = dot(({1}), ({1}));\n"
                     "    if ({0}_lengthSquared > 0.0f) {{ {0}_Vector = ({1}) * rsqrt({0}_lengthSquared); }}\n",
@@ -4929,31 +5243,31 @@ namespace ShaderNode {
                     node, "ToMax", PinType::Float, "1.0f");
                 const std::string steps = resolver.valueExpr(
                     node, "Steps", PinType::Float, "4.0f");
-                block += std::format("    float {0}_span = ({1}) - ({2});\n", sid, fmax, fmin);
-                block += std::format("    {0}_span = (abs({0}_span) < 1e-5f) ? 1.0f : {0}_span;\n", sid);
-                block += std::format("    float {0}_t = (({1}) - ({2})) / {0}_span;\n", sid, v, fmin);
+                block += shaderFmt("    float {0}_span = ({1}) - ({2});\n", sid, fmax, fmin);
+                block += shaderFmt("    {0}_span = (abs({0}_span) < 1e-5f) ? 1.0f : {0}_span;\n", sid);
+                block += shaderFmt("    float {0}_t = (({1}) - ({2})) / {0}_span;\n", sid, v, fmin);
                 std::string shaped;
                 switch (n->interp) {
                     case MapRangeNode::Interp::Stepped:
-                        shaped = std::format("(floor(saturate({0}_t) * max(floor({1}), 1.0f)) / max(floor({1}), 1.0f))", sid, steps);
+                        shaped = shaderFmt("(floor(saturate({0}_t) * max(floor({1}), 1.0f)) / max(floor({1}), 1.0f))", sid, steps);
                         break;
                     case MapRangeNode::Interp::SmoothStep:
-                        shaped = std::format("(({0}_t) * ({0}_t) * (3.0f - 2.0f * ({0}_t)))", sid);
+                        shaped = shaderFmt("(({0}_t) * ({0}_t) * (3.0f - 2.0f * ({0}_t)))", sid);
                         break;
                     case MapRangeNode::Interp::SmootherStep:
-                        shaped = std::format("(({0}_t) * ({0}_t) * ({0}_t) * (({0}_t) * (({0}_t) * 6.0f - 15.0f) + 10.0f))", sid);
+                        shaped = shaderFmt("(({0}_t) * ({0}_t) * ({0}_t) * (({0}_t) * (({0}_t) * 6.0f - 15.0f) + 10.0f))", sid);
                         break;
                     case MapRangeNode::Interp::Linear:
                     default:
-                        shaped = std::format("({0}_t)", sid);
+                        shaped = shaderFmt("({0}_t)", sid);
                         break;
                 }
-                std::string mapped = std::format("(({0}) + ({1}) * (({2}) - ({0})))", tmin, shaped, tmax);
+                std::string mapped = shaderFmt("(({0}) + ({1}) * (({2}) - ({0})))", tmin, shaped, tmax);
                 if (n->clampRange) {
-                    mapped = std::format("(clamp(({0}), min(({1}), ({2})), max(({1}), ({2}))))",
+                    mapped = shaderFmt("(clamp(({0}), min(({1}), ({2})), max(({1}), ({2}))))",
                                          mapped, tmin, tmax);
                 }
-                block += std::format("    float {0}_Result = {1};\n", sid, mapped);
+                block += shaderFmt("    float {0}_Result = {1};\n", sid, mapped);
             } else if (dynamic_cast<const ClampNode*>(node)) {
                 const std::string v = resolver.valueExpr(
                     node, "Value", PinType::Float, "0.0f");
@@ -4961,7 +5275,7 @@ namespace ShaderNode {
                     node, "Min", PinType::Float, "0.0f");
                 const std::string mx = resolver.valueExpr(
                     node, "Max", PinType::Float, "1.0f");
-                block += std::format("    float {0}_Result = clamp(({1}), min(({2}), ({3})), max(({2}), ({3})));\n",
+                block += shaderFmt("    float {0}_Result = clamp(({1}), min(({2}), ({3})), max(({2}), ({3})));\n",
                                      sid, v, mn, mx);
             } else if (const auto* n = dynamic_cast<const ImageTextureNode*>(node)) {
                 const std::string uv = resolver.valueExpr(
@@ -5011,29 +5325,29 @@ namespace ShaderNode {
                         break;
                     }
                 }
-                block += std::format("    float4 {0}_Color = {1}.Sample(g_BaseColorSampler, {2});\n",
+                block += shaderFmt("    float4 {0}_Color = {1}.Sample(g_BaseColorSampler, {2});\n",
                                      sid, tex, uv);
-                block += std::format("    float {0}_Alpha = {0}_Color.a;\n", sid);
+                block += shaderFmt("    float {0}_Alpha = {0}_Color.a;\n", sid);
             } else if (dynamic_cast<const NoiseTextureNode*>(node)) {
                 const std::string vec = resolver.valueExpr(
                     node, "Vector", PinType::Vector2, "In.UV");
                 const std::string scale = resolver.valueExpr(
                     node, "Scale", PinType::Float, "5.0f");
-                block += std::format("    float2 {0}_p = ({1}) * max({2}, 0.001f);\n",
+                block += shaderFmt("    float2 {0}_p = ({1}) * max({2}, 0.001f);\n",
                                      sid, vec, scale);
-                block += std::format("    float {0}_Fac = artMatGraph_fbm4({0}_p);\n", sid);
-                block += std::format("    float4 {0}_Color = float4({0}_Fac, {0}_Fac, {0}_Fac, 1.0f);\n", sid);
+                block += shaderFmt("    float {0}_Fac = artMatGraph_fbm4({0}_p);\n", sid);
+                block += shaderFmt("    float4 {0}_Color = float4({0}_Fac, {0}_Fac, {0}_Fac, 1.0f);\n", sid);
             } else if (dynamic_cast<const VoronoiTextureNode*>(node)) {
                 const std::string vec = resolver.valueExpr(
                     node, "Vector", PinType::Vector2, "In.UV");
                 const std::string scale = resolver.valueExpr(
                     node, "Scale", PinType::Float, "5.0f");
-                block += std::format("    float2 {0}_p = ({1}) * max({2}, 0.001f);\n",
+                block += shaderFmt("    float2 {0}_p = ({1}) * max({2}, 0.001f);\n",
                                      sid, vec, scale);
-                block += std::format("    float {0}_Distance = 0.0f;\n", sid);
-                block += std::format("    float3 {0}_cell = float3(0.0f, 0.0f, 0.0f);\n", sid);
-                block += std::format("    artMatGraph_voronoi({0}_p, {0}_Distance, {0}_cell);\n", sid);
-                block += std::format("    float4 {0}_Color = float4({0}_cell, 1.0f);\n", sid);
+                block += shaderFmt("    float {0}_Distance = 0.0f;\n", sid);
+                block += shaderFmt("    float3 {0}_cell = float3(0.0f, 0.0f, 0.0f);\n", sid);
+                block += shaderFmt("    artMatGraph_voronoi({0}_p, {0}_Distance, {0}_cell);\n", sid);
+                block += shaderFmt("    float4 {0}_Color = float4({0}_cell, 1.0f);\n", sid);
             } else if (dynamic_cast<const CheckerTextureNode*>(node)) {
                 const std::string vec = resolver.valueExpr(
                     node, "Vector", PinType::Vector3, "float3(In.UV, 0.0f)");
@@ -5045,61 +5359,61 @@ namespace ShaderNode {
                     "float4(0.2f,0.2f,0.2f,1.0f)");
                 const std::string scale = resolver.valueExpr(
                     node, "Scale", PinType::Float, "5.0f");
-                block += std::format(
+                block += shaderFmt(
                     "    float3 {0}_p = (({1}) * ({2}) + 0.000001f) * 0.999999f;\n",
                     sid, vec, scale);
-                block += std::format(
+                block += shaderFmt(
                     "    float3 {0}_cell = abs(floor({0}_p));\n", sid);
-                block += std::format(
+                block += shaderFmt(
                     "    float3 {0}_parity = fmod({0}_cell, 2.0f);\n", sid);
-                block += std::format(
+                block += shaderFmt(
                     "    float {0}_Fac = fmod({0}_parity.x + {0}_parity.y + {0}_parity.z, 2.0f) == 1.0f ? 1.0f : 0.0f;\n",
                     sid);
-                block += std::format(
+                block += shaderFmt(
                     "    float4 {0}_Color = {0}_Fac == 1.0f ? ({1}) : ({2});\n",
                     sid, color1, color2);
             } else if (const auto* n = dynamic_cast<const GradientTextureNode*>(node)) {
                 const std::string vec = resolver.valueExpr(
                     node, "Vector", PinType::Vector3, "float3(In.UV, 0.0f)");
-                block += std::format("    float3 {0}_vector = ({1});\n", sid, vec);
+                block += shaderFmt("    float3 {0}_vector = ({1});\n", sid, vec);
                 switch (n->gradientType) {
                     case GradientTextureNode::Type::Linear:
-                        block += std::format("    float {0}_Fac = {0}_vector.x;\n", sid);
+                        block += shaderFmt("    float {0}_Fac = {0}_vector.x;\n", sid);
                         break;
                     case GradientTextureNode::Type::Quadratic:
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_Fac = {0}_vector.x * {0}_vector.x;\n", sid);
                         break;
                     case GradientTextureNode::Type::Easing:
-                        block += std::format("    float {0}_x = saturate({0}_vector.x);\n", sid);
-                        block += std::format(
+                        block += shaderFmt("    float {0}_x = saturate({0}_vector.x);\n", sid);
+                        block += shaderFmt(
                             "    float {0}_Fac = {0}_x * {0}_x * (3.0f - 2.0f * {0}_x);\n",
                             sid);
                         break;
                     case GradientTextureNode::Type::Diagonal:
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_Fac = saturate(({0}_vector.x + {0}_vector.y) * 0.5f);\n",
                             sid);
                         break;
                     case GradientTextureNode::Type::Radial:
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_Fac = atan2({0}_vector.y, {0}_vector.x) / 6.2831853071795864769f + 0.5f;\n",
                             sid);
                         break;
                     case GradientTextureNode::Type::QuadraticSphere:
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_radius = max(0.999999f - length({0}_vector), 0.0f);\n",
                             sid);
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_Fac = {0}_radius * {0}_radius;\n", sid);
                         break;
                     case GradientTextureNode::Type::Spherical:
-                        block += std::format(
+                        block += shaderFmt(
                             "    float {0}_Fac = max(0.999999f - length({0}_vector), 0.0f);\n",
                             sid);
                         break;
                 }
-                block += std::format(
+                block += shaderFmt(
                     "    float4 {0}_Color = float4({0}_Fac, {0}_Fac, {0}_Fac, 1.0f);\n",
                     sid);
             } else if (const auto* n = dynamic_cast<const MixRGBNode*>(node)) {
@@ -5111,44 +5425,44 @@ namespace ShaderNode {
                 const std::string c2 = resolver.valueExpr(
                     node, "Color2", PinType::Vector4,
                     "float4(1.0f,1.0f,1.0f,1.0f)");
-                block += std::format("    float {0}_f = {1};\n", sid,
-                                     n->clampFactor ? std::format("saturate({0})", f) : f);
-                block += std::format("    float3 {0}_a = ({1}).rgb;\n", sid, c1);
-                block += std::format("    float3 {0}_b = ({1}).rgb;\n", sid, c2);
+                block += shaderFmt("    float {0}_f = {1};\n", sid,
+                                     n->clampFactor ? shaderFmt("saturate({0})", f) : f);
+                block += shaderFmt("    float3 {0}_a = ({1}).rgb;\n", sid, c1);
+                block += shaderFmt("    float3 {0}_b = ({1}).rgb;\n", sid, c2);
                 std::string blendRGB;
                 switch (n->blend) {
                     case MixRGBNode::Blend::Add:
-                        blendRGB = std::format("({0}_a + {0}_b)", sid);
+                        blendRGB = shaderFmt("({0}_a + {0}_b)", sid);
                         break;
                     case MixRGBNode::Blend::Multiply:
-                        blendRGB = std::format("({0}_a * {0}_b)", sid);
+                        blendRGB = shaderFmt("({0}_a * {0}_b)", sid);
                         break;
                     case MixRGBNode::Blend::Screen:
-                        blendRGB = std::format("(1.0f - (1.0f - {0}_a) * (1.0f - {0}_b))", sid);
+                        blendRGB = shaderFmt("(1.0f - (1.0f - {0}_a) * (1.0f - {0}_b))", sid);
                         break;
                     case MixRGBNode::Blend::Overlay:
-                        blendRGB = std::format("(lerp(2.0f * {0}_a * {0}_b, 1.0f - 2.0f * (1.0f - {0}_a) * (1.0f - {0}_b), step(0.5f, {0}_a)))", sid);
+                        blendRGB = shaderFmt("(lerp(2.0f * {0}_a * {0}_b, 1.0f - 2.0f * (1.0f - {0}_a) * (1.0f - {0}_b), step(0.5f, {0}_a)))", sid);
                         break;
                     case MixRGBNode::Blend::Darken:
-                        blendRGB = std::format("(min({0}_a, {0}_b))", sid);
+                        blendRGB = shaderFmt("(min({0}_a, {0}_b))", sid);
                         break;
                     case MixRGBNode::Blend::Lighten:
-                        blendRGB = std::format("(max({0}_a, {0}_b))", sid);
+                        blendRGB = shaderFmt("(max({0}_a, {0}_b))", sid);
                         break;
                     case MixRGBNode::Blend::Difference:
-                        blendRGB = std::format("(abs({0}_a - {0}_b))", sid);
+                        blendRGB = shaderFmt("(abs({0}_a - {0}_b))", sid);
                         break;
                     case MixRGBNode::Blend::Mix:
                     default:
-                        blendRGB = std::format("{0}_b", sid);
+                        blendRGB = shaderFmt("{0}_b", sid);
                         break;
                 }
-                std::string mixed = std::format("lerp({0}_a, {1}, {0}_f)", sid, blendRGB);
+                std::string mixed = shaderFmt("lerp({0}_a, {1}, {0}_f)", sid, blendRGB);
                 if (n->clampResult) {
-                    mixed = std::format("saturate({0})", mixed);
+                    mixed = shaderFmt("saturate({0})", mixed);
                 }
-                block += std::format("    float3 {0}_rgb = {1};\n", sid, mixed);
-                block += std::format("    float4 {0}_Color = float4({0}_rgb, lerp(({1}).a, ({2}).a, {0}_f));\n",
+                block += shaderFmt("    float3 {0}_rgb = {1};\n", sid, mixed);
+                block += shaderFmt("    float4 {0}_Color = float4({0}_rgb, lerp(({1}).a, ({2}).a, {0}_f));\n",
                                      sid, c1, c2);
             } else if (const auto* n = dynamic_cast<const ColorRampNode*>(node)) {
                 const std::string f = resolver.valueExpr(
@@ -5175,17 +5489,17 @@ namespace ShaderNode {
                         return l.p < r.p;
                     });
                 if (ramp.empty()) {
-                    block += std::format("    float4 {0}_Color = float4(0.0f,0.0f,0.0f,1.0f);\n", sid);
-                    block += std::format("    float {0}_Alpha = 1.0f;\n", sid);
+                    block += shaderFmt("    float4 {0}_Color = float4(0.0f,0.0f,0.0f,1.0f);\n", sid);
+                    block += shaderFmt("    float {0}_Alpha = 1.0f;\n", sid);
                 } else if (ramp.size() == 1) {
-                    block += std::format("    float4 {0}_Color = {1};\n", sid,
+                    block += shaderFmt("    float4 {0}_Color = {1};\n", sid,
                                          matFloat4Lit(ramp[0].r, ramp[0].g, ramp[0].b, ramp[0].a));
-                    block += std::format("    float {0}_Alpha = {1};\n", sid,
+                    block += shaderFmt("    float {0}_Alpha = {1};\n", sid,
                                          matFloatLit(ramp[0].a));
                 } else {
-                    block += std::format("    float {0}_t = saturate({1});\n", sid, f);
+                    block += shaderFmt("    float {0}_t = saturate({1});\n", sid, f);
                     const auto& first = ramp.front();
-                    block += std::format("    float4 {0}_ramp = {1};\n", sid,
+                    block += shaderFmt("    float4 {0}_ramp = {1};\n", sid,
                                          matFloat4Lit(first.r, first.g, first.b, first.a));
                     for (size_t si = 1; si < ramp.size(); ++si) {
                         const auto& p0 = ramp[si - 1];
@@ -5193,25 +5507,25 @@ namespace ShaderNode {
                         const float span = p1.p - p0.p;
                         std::string t;
                         if (n->interp == ColorRampNode::Interp::Constant) {
-                            t = std::format("step({0}, {1}_t)", matFloatLit(p1.p), sid);
+                            t = shaderFmt("step({0}, {1}_t)", matFloatLit(p1.p), sid);
                         } else if (span <= 0.0f) {
                             // A coincident stop is a discontinuity, not a
                             // narrow ramp. At the exact position step selects
                             // this stop; stable ordering lets later authored
                             // stops at that position win in sequence.
-                            t = std::format("step({0}, {1}_t)", matFloatLit(p1.p), sid);
+                            t = shaderFmt("step({0}, {1}_t)", matFloatLit(p1.p), sid);
                         } else {
-                            t = std::format("saturate(({0}_t - {1}) / {2})",
+                            t = shaderFmt("saturate(({0}_t - {1}) / {2})",
                                             sid, matFloatLit(p0.p), matFloatLit(span));
                             if (n->interp == ColorRampNode::Interp::Ease) {
-                                t = std::format("({0} * {0} * (3.0f - 2.0f * {0}))", t);
+                                t = shaderFmt("({0} * {0} * (3.0f - 2.0f * {0}))", t);
                             }
                         }
-                        block += std::format("    {0}_ramp = lerp({0}_ramp, {1}, {2});\n",
+                        block += shaderFmt("    {0}_ramp = lerp({0}_ramp, {1}, {2});\n",
                                              sid, matFloat4Lit(p1.r, p1.g, p1.b, p1.a), t);
                     }
-                    block += std::format("    float4 {0}_Color = {0}_ramp;\n", sid);
-                    block += std::format("    float {0}_Alpha = {0}_ramp.a;\n", sid);
+                    block += shaderFmt("    float4 {0}_Color = {0}_ramp;\n", sid);
+                    block += shaderFmt("    float {0}_Alpha = {0}_ramp.a;\n", sid);
                 }
             } else if (typedNode && typedNode->operation == "Math") {
                 if (!typedOperationV1Matches(
@@ -5250,88 +5564,88 @@ namespace ShaderNode {
                 };
                 switch (operation) {
                     case MathNode::Op::Add:
-                        expr = std::format("({0} + {1})", a, twoOp("float4(0.0f,0.0f,0.0f,0.0f)"));
+                        expr = shaderFmt("({0} + {1})", a, twoOp("float4(0.0f,0.0f,0.0f,0.0f)"));
                         break;
                     case MathNode::Op::Subtract:
-                        expr = std::format("({0} - {1})", a, twoOp("float4(0.0f,0.0f,0.0f,0.0f)"));
+                        expr = shaderFmt("({0} - {1})", a, twoOp("float4(0.0f,0.0f,0.0f,0.0f)"));
                         break;
                     case MathNode::Op::Multiply:
-                        expr = std::format("({0} * {1})", a, twoOp("float4(1.0f,1.0f,1.0f,1.0f)"));
+                        expr = shaderFmt("({0} * {1})", a, twoOp("float4(1.0f,1.0f,1.0f,1.0f)"));
                         break;
                     case MathNode::Op::Divide:
-                        expr = std::format("({0} / max({1}, float4(1e-5f,1e-5f,1e-5f,1e-5f)))", a,
+                        expr = shaderFmt("({0} / max({1}, float4(1e-5f,1e-5f,1e-5f,1e-5f)))", a,
                                            twoOp("float4(1.0f,1.0f,1.0f,1.0f)"));
                         break;
                     case MathNode::Op::Mix: {
                         const std::string f = valueExpr(
                             node, "Fac", PinType::Float, "0.5f");
-                        expr = std::format("(lerp({0}, {1}, saturate({2})))", a,
+                        expr = shaderFmt("(lerp({0}, {1}, saturate({2})))", a,
                                            twoOp("float4(0.0f,0.0f,0.0f,0.0f)"), f);
                         break;
                     }
                     case MathNode::Op::Sine:
-                        expr = std::format("(sin({0}))", a);
+                        expr = shaderFmt("(sin({0}))", a);
                         break;
                     case MathNode::Op::Cosine:
-                        expr = std::format("(cos({0}))", a);
+                        expr = shaderFmt("(cos({0}))", a);
                         break;
                     case MathNode::Op::Power:
                         // pow() is undefined for negative bases; clamp like
                         // the fixed path does for roughness-style inputs.
-                        expr = std::format("(pow(max(({0}), float4(0.0f,0.0f,0.0f,0.0f)), ({1})))",
+                        expr = shaderFmt("(pow(max(({0}), float4(0.0f,0.0f,0.0f,0.0f)), ({1})))",
                                            a, twoOp("float4(1.0f,1.0f,1.0f,1.0f)"));
                         break;
                     case MathNode::Op::Minimum:
-                        expr = std::format("(min({0}, {1}))", a,
+                        expr = shaderFmt("(min({0}, {1}))", a,
                                            twoOp("float4(0.0f,0.0f,0.0f,0.0f)"));
                         break;
                     case MathNode::Op::Maximum:
-                        expr = std::format("(max({0}, {1}))", a,
+                        expr = shaderFmt("(max({0}, {1}))", a,
                                            twoOp("float4(0.0f,0.0f,0.0f,0.0f)"));
                         break;
                     case MathNode::Op::LessThan: {
                         // HLSL ternary needs scalar conditions: stage temps.
                         const std::string b = twoOp("float4(0.0f,0.0f,0.0f,0.0f)");
-                        block += std::format("    float4 {0}_la = {1};\n", sid, a);
-                        block += std::format("    float4 {0}_lb = {1};\n", sid, b);
-                        expr = std::format("float4({0}_la.x < {0}_lb.x ? 1.0f : 0.0f, {0}_la.y < {0}_lb.y ? 1.0f : 0.0f, {0}_la.z < {0}_lb.z ? 1.0f : 0.0f, {0}_la.w < {0}_lb.w ? 1.0f : 0.0f)", sid);
+                        block += shaderFmt("    float4 {0}_la = {1};\n", sid, a);
+                        block += shaderFmt("    float4 {0}_lb = {1};\n", sid, b);
+                        expr = shaderFmt("float4({0}_la.x < {0}_lb.x ? 1.0f : 0.0f, {0}_la.y < {0}_lb.y ? 1.0f : 0.0f, {0}_la.z < {0}_lb.z ? 1.0f : 0.0f, {0}_la.w < {0}_lb.w ? 1.0f : 0.0f)", sid);
                         break;
                     }
                     case MathNode::Op::GreaterThan: {
                         const std::string b = twoOp("float4(0.0f,0.0f,0.0f,0.0f)");
-                        block += std::format("    float4 {0}_la = {1};\n", sid, a);
-                        block += std::format("    float4 {0}_lb = {1};\n", sid, b);
-                        expr = std::format("float4({0}_la.x > {0}_lb.x ? 1.0f : 0.0f, {0}_la.y > {0}_lb.y ? 1.0f : 0.0f, {0}_la.z > {0}_lb.z ? 1.0f : 0.0f, {0}_la.w > {0}_lb.w ? 1.0f : 0.0f)", sid);
+                        block += shaderFmt("    float4 {0}_la = {1};\n", sid, a);
+                        block += shaderFmt("    float4 {0}_lb = {1};\n", sid, b);
+                        expr = shaderFmt("float4({0}_la.x > {0}_lb.x ? 1.0f : 0.0f, {0}_la.y > {0}_lb.y ? 1.0f : 0.0f, {0}_la.z > {0}_lb.z ? 1.0f : 0.0f, {0}_la.w > {0}_lb.w ? 1.0f : 0.0f)", sid);
                         break;
                     }
                     case MathNode::Op::Modulo: {
                         // Blender floored modulo (not fmod): a - b*floor(a/b).
                         const std::string b = twoOp("float4(1.0f,1.0f,1.0f,1.0f)");
-                        block += std::format("    float4 {0}_la = {1};\n", sid, a);
-                        block += std::format("    float4 {0}_lb = max(({1}), float4(1e-5f,1e-5f,1e-5f,1e-5f));\n", sid, b);
-                        expr = std::format("({0}_la - {0}_lb * floor({0}_la / {0}_lb))", sid);
+                        block += shaderFmt("    float4 {0}_la = {1};\n", sid, a);
+                        block += shaderFmt("    float4 {0}_lb = max(({1}), float4(1e-5f,1e-5f,1e-5f,1e-5f));\n", sid, b);
+                        expr = shaderFmt("({0}_la - {0}_lb * floor({0}_la / {0}_lb))", sid);
                         break;
                     }
                     case MathNode::Op::Absolute:
-                        expr = std::format("(abs({0}))", a);
+                        expr = shaderFmt("(abs({0}))", a);
                         break;
                     case MathNode::Op::Floor:
-                        expr = std::format("(floor({0}))", a);
+                        expr = shaderFmt("(floor({0}))", a);
                         break;
                     case MathNode::Op::Ceil:
-                        expr = std::format("(ceil({0}))", a);
+                        expr = shaderFmt("(ceil({0}))", a);
                         break;
                     case MathNode::Op::Fract:
-                        expr = std::format("(frac({0}))", a);
+                        expr = shaderFmt("(frac({0}))", a);
                         break;
                 }
                 if (typedInputInvalid) {
                     return fail("typed Math input is invalid");
                 }
                 if (clampResult) {
-                    expr = std::format("saturate({0})", expr);
+                    expr = shaderFmt("saturate({0})", expr);
                 }
-                block += std::format("    float4 {0}_Value = {1};\n", sid, expr);
+                block += shaderFmt("    float4 {0}_Value = {1};\n", sid, expr);
             } else if (const auto* n = dynamic_cast<const PrincipledBSDFNode*>(node)) {
                 const std::string base = resolver.valueExpr(
                     node, "BaseColor", PinType::Vector4,
@@ -5409,37 +5723,37 @@ namespace ShaderNode {
                     node, "Normal", PinType::Vector3, "normalSample");
                 const std::string occ = resolver.valueExpr(
                     node, "Occlusion", PinType::Float, "occlusionSample");
-                block += std::format("    float4 {0}_baseColor = {1};\n", sid, base);
-                block += std::format("    float {0}_metallic = saturate({1});\n", sid, metal);
-                block += std::format("    float {0}_roughness = saturate({1});\n", sid, rough);
-                block += std::format("    float {0}_specular = saturate({1});\n", sid, specular);
-                block += std::format("    float {0}_ior = clamp({1}, 1.0f, 3.0f);\n", sid, ior);
-                block += std::format("    float {0}_transmission = saturate({1});\n", sid, transmission);
-                block += std::format("    float {0}_thinWall = saturate({1});\n", sid, thinWall);
-                block += std::format("    float {0}_coat = saturate({1});\n", sid, coat);
-                block += std::format("    float {0}_coatRoughness = saturate({1});\n", sid, coatRoughness);
-                block += std::format("    float {0}_coatIor = clamp({1}, 1.0f, 2.0f);\n", sid, coatIor);
-                block += std::format("    float4 {0}_coatTint = {1};\n", sid, coatTint);
-                block += std::format("    float {0}_coatNormalStrength = saturate({1});\n", sid, coatNormalStrength);
-                block += std::format("    float {0}_sheen = saturate({1});\n", sid, sheen);
-                block += std::format("    float {0}_sheenRoughness = saturate({1});\n", sid, sheenRoughness);
-                block += std::format("    float4 {0}_sheenTint = {1};\n", sid, sheenTint);
-                block += std::format("    float {0}_subsurface = saturate({1});\n", sid, subsurface);
-                block += std::format("    float4 {0}_subsurfaceColor = {1};\n", sid, subsurfaceColor);
-                block += std::format("    float3 {0}_subsurfaceRadius = max({1}, float3(0.0f,0.0f,0.0f));\n", sid, subsurfaceRadius);
-                block += std::format("    float {0}_subsurfaceRoughness = saturate({1});\n", sid, subsurfaceRoughness);
-                block += std::format("    float {0}_subsurfaceIor = clamp({1}, 1.0f, 2.0f);\n", sid, subsurfaceIor);
-                block += std::format("    float {0}_subsurfaceAnisotropy = clamp({1}, -0.9f, 0.9f);\n", sid, subsurfaceAnisotropy);
-                block += std::format("    float4 {0}_specularTint = {1};\n", sid, specularTint);
-                block += std::format("    float {0}_thinFilmThickness = clamp({1}, 0.0f, 1000.0f);\n", sid, thinFilmThickness);
-                block += std::format("    float {0}_thinFilmIor = clamp({1}, 1.0f, 2.5f);\n", sid, thinFilmIor);
-                block += std::format("    float {0}_anisotropy = clamp({1}, -1.0f, 1.0f);\n", sid, anisotropy);
-                block += std::format("    float {0}_anisotropyRotation = {1};\n", sid, anisotropyRotation);
-                block += std::format("    float3 {0}_emission = ({1}).rgb * max({2}, 0.0f);\n",
+                block += shaderFmt("    float4 {0}_baseColor = {1};\n", sid, base);
+                block += shaderFmt("    float {0}_metallic = saturate({1});\n", sid, metal);
+                block += shaderFmt("    float {0}_roughness = saturate({1});\n", sid, rough);
+                block += shaderFmt("    float {0}_specular = saturate({1});\n", sid, specular);
+                block += shaderFmt("    float {0}_ior = clamp({1}, 1.0f, 3.0f);\n", sid, ior);
+                block += shaderFmt("    float {0}_transmission = saturate({1});\n", sid, transmission);
+                block += shaderFmt("    float {0}_thinWall = saturate({1});\n", sid, thinWall);
+                block += shaderFmt("    float {0}_coat = saturate({1});\n", sid, coat);
+                block += shaderFmt("    float {0}_coatRoughness = saturate({1});\n", sid, coatRoughness);
+                block += shaderFmt("    float {0}_coatIor = clamp({1}, 1.0f, 2.0f);\n", sid, coatIor);
+                block += shaderFmt("    float4 {0}_coatTint = {1};\n", sid, coatTint);
+                block += shaderFmt("    float {0}_coatNormalStrength = saturate({1});\n", sid, coatNormalStrength);
+                block += shaderFmt("    float {0}_sheen = saturate({1});\n", sid, sheen);
+                block += shaderFmt("    float {0}_sheenRoughness = saturate({1});\n", sid, sheenRoughness);
+                block += shaderFmt("    float4 {0}_sheenTint = {1};\n", sid, sheenTint);
+                block += shaderFmt("    float {0}_subsurface = saturate({1});\n", sid, subsurface);
+                block += shaderFmt("    float4 {0}_subsurfaceColor = {1};\n", sid, subsurfaceColor);
+                block += shaderFmt("    float3 {0}_subsurfaceRadius = max({1}, float3(0.0f,0.0f,0.0f));\n", sid, subsurfaceRadius);
+                block += shaderFmt("    float {0}_subsurfaceRoughness = saturate({1});\n", sid, subsurfaceRoughness);
+                block += shaderFmt("    float {0}_subsurfaceIor = clamp({1}, 1.0f, 2.0f);\n", sid, subsurfaceIor);
+                block += shaderFmt("    float {0}_subsurfaceAnisotropy = clamp({1}, -0.9f, 0.9f);\n", sid, subsurfaceAnisotropy);
+                block += shaderFmt("    float4 {0}_specularTint = {1};\n", sid, specularTint);
+                block += shaderFmt("    float {0}_thinFilmThickness = clamp({1}, 0.0f, 1000.0f);\n", sid, thinFilmThickness);
+                block += shaderFmt("    float {0}_thinFilmIor = clamp({1}, 1.0f, 2.5f);\n", sid, thinFilmIor);
+                block += shaderFmt("    float {0}_anisotropy = clamp({1}, -1.0f, 1.0f);\n", sid, anisotropy);
+                block += shaderFmt("    float {0}_anisotropyRotation = {1};\n", sid, anisotropyRotation);
+                block += shaderFmt("    float3 {0}_emission = ({1}).rgb * max({2}, 0.0f);\n",
                                      sid, emis, emisStrength);
-                block += std::format("    float {0}_alpha = saturate({1});\n", sid, alpha);
-                block += std::format("    float3 {0}_normal = {1};\n", sid, normal);
-                block += std::format("    float {0}_occlusion = saturate({1});\n", sid, occ);
+                block += shaderFmt("    float {0}_alpha = saturate({1});\n", sid, alpha);
+                block += shaderFmt("    float3 {0}_normal = {1};\n", sid, normal);
+                block += shaderFmt("    float {0}_occlusion = saturate({1});\n", sid, occ);
             } else if (dynamic_cast<const DiffuseBSDFNode*>(node)) {
                 const std::string color = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
@@ -5448,10 +5762,10 @@ namespace ShaderNode {
                     node, "Roughness", PinType::Float, "0.0f");
                 const std::string normal = resolver.valueExpr(
                     node, "Normal", PinType::Vector3, "normalSample");
-                block += std::format("    float4 {0}_Color = {1};\n", sid, color);
-                block += std::format("    float {0}_Roughness = saturate({1});\n",
+                block += shaderFmt("    float4 {0}_Color = {1};\n", sid, color);
+                block += shaderFmt("    float {0}_Roughness = saturate({1});\n",
                                      sid, roughness);
-                block += std::format("    float3 {0}_Normal = {1};\n", sid, normal);
+                block += shaderFmt("    float3 {0}_Normal = {1};\n", sid, normal);
             } else if (dynamic_cast<const GlossyBSDFNode*>(node)) {
                 const std::string color = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
@@ -5464,14 +5778,14 @@ namespace ShaderNode {
                     node, "Rotation", PinType::Float, "0.0f");
                 const std::string normal = resolver.valueExpr(
                     node, "Normal", PinType::Vector3, "normalSample");
-                block += std::format("    float4 {0}_Color = {1};\n", sid, color);
-                block += std::format("    float {0}_Roughness = saturate({1});\n",
+                block += shaderFmt("    float4 {0}_Color = {1};\n", sid, color);
+                block += shaderFmt("    float {0}_Roughness = saturate({1});\n",
                                      sid, roughness);
-                block += std::format("    float {0}_Anisotropy = clamp({1}, -1.0f, 1.0f);\n",
+                block += shaderFmt("    float {0}_Anisotropy = clamp({1}, -1.0f, 1.0f);\n",
                                      sid, anisotropy);
-                block += std::format("    float {0}_Rotation = frac({1}) * 6.28318530718f;\n",
+                block += shaderFmt("    float {0}_Rotation = frac({1}) * 6.28318530718f;\n",
                                      sid, rotation);
-                block += std::format("    float3 {0}_Normal = {1};\n", sid, normal);
+                block += shaderFmt("    float3 {0}_Normal = {1};\n", sid, normal);
             } else if (dynamic_cast<const GlassBSDFNode*>(node)) {
                 const std::string color = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
@@ -5482,32 +5796,32 @@ namespace ShaderNode {
                     node, "IOR", PinType::Float, "1.5f");
                 const std::string normal = resolver.valueExpr(
                     node, "Normal", PinType::Vector3, "normalSample");
-                block += std::format("    float4 {0}_Color = {1};\n", sid, color);
-                block += std::format("    float {0}_Roughness = saturate({1});\n",
+                block += shaderFmt("    float4 {0}_Color = {1};\n", sid, color);
+                block += shaderFmt("    float {0}_Roughness = saturate({1});\n",
                                      sid, roughness);
-                block += std::format("    float {0}_IOR = clamp({1}, 1.0f, 3.0f);\n",
+                block += shaderFmt("    float {0}_IOR = clamp({1}, 1.0f, 3.0f);\n",
                                      sid, ior);
-                block += std::format("    float3 {0}_Normal = {1};\n", sid, normal);
+                block += shaderFmt("    float3 {0}_Normal = {1};\n", sid, normal);
             } else if (dynamic_cast<const EmissionNode*>(node)) {
                 const std::string color = resolver.valueExpr(
                     node, "Color", PinType::Vector4,
                     "float4(1.0f,1.0f,1.0f,1.0f)");
                 const std::string strength = resolver.valueExpr(
                     node, "Strength", PinType::Float, "1.0f");
-                const std::string emission = std::format(
+                const std::string emission = shaderFmt(
                     "(({0}).rgb * max(({1}), 0.0f))", color, strength);
-                block += std::format("    float4 {0}_baseColor = float4(0.0f,0.0f,0.0f,1.0f);\n", sid);
-                block += std::format("    float {0}_metallic = 0.0f;\n", sid);
-                block += std::format("    float {0}_roughness = 1.0f;\n", sid);
-                block += std::format("    float3 {0}_emission = {1};\n", sid, emission);
-                block += std::format("    float {0}_alpha = 1.0f;\n", sid);
-                block += std::format("    float3 {0}_normal = normalSample;\n", sid);
-                block += std::format("    float {0}_occlusion = 1.0f;\n", sid);
-                block += std::format("    float3 {0}_closureEmission = {1};\n", sid, emission);
+                block += shaderFmt("    float4 {0}_baseColor = float4(0.0f,0.0f,0.0f,1.0f);\n", sid);
+                block += shaderFmt("    float {0}_metallic = 0.0f;\n", sid);
+                block += shaderFmt("    float {0}_roughness = 1.0f;\n", sid);
+                block += shaderFmt("    float3 {0}_emission = {1};\n", sid, emission);
+                block += shaderFmt("    float {0}_alpha = 1.0f;\n", sid);
+                block += shaderFmt("    float3 {0}_normal = normalSample;\n", sid);
+                block += shaderFmt("    float {0}_occlusion = 1.0f;\n", sid);
+                block += shaderFmt("    float3 {0}_closureEmission = {1};\n", sid, emission);
             } else if (dynamic_cast<const MixShaderNode*>(node)) {
                 const std::string f = resolver.valueExpr(
                     node, "Fac", PinType::Float, "0.5f");
-                block += std::format("    float {0}_fac = saturate({1});\n", sid, f);
+                block += shaderFmt("    float {0}_fac = saturate({1});\n", sid, f);
             } else if (dynamic_cast<const HoldoutNode*>(node)) {
                 // The zero-alpha closure is selected by the Material Output
                 // evaluator below; this node has no value-expression inputs.
@@ -5519,10 +5833,10 @@ namespace ShaderNode {
                         surfaceProgram.output.surfaceNodeIndex];
                 if (rootSurfaceNode.kind ==
                     MaterialGraphSurfaceNodeKind::DefaultPrincipled) {
-                    block += std::format("    {0} = 1.0f;\n",
+                    block += shaderFmt("    {0} = 1.0f;\n",
                                          defaultWeightVariable);
                 } else {
-                    block += std::format("    {0} += 1.0f;\n",
+                    block += shaderFmt("    {0} += 1.0f;\n",
                         "artGraphWeight_" +
                             sanitizeShaderId(rootSurfaceNode.nodeId));
                 }
@@ -5539,11 +5853,11 @@ namespace ShaderNode {
                             : "artGraphWeight_" +
                                   sanitizeShaderId(branchNode.nodeId);
                     if (branchB) {
-                        block += std::format(
+                        block += shaderFmt(
                             "    {0} += {1} * {2}_fac;\n",
                             targetWeight, parentWeight, mixId);
                     } else {
-                        block += std::format(
+                        block += shaderFmt(
                             "    {0} += {1} * (1.0f - {2}_fac);\n",
                             targetWeight, parentWeight, mixId);
                     }
@@ -5631,7 +5945,7 @@ namespace ShaderNode {
                                 NormalMapNode::Space::Tangent) {
                             const std::string normalMapId =
                                 sanitizeShaderId(normalSource.first->id);
-                            block += std::format(
+                            block += shaderFmt(
                                 "        graphNormalSample = {0}_TangentEncoded;\n",
                                 normalMapId);
                             block +=
@@ -5640,13 +5954,13 @@ namespace ShaderNode {
                                 resolver.sourceFor(bsdf, "Normal UV");
                             if (normalUvSource.first &&
                                 normalUvSource.second) {
-                                block += std::format(
+                                block += shaderFmt(
                                     "        graphNormalMapUv = {0};\n",
                                     resolver.valueExpr(
                                         bsdf, "Normal UV", PinType::Vector2,
                                         "normalMapUv"));
                             } else {
-                                block += std::format(
+                                block += shaderFmt(
                                     "        graphNormalMapUv = {0}_normalUv;\n",
                                     normalMapId);
                             }
@@ -5664,7 +5978,7 @@ namespace ShaderNode {
                             const std::string worldNormal =
                                 sanitizeShaderId(normalSource.first->id) +
                                 "_" + normalSource.second->name;
-                            block += std::format(
+                            block += shaderFmt(
                                 "        graphWorldNormal = normalize({0});\n",
                                 worldNormal);
                             block +=
@@ -5673,7 +5987,7 @@ namespace ShaderNode {
                         }
                         block +=
                             "        graphNormalMapEnabled = 1.0f;\n";
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphNormalMapUv = {0};\n",
                             resolver.valueExpr(
                                 bsdf, "Normal UV", PinType::Vector2,
@@ -5682,68 +5996,68 @@ namespace ShaderNode {
                 for (std::size_t closureIndex = 0;
                      closureIndex < surfaceClosures.size(); ++closureIndex) {
                     const SurfaceClosure& closure = surfaceClosures[closureIndex];
-                    block += std::format(
+                    block += shaderFmt(
                         "    if (graphClosureIndex == {0}u) {{\n",
                         closureIndex);
                     if (const auto* principled =
                             dynamic_cast<const PrincipledBSDFNode*>(closure.node)) {
                         const std::string pbr = sanitizeShaderId(principled->id);
-                        block += std::format("        graphBaseColor = {0}_baseColor;\n", pbr);
-                        block += std::format("        graphMetallic = {0}_metallic;\n", pbr);
-                        block += std::format("        graphRoughness = {0}_roughness;\n", pbr);
-                        block += std::format("        graphEmission = {0}_emission;\n", pbr);
-                        block += std::format("        graphAlpha = {0}_alpha;\n", pbr);
-                        block += std::format("        graphNormalSample = {0}_normal;\n", pbr);
+                        block += shaderFmt("        graphBaseColor = {0}_baseColor;\n", pbr);
+                        block += shaderFmt("        graphMetallic = {0}_metallic;\n", pbr);
+                        block += shaderFmt("        graphRoughness = {0}_roughness;\n", pbr);
+                        block += shaderFmt("        graphEmission = {0}_emission;\n", pbr);
+                        block += shaderFmt("        graphAlpha = {0}_alpha;\n", pbr);
+                        block += shaderFmt("        graphNormalSample = {0}_normal;\n", pbr);
                         appendGraphNormalBinding(principled);
-                        block += std::format("        graphOcclusion = {0}_occlusion;\n", pbr);
-                        block += std::format(
+                        block += shaderFmt("        graphOcclusion = {0}_occlusion;\n", pbr);
+                        block += shaderFmt(
                             "        graphPrincipledFactors = float4({0}_specular, {0}_ior, {0}_transmission, {0}_sheen);\n",
                             pbr);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphTransmissionMode.x = {0}_thinWall;\n",
                             pbr);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphClearcoatFactors = float4({0}_coat, {0}_coatRoughness, {0}_coatIor, ClearcoatFactors.w);\n",
                             pbr);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphClearcoatTintFactors = float4({0}_coatTint.rgb, {0}_coatNormalStrength);\n",
                             pbr);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphSheenFactors = float4({0}_sheenRoughness, {0}_sheenTint.rgb);\n",
                             pbr);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphSubsurfaceFactors = float4({0}_subsurface, {0}_subsurfaceColor.rgb);\n",
                             pbr);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphSubsurfaceRadius = float4({0}_subsurfaceRadius, {0}_subsurfaceIor);\n",
                             pbr);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphSubsurfaceScatteringFactors.y = {0}_subsurfaceRoughness;\n",
                             pbr);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphSubsurfaceScatteringFactors.x = {0}_subsurfaceAnisotropy;\n",
                             pbr);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphSpecularTintFactors.rgb = {0}_specularTint.rgb;\n",
                             pbr);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphThinFilmFactors.xy = float2({0}_thinFilmThickness, {0}_thinFilmIor);\n",
                             pbr);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphAnisotropyFactors.xy = float2({0}_anisotropy, {0}_anisotropyRotation);\n",
                             pbr);
                         block += "        graphPbrWeight = 1.0f;\n";
                     } else if (const auto* diffuse =
                                    dynamic_cast<const DiffuseBSDFNode*>(closure.node)) {
                         const std::string diffuseId = sanitizeShaderId(diffuse->id);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphBaseColor = float4({0}_Color.rgb, 1.0f);\n",
                             diffuseId);
                         block += "        graphMetallic = 0.0f;\n";
                         block += "        graphRoughness = 0.04f;\n";
                         block += "        graphEmission = float3(0.0f,0.0f,0.0f);\n";
                         block += "        graphAlpha = 1.0f;\n";
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphNormalSample = {0}_Normal;\n", diffuseId);
                         appendGraphNormalBinding(diffuse);
                         block += "        graphOcclusion = 1.0f;\n";
@@ -5754,7 +6068,7 @@ namespace ShaderNode {
                         block += "        graphSheenFactors = float4(0.0f,0.0f,0.0f,0.0f);\n";
                         block += "        graphSubsurfaceFactors = float4(0.0f,1.0f,1.0f,1.0f);\n";
                         block += "        graphSubsurfaceRadius = float4(1.0f,1.0f,1.0f,1.0f);\n";
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphSubsurfaceScatteringFactors = float4(0.0f,{0}_Roughness,0.0f,0.0f);\n",
                             diffuseId);
                         block += "        graphSpecularTintFactors = float4(1.0f,1.0f,1.0f,0.0f);\n";
@@ -5765,15 +6079,15 @@ namespace ShaderNode {
                     } else if (const auto* glossy =
                                    dynamic_cast<const GlossyBSDFNode*>(closure.node)) {
                         const std::string glossyId = sanitizeShaderId(glossy->id);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphBaseColor = float4({0}_Color.rgb, 1.0f);\n",
                             glossyId);
                         block += "        graphMetallic = 1.0f;\n";
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphRoughness = {0}_Roughness;\n", glossyId);
                         block += "        graphEmission = float3(0.0f,0.0f,0.0f);\n";
                         block += "        graphAlpha = 1.0f;\n";
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphNormalSample = {0}_Normal;\n", glossyId);
                         appendGraphNormalBinding(glossy);
                         block += "        graphOcclusion = 1.0f;\n";
@@ -5787,7 +6101,7 @@ namespace ShaderNode {
                         block += "        graphSubsurfaceScatteringFactors = float4(0.0f,0.0f,0.0f,0.0f);\n";
                         block += "        graphSpecularTintFactors = float4(1.0f,1.0f,1.0f,0.0f);\n";
                         block += "        graphThinFilmFactors = float4(0.0f,1.0f,0.0f,0.0f);\n";
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphAnisotropyFactors = float4({0}_Anisotropy,{0}_Rotation,0.0f,0.0f);\n",
                             glossyId);
                         block += "        graphDiffuseOnly = false;\n";
@@ -5796,19 +6110,19 @@ namespace ShaderNode {
                     } else if (const auto* glass =
                                    dynamic_cast<const GlassBSDFNode*>(closure.node)) {
                         const std::string glassId = sanitizeShaderId(glass->id);
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphBaseColor = float4({0}_Color.rgb, 1.0f);\n",
                             glassId);
                         block += "        graphMetallic = 0.0f;\n";
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphRoughness = {0}_Roughness;\n", glassId);
                         block += "        graphEmission = float3(0.0f,0.0f,0.0f);\n";
                         block += "        graphAlpha = 1.0f;\n";
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphNormalSample = {0}_Normal;\n", glassId);
                         appendGraphNormalBinding(glass);
                         block += "        graphOcclusion = 1.0f;\n";
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphPrincipledFactors = float4(0.5f,{0}_IOR,1.0f,0.0f);\n",
                             glassId);
                         block += "        graphTransmissionMode = float4(0.0f,0.0f,0.0f,0.0f);\n";
@@ -5858,7 +6172,7 @@ namespace ShaderNode {
                         block += "        graphNormalSample = normalSample;\n";
                         block += "        graphOcclusion = 1.0f;\n";
                         block += "        graphPbrWeight = 0.0f;\n";
-                        block += std::format(
+                        block += shaderFmt(
                             "        graphClosureEmission = {0}_closureEmission;\n",
                             emissionId);
                     } else {
@@ -5871,7 +6185,7 @@ namespace ShaderNode {
                         block += "        graphOcclusion = occlusionSample;\n";
                         block += "        graphPbrWeight = 1.0f;\n";
                     }
-                    block += std::format("        closureWeight = {0};\n",
+                    block += shaderFmt("        closureWeight = {0};\n",
                                          closure.weightVariable);
                     block += "    }\n";
                 }
@@ -5887,7 +6201,7 @@ namespace ShaderNode {
                                               dispSrc.second->name;
                         const std::string disp = matConvert(v, dispFrom, PinType::Vector3,
                                                             "normalize(In.WorldNormal)");
-                        block += std::format("    graphWorldNormal = normalize({0});\n", disp);
+                        block += shaderFmt("    graphWorldNormal = normalize({0});\n", disp);
                         block += "    graphUseWorldNormal = 1.0f;\n";
                     }
                 }
@@ -5906,7 +6220,7 @@ namespace ShaderNode {
         }
         for (unsigned int index = 0;
              index < result.textureResourceCount; ++index) {
-            result.helperHlsl += std::format(
+            result.helperHlsl += shaderFmt(
                 "Texture2D g_MaterialGraphTexture{0} : register(t{1});\n",
                 index, MaterialGraphTextureRegisterBase + index);
         }
@@ -5921,7 +6235,7 @@ namespace ShaderNode {
             h ^= c;
             h *= 1099511628211ULL;
         }
-        result.hashHex = std::format("{:016x}", h);
+        result.hashHex = shaderFmt("{:016x}", h);
         return result;
     }
 
@@ -7085,7 +7399,7 @@ namespace ShaderNode {
             typedProgramHash *= 1099511628211ULL;
         }
         result.typedProgramHashHex =
-            std::format("{:016x}", typedProgramHash);
+            shaderFmt("{:016x}", typedProgramHash);
         result.ok = true;
         return result;
     }

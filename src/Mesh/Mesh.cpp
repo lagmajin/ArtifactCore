@@ -46,7 +46,6 @@ class tst_QList;
 #include <list>
 #include <tuple>
 #include <numeric>
-#include <regex>
 #include <random>
 #include <meshoptimizer.h>
 module Mesh;

@@ -33,7 +33,6 @@ module;
 #include <list>
 #include <tuple>
 #include <numeric>
-#include <regex>
 #include <random>
    
 // Qt headers must stay in the global fragment for module ABI stability.

@@ -37,7 +37,6 @@ class tst_QList;
 #include <list>
 #include <tuple>
 #include <numeric>
-#include <regex>
 #include <random>
 module Codec.Encoder.Setting;
 

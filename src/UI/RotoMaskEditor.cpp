@@ -45,7 +45,6 @@ module;
 #include <list>
 #include <tuple>
 #include <numeric>
-#include <regex>
 #include <random>
 module Core.UI.RotoMaskEditor;
 

@@ -32,7 +32,6 @@ module;
 #include <list>
 #include <tuple>
 #include <numeric>
-#include <regex>
 #include <random>
 module GenerateTestImage;
 import Core.Parallel;

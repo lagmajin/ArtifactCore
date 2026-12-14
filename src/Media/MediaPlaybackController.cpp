@@ -49,7 +49,6 @@ module;
 #include <list>
 #include <tuple>
 #include <numeric>
-#include <regex>
 #include <random>
 extern "C" {
 #include <libavutil/error.h>

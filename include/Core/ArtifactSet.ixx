@@ -1,7 +1,6 @@
 module;
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <type_traits>
 #include <utility>
 
@@ -14,10 +13,11 @@ import Core.ArtifactUtility;
 export namespace ArtifactCore {
 
 // Self-contained hash set (chained buckets + insertion-ordered iteration).
-// Default hash/equality come from <functional>; supply custom functors for
+// Default hash/equality are ArtifactHash/ArtifactEqual from
+// Core.ArtifactUtility (no <functional>); supply custom functors for
 // user-defined keys.
-template <typename T, typename Hasher = std::hash<T>,
-          typename KeyEqual = std::equal_to<T>>
+template <typename T, typename Hasher = ArtifactHash<T>,
+          typename KeyEqual = ArtifactEqual<T>>
 class HashSet {
 public:
     HashSet() = default;
@@ -270,8 +270,8 @@ private:
 };
 
 // std::unordered_set replacement.
-template <typename T, typename Hasher = std::hash<T>,
-          typename KeyEqual = std::equal_to<T>>
+template <typename T, typename Hasher = ArtifactHash<T>,
+          typename KeyEqual = ArtifactEqual<T>>
 using ArtifactSet = HashSet<T, Hasher, KeyEqual>;
 
 } // namespace ArtifactCore

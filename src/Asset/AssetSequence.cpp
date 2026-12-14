@@ -5,7 +5,6 @@ module;
 #include <exception>
 #include <filesystem>
 #include <map>
-#include <regex>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -23,29 +22,43 @@ namespace {
 Optional<FrameToken> parseFrameToken(const String& filename)
 {
     // Pattern: (anything)(one-or-more-digits)(\.[a-zA-Z0-9]+)$
-    static const std::regex kPattern(
-        R"(^(.*?)(\d+)(\.[a-zA-Z0-9]+)$)",
-        std::regex::ECMAScript | std::regex::optimize);
+    // Hand-scanned equivalent of the former
+    //   ^(.*?)(\d+)(\.[a-zA-Z0-9]+)$
+    // regex: the suffix dot must be the last dot (the extension cannot
+    // contain a dot), the digit run must end exactly at that dot, and
+    // everything before the digit run is the prefix.
+    const char* const text = filename.data();
+    const std::size_t length = filename.length();
 
-    std::smatch m;
-    const std::string filenameStd = toStdString(filename);
-    if (!std::regex_match(filenameStd, m, kPattern)) {
-        return {};
+    std::size_t dot = length;
+    while (dot > 0 && text[dot - 1] != '.') --dot;
+    if (dot == 0) return {};            // no dot at all
+    --dot;                              // index of the last '.'
+    if (dot + 1 >= length) return {};   // empty extension
+    for (std::size_t i = dot + 1; i < length; ++i) {
+        const char c = text[i];
+        const bool alnum = (c >= '0' && c <= '9') ||
+                           (c >= 'a' && c <= 'z') ||
+                           (c >= 'A' && c <= 'Z');
+        if (!alnum) return {};
     }
+
+    std::size_t digitsBegin = dot;
+    while (digitsBegin > 0 && text[digitsBegin - 1] >= '0' &&
+           text[digitsBegin - 1] <= '9') {
+        --digitsBegin;
+    }
+    const std::size_t digitCount = dot - digitsBegin;
+    if (digitCount == 0 || digitCount > 18) return {};
 
     FrameToken tok;
-    tok.prefix  = String(m[1].str());
-    tok.suffix  = String(m[3].str());
-    const std::string digits = m[2].str();
-    if (digits.size() > 18) {
-        return {};
+    tok.frame = 0;
+    for (std::size_t i = digitsBegin; i < dot; ++i) {
+        tok.frame = tok.frame * 10 + (text[i] - '0');
     }
-    try {
-        tok.frame = std::stoll(digits);
-    } catch (const std::exception&) {
-        return {};
-    }
-    tok.padding = static_cast<int>(digits.size());
+    tok.prefix  = String(text, digitsBegin);
+    tok.suffix  = String(text + dot, length - dot);
+    tok.padding = static_cast<int>(digitCount);
     return tok;
 }
 

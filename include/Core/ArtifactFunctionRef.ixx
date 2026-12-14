@@ -2,9 +2,6 @@ module;
 
 #include <cstdlib>
 #include <cstddef>
-#include <concepts>
-#include <functional>
-#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -30,10 +27,10 @@ public:
           }) {}
 
     template<typename F>
-        requires (!std::same_as<std::remove_cvref_t<F>, ArtifactFunctionRef> &&
+        requires (!std::is_same_v<std::remove_cvref_t<F>, ArtifactFunctionRef> &&
                   std::is_invocable_r_v<R, F&, Args...>)
     ArtifactFunctionRef(F& callable) noexcept
-        : storage_(std::addressof(callable)),
+        : storage_(&callable),
           invoke_([](const void* storage, Args... args) -> R {
               return (*static_cast<F*>(const_cast<void*>(storage)))(
                   std::forward<Args>(args)...);

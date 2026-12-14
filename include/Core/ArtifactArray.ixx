@@ -2,12 +2,10 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <cassert>
-#include <functional>
 #include <utility>
 #include <type_traits>
 #include <new>
 #include <initializer_list>
-#include <cstring>
 
 export module Core.ArtifactArray;
 
@@ -270,9 +268,10 @@ private:
 
     bool aliasesStorage(const T& value) const noexcept {
         if (size_ == 0) return false;
-        const std::less<const T*> less;
-        const T* const source = &value;
-        return !less(source, data_) && less(source, data_ + size_);
+        const std::uintptr_t source = reinterpret_cast<std::uintptr_t>(&value);
+        const std::uintptr_t begin = reinterpret_cast<std::uintptr_t>(data_);
+        const std::uintptr_t end = reinterpret_cast<std::uintptr_t>(data_ + size_);
+        return source >= begin && source < end;
     }
 
     size_t capacityFor(size_t required) const {
