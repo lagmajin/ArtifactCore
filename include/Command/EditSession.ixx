@@ -12,6 +12,7 @@ module;
 
 export module Command.Session;
 
+import Core.ArtifactFunction;
 import Command.Serializable;
 import Container.NamedVector;
 import Container.Debug;
@@ -27,7 +28,7 @@ export namespace ArtifactCore
     public:
         EditSession(QObject* parent = nullptr) : QObject(parent) {}
 
-        using BroadcastCallback = std::function<void(const QJsonObject&)>;
+        using BroadcastCallback = ArtifactFunction<void(const QJsonObject&)>;
 
         /**
          * @brief コマンドを実行し、履歴に追加する

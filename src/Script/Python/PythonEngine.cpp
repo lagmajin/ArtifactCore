@@ -617,7 +617,7 @@ bool PythonEngine::getGlobalBool(const std::string& name) const {
 // ============================================================================
 
 void PythonEngine::setOutputCallback(OutputCallback callback) {
-    impl_->outputCallback_ = callback;
+    impl_->outputCallback_ = std::move(callback);
 }
 
 // ============================================================================

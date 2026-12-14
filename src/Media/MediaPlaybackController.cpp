@@ -1558,19 +1558,19 @@ QImage MediaPlaybackController::getNextVideoFrame() {
  }
 
  void MediaPlaybackController::setStateChangedCallback(PlaybackStateChangedCallback callback) {
-  if (impl_) impl_->stateChangedCallback_ = callback;
+  if (impl_) impl_->stateChangedCallback_ = std::move(callback);
  }
 
  void MediaPlaybackController::setPositionChangedCallback(PositionChangedCallback callback) {
-  if (impl_) impl_->positionChangedCallback_ = callback;
+  if (impl_) impl_->positionChangedCallback_ = std::move(callback);
  }
 
  void MediaPlaybackController::setErrorCallback(ErrorCallback callback) {
-  if (impl_) impl_->errorCallback_ = callback;
+  if (impl_) impl_->errorCallback_ = std::move(callback);
  }
 
  void MediaPlaybackController::setEndOfMediaCallback(EndOfMediaCallback callback) {
-  if (impl_) impl_->endOfMediaCallback_ = callback;
+  if (impl_) impl_->endOfMediaCallback_ = std::move(callback);
  }
 
  void MediaPlaybackController::setLooping(bool enabled) {

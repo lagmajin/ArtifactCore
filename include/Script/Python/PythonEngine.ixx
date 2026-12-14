@@ -6,6 +6,8 @@ module;
 #include "../../Define/DllExportMacro.hpp"
 export module Script.Python.Engine;
 
+import Core.ArtifactFunction;
+
 export namespace ArtifactCore {
 
 /**
@@ -92,7 +94,7 @@ public:
     // === Output Capture ===
 
     /// Callback for captured stdout/stderr output
-    using OutputCallback = std::function<void(const std::string& text, bool isError)>;
+    using OutputCallback = ArtifactFunction<void(const std::string& text, bool isError)>;
     void setOutputCallback(OutputCallback callback);
 
     // === Error Handling ===

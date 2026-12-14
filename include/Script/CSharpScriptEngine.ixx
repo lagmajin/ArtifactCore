@@ -7,6 +7,8 @@ module;
 
 export module Script.CSharp.Engine;
 
+import Core.ArtifactFunction;
+
 export namespace ArtifactCore {
 
 struct ScriptSessionSnapshot {
@@ -103,7 +105,7 @@ public:
 
     // === Output Capture ===
 
-    using OutputCallback = std::function<void(const std::string& text, bool isError)>;
+    using OutputCallback = ArtifactFunction<void(const std::string& text, bool isError)>;
     void setOutputCallback(OutputCallback callback);
 
     // === Error Handling ===

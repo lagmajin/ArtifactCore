@@ -5,6 +5,8 @@ module;
 #include <functional>
 export module Script.AngelScript.Engine;
 
+import Core.ArtifactFunction;
+
 export namespace ArtifactCore {
 
 /**
@@ -60,7 +62,7 @@ public:
 
     // === Output Capture ===
 
-    using OutputCallback = std::function<void(const std::string& text, bool isError)>;
+    using OutputCallback = ArtifactFunction<void(const std::string& text, bool isError)>;
     void setOutputCallback(OutputCallback callback);
 
     // === Compilation & Execution ===

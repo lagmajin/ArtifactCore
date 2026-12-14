@@ -13,6 +13,7 @@ extern "C" {
 }
 export module MediaPlaybackController;
 
+import Core.ArtifactFunction;
 import Media.MetaData;
 import Playback.State;
 import Video.VideoFrame;
@@ -57,10 +58,10 @@ export namespace ArtifactCore {
  };
 
  // ĐCxg̃R[obN^
- using PlaybackStateChangedCallback = std::function<void(PlaybackState)>;
- using PositionChangedCallback = std::function<void(int64_t)>;
- using ErrorCallback = std::function<void(const QString&)>;
- using EndOfMediaCallback = std::function<void()>;
+ using PlaybackStateChangedCallback = ArtifactFunction<void(PlaybackState)>;
+ using PositionChangedCallback = ArtifactFunction<void(int64_t)>;
+ using ErrorCallback = ArtifactFunction<void(const QString&)>;
+ using EndOfMediaCallback = ArtifactFunction<void()>;
 
  class MediaPlaybackController {
  private:

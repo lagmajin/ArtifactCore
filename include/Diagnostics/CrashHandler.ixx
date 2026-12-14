@@ -12,6 +12,8 @@ module;
 
 export module Diagnostics.CrashHandler;
 
+import Core.ArtifactFunction;
+
 export namespace ArtifactCore {
 
  class CrashHandler {
@@ -20,7 +22,7 @@ export namespace ArtifactCore {
   static void uninstall();
   static bool isInstalled();
 
-  using CrashCallback = std::function<void(const QString& crashReportPath)>;
+  using CrashCallback = ArtifactFunction<void(const QString& crashReportPath)>;
   static void setCrashCallback(CrashCallback callback);
 
   using CrashReportPaths = std::vector<QString>;
