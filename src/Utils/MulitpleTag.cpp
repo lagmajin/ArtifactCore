@@ -6,7 +6,6 @@ module;
 #include <QRegularExpression>
 
 #include <iostream>
-#include <string>
 #include <map>
 #include <unordered_map>
 #include <set>

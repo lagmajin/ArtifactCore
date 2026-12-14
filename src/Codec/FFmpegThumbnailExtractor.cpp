@@ -11,7 +11,6 @@ extern "C" {
 #include <libavutil/time.h> // av_usleep など
 }
 #include <iostream>
-#include <string>
 #include <map>
 #include <unordered_map>
 #include <set>

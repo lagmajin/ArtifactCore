@@ -10,7 +10,6 @@ extern "C" {
 #include <QString>
 #include <QVector>
 #include <iostream>
-#include <string>
 #include <map>
 #include <unordered_map>
 #include <set>

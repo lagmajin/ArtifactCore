@@ -1,7 +1,6 @@
 module;
 #include <cstdint>
 #include <functional>
-#include <string>
 
 #include <QObject>
 #include <QString>

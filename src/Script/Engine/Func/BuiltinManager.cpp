@@ -4,7 +4,6 @@ class tst_QList;
 #include <QVariant>
 #include <QString>
 #include <iostream>
-#include <string>
 #include <map>
 #include <unordered_map>
 #include <set>

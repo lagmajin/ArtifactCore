@@ -9,7 +9,6 @@ module;
 #include <utility>
 #include <optional>
 #include <vector>
-#include <string>
 
 export module Property.Path;
 

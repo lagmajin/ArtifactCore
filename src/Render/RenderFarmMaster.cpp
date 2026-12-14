@@ -11,7 +11,6 @@ module;
 #include <unordered_set>
 #include <map>
 #include <deque>
-#include <string>
 #include <condition_variable>
 #include <QString>
 #include <QStringList>

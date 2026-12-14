@@ -4,7 +4,6 @@ module;
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <GL/gl.h>
-#include <string>
 #include <dxgi.h>
 #include <wrl/client.h>
 #include <QString>

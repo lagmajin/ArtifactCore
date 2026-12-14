@@ -2,7 +2,6 @@ module;
 #include <cstdint>
 #include <algorithm>
 #include <limits>
-#include <string>
 #include <vector>
 
 export module Render.ImageBuffer;

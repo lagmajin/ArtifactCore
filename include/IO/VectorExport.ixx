@@ -6,7 +6,6 @@ module;
 #include <QTransform>
 #include <vector>
 #include <memory>
-#include <string>
 
 export module IO.VectorExport;
 

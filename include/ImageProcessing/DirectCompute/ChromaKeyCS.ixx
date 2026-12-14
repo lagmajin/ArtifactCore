@@ -8,7 +8,6 @@ module;
 #include <DiligentCore/Graphics/GraphicsEngine/interface/RenderDevice.h>
 
 #include <iostream>
-#include <string>
 #include <unordered_map>
 #include <set>
 #include <filesystem>

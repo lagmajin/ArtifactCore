@@ -4,7 +4,6 @@ module;
 #include <QDir>
 #include <QString>
 #include <DiligentCore/Graphics/GraphicsEngine/interface/RenderDevice.h>
-#include <string>
 #include <filesystem>
 #include <opencv2/core/mat.hpp>
 
