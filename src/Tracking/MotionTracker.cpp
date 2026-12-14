@@ -1717,7 +1717,7 @@ bool MotionTracker::trackBackward(double fromTime, double toTime) {
 }
 
 bool MotionTracker::trackRange(double startTime, double endTime, 
-                               std::function<bool(double progress)> progressCallback) {
+                               ArtifactFunctionRef<bool(double progress)> progressCallback) {
     if (!std::isfinite(startTime) || !std::isfinite(endTime) ||
         endTime < startTime) {
         return false;
@@ -1828,7 +1828,7 @@ bool MotionTracker::trackRange(double startTime, double endTime,
 
 bool MotionTracker::trackBackwardRange(
     double startTime, double endTime,
-    std::function<bool(double progress)> progressCallback) {
+    ArtifactFunctionRef<bool(double progress)> progressCallback) {
     if (!std::isfinite(startTime) || !std::isfinite(endTime) ||
         startTime < endTime) {
         return false;
@@ -1903,7 +1903,7 @@ bool MotionTracker::trackBackwardRange(
            (hadSuccessfulStep || totalSteps == 1);
 }
 
-bool MotionTracker::trackAll(std::function<bool(double progress)> progressCallback) {
+bool MotionTracker::trackAll(ArtifactFunctionRef<bool(double progress)> progressCallback) {
     if (impl_->frameBuffer.isEmpty()) return false;
     
     QList<double> times = impl_->frameBuffer.keys();
@@ -2679,7 +2679,7 @@ int TrackerManager::trackerCount() const {
 }
 
 void TrackerManager::trackAllTrackers(double startTime, double endTime,
-                                       std::function<bool(double progress)> progressCallback) {
+                                       ArtifactFunctionRef<bool(double progress)> progressCallback) {
     int total = trackerCount();
     if (total <= 0) {
         if (progressCallback) {

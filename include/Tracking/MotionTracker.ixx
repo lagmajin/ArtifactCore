@@ -19,6 +19,8 @@ module;
 
 export module Tracking.MotionTracker;
 
+import Core.ArtifactFunctionRef;
+
 export namespace ArtifactCore {
 
 /// トラッキング方法
@@ -295,11 +297,11 @@ public:
     bool trackForward(double fromTime, double toTime);
     bool trackBackward(double fromTime, double toTime);
     bool trackRange(double startTime, double endTime, 
-                    std::function<bool(double progress)> progressCallback = nullptr);
+                    ArtifactFunctionRef<bool(double progress)> progressCallback = nullptr);
     bool trackBackwardRange(
         double startTime, double endTime,
-        std::function<bool(double progress)> progressCallback = nullptr);
-    bool trackAll(std::function<bool(double progress)> progressCallback = nullptr);
+        ArtifactFunctionRef<bool(double progress)> progressCallback = nullptr);
+    bool trackAll(ArtifactFunctionRef<bool(double progress)> progressCallback = nullptr);
     void stopTracking();
     bool isTracking() const;
     void resetTracking();
@@ -380,7 +382,7 @@ public:
     void fromJson(const QJsonArray& trackers);
     int trackerCount() const;
     void trackAllTrackers(double startTime, double endTime,
-                          std::function<bool(double progress)> progressCallback = nullptr);
+                          ArtifactFunctionRef<bool(double progress)> progressCallback = nullptr);
 private:
     TrackerManager();
     ~TrackerManager();
