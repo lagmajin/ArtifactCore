@@ -1181,7 +1181,6 @@ public:
     Diligent::GLTF::DocumentLoadInfo loadInfo;
     loadInfo.FileName = pathUtf8.constData();
     loadInfo.DecodeImages = false;
-    loadInfo.ResolveExternalPaths = true;
 
     try {
       Diligent::GLTF::Document document{loadInfo};

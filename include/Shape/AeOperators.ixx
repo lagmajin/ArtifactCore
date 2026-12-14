@@ -5,6 +5,7 @@ module;
 #include <QPainterPath>
 #include <QPainterPathStroker>
 #include <QPointF>
+#include <clipper2/clipper.h>
 #include <wobjectdefs.h>
 #include <wobjectimpl.h>
 #include <algorithm>
@@ -142,6 +143,229 @@ inline Qt::PenJoinStyle toJoinStyle(LineJoin join)
     }
 }
 
+// --- Clipper2 boolean operations -------------------------------------------
+// MergePaths and (via the stroker outline) OffsetPaths used to delegate set
+// operations to QPainterPath::united/subtracted/intersected, which is an
+// opaque approximation that silently breaks on self-intersecting contours.
+// The replacements below flatten each ShapePath to fill contours, normalize
+// ring orientation by containment depth (outer rings positive signed area,
+// holes negative) so NonZero fill is well defined in Qt's y-down space, run
+// the exact integer Clipper2 engine at an adaptive scale, and stitch the
+// result back into a single multi-contour ShapePath.
+
+inline double signedContourArea(const std::vector<QPointF>& points)
+{
+    double area = 0.0;
+    const size_t count = points.size();
+    for (size_t i = 0; i < count; ++i) {
+        const QPointF& a = points[i];
+        const QPointF& b = points[(i + 1) % count];
+        area += a.x() * b.y() - b.x() * a.y();
+    }
+    return area * 0.5;
+}
+
+inline bool contourContainsPoint(const QPointF& point,
+                                 const std::vector<QPointF>& ring)
+{
+    bool inside = false;
+    const size_t count = ring.size();
+    for (size_t i = 0, j = count - 1; i < count; j = i++) {
+        const QPointF& pi = ring[i];
+        const QPointF& pj = ring[j];
+        if ((pi.y() > point.y()) != (pj.y() > point.y()) &&
+            point.x() < (pj.x() - pi.x()) * (point.y() - pi.y()) /
+                            (pj.y() - pi.y()) + pi.x()) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+inline std::vector<std::vector<QPointF>> shapePathFillContours(
+    const ShapePath& path)
+{
+    std::vector<std::vector<QPointF>> contours;
+    for (const auto& subpath : path.flattenSubpaths(0.1)) {
+        std::vector<QPointF> points;
+        points.reserve(subpath.size() + 1);
+        for (const auto& segment : subpath) {
+            if (!points.empty() && points.back() == segment.p0) {
+                continue;
+            }
+            points.push_back(segment.p0);
+        }
+        if (!subpath.empty() &&
+            (points.empty() || points.back() != subpath.back().p1)) {
+            points.push_back(subpath.back().p1);
+        }
+        if (points.size() >= 2 && points.front() == points.back()) {
+            points.pop_back();
+        }
+        bool finite = points.size() >= 3;
+        for (const QPointF& point : points) {
+            finite = finite && std::isfinite(point.x()) &&
+                     std::isfinite(point.y());
+        }
+        if (finite) {
+            contours.push_back(std::move(points));
+        }
+    }
+    return contours;
+}
+
+inline void normalizeContourOrientations(
+    std::vector<std::vector<QPointF>>& contours)
+{
+    for (size_t i = 0; i < contours.size(); ++i) {
+        int depth = 0;
+        for (size_t j = 0; j < contours.size(); ++j) {
+            if (j != i &&
+                contourContainsPoint(contours[i].front(), contours[j])) {
+                ++depth;
+            }
+        }
+        const bool wantPositive = (depth % 2) == 0;
+        if ((signedContourArea(contours[i]) > 0.0) != wantPositive) {
+            std::reverse(contours[i].begin(), contours[i].end());
+        }
+    }
+}
+
+inline double booleanCoordinateScale(
+    const std::vector<std::vector<QPointF>>& first,
+    const std::vector<std::vector<QPointF>>& second)
+{
+    double minX = 0.0, minY = 0.0, maxX = 0.0, maxY = 0.0;
+    bool havePoint = false;
+    const auto visit = [&](const std::vector<std::vector<QPointF>>& set) {
+        for (const auto& contour : set) {
+            for (const QPointF& point : contour) {
+                if (!havePoint) {
+                    minX = maxX = point.x();
+                    minY = maxY = point.y();
+                    havePoint = true;
+                } else {
+                    minX = std::min(minX, point.x());
+                    maxX = std::max(maxX, point.x());
+                    minY = std::min(minY, point.y());
+                    maxY = std::max(maxY, point.y());
+                }
+            }
+        }
+    };
+    visit(first);
+    visit(second);
+    const double extent = havePoint ? std::max(maxX - minX, maxY - minY) : 0.0;
+    if (!(extent > 1e-9)) {
+        return 1000.0;
+    }
+    return std::clamp(1e9 / extent, 1.0, 1e7);
+}
+
+inline Clipper2Lib::Paths64 contoursToClipperPaths(
+    const std::vector<std::vector<QPointF>>& contours, double scale)
+{
+    Clipper2Lib::Paths64 out;
+    for (const auto& contour : contours) {
+        Clipper2Lib::Path64 path;
+        path.reserve(contour.size());
+        for (const QPointF& point : contour) {
+            const Clipper2Lib::Point64 scaled(
+                static_cast<int64_t>(std::llround(point.x() * scale)),
+                static_cast<int64_t>(std::llround(point.y() * scale)));
+            if (!path.empty() && path.back() == scaled) {
+                continue;
+            }
+            path.push_back(scaled);
+        }
+        if (path.size() >= 2 && path.front() == path.back()) {
+            path.pop_back();
+        }
+        if (path.size() >= 3) {
+            out.push_back(std::move(path));
+        }
+    }
+    return out;
+}
+
+inline std::vector<ShapePath> booleanCombinePaths(
+    const std::vector<ShapePath>& subject,
+    const std::vector<ShapePath>& clip,
+    Clipper2Lib::ClipType clipType)
+{
+    std::vector<std::vector<QPointF>> subjectContours;
+    for (const ShapePath& path : subject) {
+        for (auto& contour : shapePathFillContours(path)) {
+            subjectContours.push_back(std::move(contour));
+        }
+    }
+    std::vector<std::vector<QPointF>> clipContours;
+    for (const ShapePath& path : clip) {
+        for (auto& contour : shapePathFillContours(path)) {
+            clipContours.push_back(std::move(contour));
+        }
+    }
+    if (subjectContours.empty() && clipContours.empty()) {
+        return {};
+    }
+    PathFillRule fillRule = PathFillRule::Winding;
+    for (const ShapePath& path : subject) {
+        fillRule = path.fillRule();
+        break;
+    }
+    if (subject.empty()) {
+        for (const ShapePath& path : clip) {
+            fillRule = path.fillRule();
+            break;
+        }
+    }
+    normalizeContourOrientations(subjectContours);
+    normalizeContourOrientations(clipContours);
+    const double scale = booleanCoordinateScale(subjectContours, clipContours);
+    const Clipper2Lib::Paths64 subjects =
+        contoursToClipperPaths(subjectContours, scale);
+    const Clipper2Lib::Paths64 clips =
+        contoursToClipperPaths(clipContours, scale);
+    const Clipper2Lib::FillRule clipperFillRule =
+        fillRule == PathFillRule::EvenOdd ? Clipper2Lib::FillRule::EvenOdd
+                                           : Clipper2Lib::FillRule::NonZero;
+    const Clipper2Lib::Paths64 solution = Clipper2Lib::BooleanOp(
+        clipType, clipperFillRule, subjects, clips);
+
+    ShapePath combined;
+    combined.setFillRule(fillRule);
+    for (const Clipper2Lib::Path64& contour : solution) {
+        std::vector<QPointF> points;
+        points.reserve(contour.size());
+        for (const Clipper2Lib::Point64& point : contour) {
+            const QPointF scaled(
+                static_cast<double>(point.x) / scale,
+                static_cast<double>(point.y) / scale);
+            if (!points.empty() && points.back() == scaled) {
+                continue;
+            }
+            points.push_back(scaled);
+        }
+        if (points.size() >= 2 && points.front() == points.back()) {
+            points.pop_back();
+        }
+        if (points.size() < 3 ||
+            std::abs(signedContourArea(points)) <= 1e-12) {
+            continue;
+        }
+        combined.moveTo(points.front());
+        for (size_t i = 1; i < points.size(); ++i) {
+            combined.lineTo(points[i]);
+        }
+        combined.close();
+    }
+    if (combined.isEmpty()) {
+        return {};
+    }
+    return {std::move(combined)};
+}
+
 } // namespace detail
 
 class MergePaths : public ShapeOperator {
@@ -187,41 +411,34 @@ public:
 
     std::vector<ShapePath> process(const std::vector<ShapePath>& inputPaths) const override
     {
-        NamedVector<ShapePath> result;
         if (inputPaths.empty()) {
             return {};
         }
-
-        QPainterPath combined = inputPaths.front().toPainterPath();
-        for (size_t i = 1; i < inputPaths.size(); ++i) {
-            const QPainterPath lhs = combined;
-            const QPainterPath rhs = inputPaths[i].toPainterPath();
-            switch (mode_) {
-            case Add:
-                combined = lhs.united(rhs);
-                break;
-            case Subtract:
-                combined = lhs.subtracted(rhs);
-                break;
-            case Intersect:
-                combined = lhs.intersected(rhs);
-                break;
-            case Difference:
-                // XOR = (A union B) - (A intersection B).
-                combined = lhs.united(rhs).subtracted(lhs.intersected(rhs));
-                break;
-            case Merge:
-                // 単純結合: 複数パスをそのまま結合
-                combined.addPath(rhs);
-                break;
+        if (mode_ == Merge) {
+            // 単純結合: 複数パスをそのまま結合し、fill rule が輪郭を解釈する。
+            ShapePath combined = inputPaths.front();
+            for (size_t i = 1; i < inputPaths.size(); ++i) {
+                combined.addPath(inputPaths[i]);
             }
+            return {std::move(combined)};
         }
 
-        combined = combined.simplified();
-        if (!combined.isEmpty()) {
-            result.push_back(ShapePath::fromPainterPath(combined));
+        Clipper2Lib::ClipType clipType = Clipper2Lib::ClipType::Union;
+        switch (mode_) {
+        case Add: clipType = Clipper2Lib::ClipType::Union; break;
+        case Subtract: clipType = Clipper2Lib::ClipType::Difference; break;
+        case Intersect: clipType = Clipper2Lib::ClipType::Intersection; break;
+        case Difference: clipType = Clipper2Lib::ClipType::Xor; break;
+        case Merge: break;
         }
-        return result.toStdVector();
+        // Left fold of pairwise boolean operations, matching the previous
+        // sequential QPainterPath evaluation order.
+        std::vector<ShapePath> result{inputPaths.front()};
+        for (size_t i = 1; i < inputPaths.size(); ++i) {
+            result = detail::booleanCombinePaths(
+                result, {inputPaths[i]}, clipType);
+        }
+        return result;
     }
 
     void modeChanged() W_SIGNAL(modeChanged);
@@ -315,13 +532,15 @@ public:
             stroker.setMiterLimit(miterLimit_);
 
             const QPainterPath stroke = stroker.createStroke(source);
-            QPainterPath offsetPath = (offset_ > 0.0f)
-                ? source.united(stroke)
-                : source.subtracted(stroke);
-            offsetPath = offsetPath.simplified();
-
-            if (!offsetPath.isEmpty()) {
-                result.push_back(ShapePath::fromPainterPath(offsetPath));
+            // The stroker only builds the outline; the set operation itself
+            // runs on the exact Clipper2 engine (see booleanCombinePaths).
+            const ShapePath strokeShape = ShapePath::fromPainterPath(stroke);
+            auto offsetPaths = detail::booleanCombinePaths(
+                {path}, {strokeShape},
+                offset_ > 0.0f ? Clipper2Lib::ClipType::Union
+                               : Clipper2Lib::ClipType::Difference);
+            for (auto& offsetPath : offsetPaths) {
+                result.push_back(std::move(offsetPath));
             }
         }
 
