@@ -8,7 +8,6 @@ module;
 #include <string>
 #include <thread>
 #include <utility>
-#include <vector>
 
 #include <boost/asio.hpp>
 #include <QDebug>

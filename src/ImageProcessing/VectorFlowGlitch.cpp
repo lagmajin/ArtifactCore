@@ -2,7 +2,6 @@ module;
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 #include <cmath>
-#include <vector>
 #include <algorithm>
 
 module ImageProcessing;

@@ -4,7 +4,6 @@ module;
 #include <opencv2/opencv.hpp>
 #include "../../../include/Define/DllExportMacro.hpp"
 #include <iostream>
-#include <vector>
 #include <string>
 #include <map>
 #include <unordered_map>

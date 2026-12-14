@@ -1,7 +1,6 @@
 module;
 #include <utility>
 #include <cstddef>
-#include <vector>
 #include <algorithm>
 #include <map>
 #include <limits>

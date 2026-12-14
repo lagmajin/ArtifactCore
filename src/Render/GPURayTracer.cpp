@@ -1,7 +1,6 @@
 module;
 #include <memory>
 #include <cstddef>
-#include <vector>
 #include <iostream>
 #include <cstring>
 

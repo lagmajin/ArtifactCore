@@ -3,13 +3,11 @@ module;
 #include <cmath>
 #include <algorithm>
 #include <array>
-#include <vector>
 #include <numeric>
 #include <random>
 #include <QString>
 
 #include <iostream>
-#include <vector>
 #include <string>
 #include <map>
 #include <unordered_map>

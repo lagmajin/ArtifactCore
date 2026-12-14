@@ -3,7 +3,6 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <vector>
 #include <QVector>
 module Audio.DownMixer;
 

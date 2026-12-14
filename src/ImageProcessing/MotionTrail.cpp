@@ -2,7 +2,6 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <memory>
-#include <vector>
 
 module ImageProcessing;
 import :MotionTrail;

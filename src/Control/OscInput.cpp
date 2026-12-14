@@ -3,7 +3,6 @@ module;
 #include <cstring>
 #include <functional>
 #include <string>
-#include <vector>
 
 #include <wobjectimpl.h>
 #include <QObject>

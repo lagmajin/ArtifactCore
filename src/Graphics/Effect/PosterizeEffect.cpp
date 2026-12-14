@@ -1,6 +1,5 @@
 module;
 #include <utility>
-#include <vector>
 #include <cmath>
 #include <algorithm>
 

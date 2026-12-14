@@ -9,7 +9,6 @@ module;
 #include <QtGui/QTransform>
 
 #include <iostream>
-#include <vector>
 #include <string>
 #include <map>
 #include <unordered_map>

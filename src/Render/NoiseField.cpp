@@ -5,7 +5,6 @@ module;
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <vector>
 
 module Render.NoiseField;
 import Core.Parallel;

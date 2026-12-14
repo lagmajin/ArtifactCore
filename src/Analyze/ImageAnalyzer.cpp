@@ -7,7 +7,6 @@ module;
 #include <limits>
 #include <opencv2/core.hpp>
 #include <iostream>
-#include <vector>
 #include <string>
 #include <map>
 #include <unordered_map>

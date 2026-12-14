@@ -4,7 +4,6 @@ module;
 #include <QSize>
 
 #include <iostream>
-#include <vector>
 #include <string>
 #include <map>
 #include <unordered_map>

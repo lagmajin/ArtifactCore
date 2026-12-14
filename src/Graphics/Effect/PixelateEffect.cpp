@@ -1,6 +1,5 @@
 module;
 #include <utility>
-#include <vector>
 #include <algorithm>
 
 module Graphics.Effect.Creative.Pixelate;
