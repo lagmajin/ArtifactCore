@@ -1,5 +1,7 @@
 # ShaderInterop / GPU Particle Reference (from Wicked Engine)
 
+**最終更新:** 2026-07-22
+
 > Source: https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/shaders/ShaderInterop_EmittedParticle.h
 >        https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiEmittedParticle.h
 > Target: C-SIM-1 Pyro Simulation, C-GFX-3 Shader Utility Cleanup, ParticleSystem GPU backend

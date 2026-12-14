@@ -1,5 +1,7 @@
 # Flags Pattern Reference (from Wicked Engine wiScene_Components.h)
 
+**最終更新:** 2026-07-22
+
 > Source: https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiScene_Components.h
 > Target: ParticleSystem state, Layer state, all component state management
 

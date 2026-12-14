@@ -1,5 +1,7 @@
 # MILESTONE: Text Shaping Backend / HarfBuzz
 
+**最終更新:** 2026-06-12
+
 **Date**: 2026-06-12
 
 ---

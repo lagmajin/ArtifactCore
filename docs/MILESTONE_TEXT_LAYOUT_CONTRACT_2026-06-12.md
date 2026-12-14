@@ -1,5 +1,7 @@
 # MILESTONE: Text Layout Contract
 
+**最終更新:** 2026-06-12
+
 **Date**: 2026-06-12
 
 ---

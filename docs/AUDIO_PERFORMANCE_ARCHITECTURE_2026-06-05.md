@@ -1,5 +1,7 @@
 # オーディオ再生パフォーマンス設計
 
+**最終更新:** 2026-06-05
+
 > 最終更新: 2026-06-05
 > 関連ファイル: `AudioRenderer.cppm`, `AudioRingBuffer.cppm`, `AudioBus.cppm`, `AudioCache.cppm`, `WASAPIBackend.cppm`, `ArtifactPlaybackEngine.cppm`
 

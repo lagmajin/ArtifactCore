@@ -1,5 +1,7 @@
 # Core-native String Boundary Plan
 
+**最終更新:** 2026-07-12
+
 **ステータス:** In Progress
 
 ## Goal

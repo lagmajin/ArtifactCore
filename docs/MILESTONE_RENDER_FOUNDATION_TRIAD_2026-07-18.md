@@ -1,5 +1,7 @@
 # Render Foundation Triad
 
+**最終更新:** 2026-07-18
+
 **ステータス:** In Progress
 
 ## 目的

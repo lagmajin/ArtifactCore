@@ -1,5 +1,7 @@
 # ArtifactCore CMake Migration Prep (2026-03-02)
 
+**最終更新:** 2026-03-02
+
 ## Goal
 - Keep using `.sln` / `.vcxproj` for day-to-day development.
 - Prepare a low-risk path to migrate `ArtifactCore` to CMake later.

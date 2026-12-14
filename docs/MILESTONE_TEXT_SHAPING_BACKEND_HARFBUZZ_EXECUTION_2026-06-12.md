@@ -1,5 +1,7 @@
 # MILESTONE: Text Shaping Backend / HarfBuzz - Execution Slice
 
+**最終更新:** 2026-09-27
+
 **Date**: 2026-06-12
 **最終更新**: 2026-09-27
 **Source**: [`MILESTONE_TEXT_SHAPING_BACKEND_HARFBUZZ_2026-06-12.md`](./MILESTONE_TEXT_SHAPING_BACKEND_HARFBUZZ_2026-06-12.md)

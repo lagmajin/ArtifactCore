@@ -1,5 +1,7 @@
 # Motion Trail (Ghosting) Effect Implementation Memo
 
+**最終更新:** 2026-06-01
+
 ## Overview
 The Motion Trail (Ghosting) effect blends the current video frame with historical frames to produce a temporal "afterimage" or trail.
 

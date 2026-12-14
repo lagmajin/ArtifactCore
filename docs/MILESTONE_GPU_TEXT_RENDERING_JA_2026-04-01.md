@@ -1,5 +1,7 @@
 # GPU Text Rendering / Japanese Shaping (2026-04-01)
 
+**最終更新:** 2026-06-12
+
 DX12 / Vulkan 系の render backend で、日本語を含む text を安定して描画するためのマイルストーン。
 
 現状の `TextStyle` / `GlyphLayout` / `FontManager` は、文字レイアウトの基礎としては存在するが、GPU backend での本格的な text rendering と shaping、CJK fallback、atlas 管理まではまだ担っていない。

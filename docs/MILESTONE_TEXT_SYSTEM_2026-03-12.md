@@ -1,5 +1,7 @@
 # Text System Milestone
 
+**最終更新:** 2026-06-12
+
 After Effects レベルを目指す text 機能のための Core 側マイルストーン。
 
 ## C-TXT-1 Text Style Foundation

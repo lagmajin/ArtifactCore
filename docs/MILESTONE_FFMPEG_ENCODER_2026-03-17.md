@@ -1,5 +1,7 @@
 # FFmpegEncoder Milestone
 
+**最終更新:** 2026-03-17
+
 日付：2026-03-17  
 目標：`ArtifactCore::FFmpegEncoder` を実用的なビデオエンコーダーとして完成させる
 

@@ -1,5 +1,7 @@
 # マイルストーン: Layer & Composition Snapshot System
 
+**最終更新:** 2026-04-14
+
 > 2026-04-14 作成
 
 ## 目的

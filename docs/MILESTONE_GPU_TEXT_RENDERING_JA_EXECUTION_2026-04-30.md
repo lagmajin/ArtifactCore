@@ -1,5 +1,7 @@
 # MILESTONE: GPU Text Rendering / Japanese Shaping - Execution Slice
 
+**最終更新:** 2026-04-30
+
 **Date**: 2026-04-30  
 **Source**: [`MILESTONE_GPU_TEXT_RENDERING_JA_2026-04-01.md`](./MILESTONE_GPU_TEXT_RENDERING_JA_2026-04-01.md)
 

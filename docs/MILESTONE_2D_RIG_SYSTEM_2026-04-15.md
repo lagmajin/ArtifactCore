@@ -1,4 +1,6 @@
 # Milestone: Pro-Level 2D Rig & Bone System
+
+**最終更新:** 2026-04-18
 **Date:** 2026-04-15  
 **Target:** `ArtifactCore` + `Artifact` (Layer 型)  
 **自己完結型** — ボーンデータ・IK ソルバー・コントローラーはすべて `ArtifactCore` に収める

@@ -1,5 +1,7 @@
 # Job System Design Reference (from Wicked Engine wiJobSystem.h)
 
+**最終更新:** 2026-07-22
+
 > Source: https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiJobSystem.h
 > Target: C-ARC-6 Typed Background Task Runtime
 

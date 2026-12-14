@@ -1,5 +1,7 @@
 ﻿# ArtifactCore Feature List
 
+**最終更新:** 2026-03-02
+
 Last updated: 2026-03-02
 
 This document provides a high-level feature map of the ArtifactCore library.

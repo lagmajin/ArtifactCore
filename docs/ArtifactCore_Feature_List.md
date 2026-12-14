@@ -1,5 +1,7 @@
 ﻿# ArtifactCore Feature List
 
+**最終更新:** 2026-04-10
+
 Language versions:
 
 - English: `docs/ArtifactCore_Feature_List.en.md`

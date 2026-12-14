@@ -1,5 +1,7 @@
 # ECS + Archive Serialization Reference (from Wicked Engine)
 
+**最終更新:** 2026-07-22
+
 > Source: https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiECS.h
 >        https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiArchive.h
 > Target: C-ARC-5 Deterministic Snapshot, C-LYR-3 Layer Normalization

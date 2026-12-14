@@ -1,5 +1,7 @@
 # ArtifactCore Milestones Backlog
 
+**最終更新:** 2026-07-12
+
 `ArtifactCore` 単体で空き時間に進めやすいよう、基盤ごとに小さめのマイルストーンへ分割したバックログ。
 
 ## Color / Image Processing

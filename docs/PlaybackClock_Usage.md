@@ -1,5 +1,7 @@
 # PlaybackClock 使用ガイド
 
+**最終更新:** 2026-01-20
+
 ## 概要
 
 `PlaybackClock` は、CompositionとLayerの再生タイミングを管理する高精度クロックです。

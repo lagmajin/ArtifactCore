@@ -1,5 +1,7 @@
 # Parametric Composition Foundation
 
+**最終更新:** 2026-06-05
+
 Goal: add a reusable composition template surface that behaves like an AE-style precomp/effect preset hybrid, but stays deliberately narrow for safety.
 
 `Slot` is the generic terminal that connects `ParametricComposition` to the outside world.

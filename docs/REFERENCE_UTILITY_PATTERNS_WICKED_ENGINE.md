@@ -1,5 +1,7 @@
 # Utility Patterns Reference (from Wicked Engine)
 
+**最終更新:** 2026-07-22
+
 > Source: https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiColor.h
 >        https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiMath.h
 >        https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiHelper.h

@@ -1,5 +1,7 @@
 # NLE Core Service Design Memo
 
+**最終更新:** 2026-04-09
+
 > 2026-04-09 作成
 
 ## 目的
