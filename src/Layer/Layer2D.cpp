@@ -1,7 +1,6 @@
 module;
 #include <algorithm>
 #include <utility>
-#include <memory>
 #include <opencv2/opencv.hpp>
 #include <opencv2/imgproc.hpp>
 #include <QTransform>

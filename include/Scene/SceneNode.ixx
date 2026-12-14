@@ -1,6 +1,5 @@
 module;
 #include <utility>
-#include <memory>
 #include <QString>
 #include <QVector>
 #include <QMatrix4x4>

@@ -4,7 +4,6 @@ module;
 #include <string>
 #include <vector>
 #include <functional>
-#include <memory>
 
 export module Script.CSharp.Engine;
 

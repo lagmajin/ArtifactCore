@@ -5,7 +5,6 @@ module;
 #include <QRectF>
 #include <QTransform>
 #include <vector>
-#include <memory>
 
 export module IO.VectorExport;
 

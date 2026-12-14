@@ -4,7 +4,6 @@ module;
 #include <QString>
 #include <QJsonObject>
 #include <QPointF>
-#include <memory>
 #include <wobjectdefs.h>
 
 export module UI.InteractiveActions;

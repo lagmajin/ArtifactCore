@@ -11,7 +11,6 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <vector>
-#include <memory>
 
 module IO.VectorExport;
 

@@ -3,7 +3,6 @@ module;
 #include <utility>
 #include <string>
 #include <vector>
-#include <memory>
 #include <atomic>
 #include <limits>
 #include <cmath>

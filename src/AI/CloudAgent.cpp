@@ -1,6 +1,5 @@
 module;
 #include <functional>
-#include <memory>
 #include <QNetworkAccessManager>
 #include <QNetworkRequest>
 #include <QNetworkReply>

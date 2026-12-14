@@ -2,7 +2,6 @@ module;
 #include <QString>
 #include <QDebug>
 #include <functional>
-#include <memory>
 
 module Core.AI.TieredAIManager;
 import Core.AI.Context;

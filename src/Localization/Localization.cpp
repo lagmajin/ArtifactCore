@@ -3,7 +3,6 @@ module;
 #include <cmath>
 #include <vector>
 #include <unordered_map>
-#include <memory>
 #include <QReadWriteLock>
 #include <QString>
 #include <QFile>

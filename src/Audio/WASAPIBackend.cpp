@@ -19,7 +19,6 @@ module;
 #include <cstring>
 #include <ksmedia.h>
 #include <limits>
-#include <memory>
 #include <thread>
 #include <vector>
 

@@ -2,7 +2,6 @@ module;
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
-#include <memory>
 #include <thread>
 #include <utility>
 #include <vector>

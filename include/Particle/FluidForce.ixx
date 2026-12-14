@@ -3,7 +3,6 @@ module;
 #include <vector>
 #include <cmath>
 #include <algorithm>
-#include <memory>
 
 export module ArtifactCore.Particle.FluidForce;
 

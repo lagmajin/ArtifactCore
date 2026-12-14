@@ -1,7 +1,6 @@
 module;
 #include <utility>
 #include <vector>
-#include <memory>
 #include <atomic>
 #include <algorithm>
 #include "../Define/DllExportMacro.hpp"

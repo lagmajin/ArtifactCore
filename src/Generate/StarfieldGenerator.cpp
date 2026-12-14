@@ -3,7 +3,6 @@ module;
 #include <algorithm>
 #include <array>
 #include <tuple>
-#include <memory>
 module StarfieldGenerator;
 import Core.Parallel;
 

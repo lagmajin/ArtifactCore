@@ -2,7 +2,6 @@ module;
 #include <utility>
 #include <vector>
 #include <cstdint>
-#include <memory>
 #include <algorithm>
 #include <cmath>
 #include "../Define/DllExportMacro.hpp"

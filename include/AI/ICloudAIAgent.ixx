@@ -1,7 +1,6 @@
 module;
 class tst_QList;
 #include <utility>
-#include <memory>
 #include <functional>
 #include <QString>
 #include <QMap>

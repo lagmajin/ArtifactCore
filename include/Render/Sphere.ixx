@@ -1,6 +1,5 @@
 module;
 #include <utility>
-#include <memory>
 #include <cmath>
 
 export module Render.Sphere;

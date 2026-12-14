@@ -1,7 +1,6 @@
 module;
 
 #include <cmath>
-#include <memory>
 
 #include <QJsonArray>
 #include <QJsonDocument>

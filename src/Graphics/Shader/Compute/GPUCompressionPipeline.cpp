@@ -11,7 +11,6 @@ module;
 #include <algorithm>
 #include <cstdint>
 #include <limits>
-#include <memory>
 
 module Graphics.GPUCompressionPipeline;
 

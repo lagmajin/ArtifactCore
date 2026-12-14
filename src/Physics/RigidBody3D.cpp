@@ -5,7 +5,6 @@ module;
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <utility>
 #include <QQuaternion>
 #include <QVector3D>

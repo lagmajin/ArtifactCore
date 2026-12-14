@@ -6,7 +6,6 @@ module;
 #include <cstdint>
 #include <cstddef>
 #include <functional>
-#include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>

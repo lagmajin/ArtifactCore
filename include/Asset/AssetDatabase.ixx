@@ -1,7 +1,6 @@
 module;
 class tst_QList;
 #include <utility>
-#include <memory>
 #include <QString>
 #include <QByteArray>
 #include <QUuid>

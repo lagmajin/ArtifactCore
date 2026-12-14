@@ -1,6 +1,5 @@
 module;
 #include <utility>
-#include <memory>
 #include <vector>
 #include <algorithm>
 #include <opencv2/opencv.hpp>

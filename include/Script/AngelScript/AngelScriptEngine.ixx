@@ -3,7 +3,6 @@ module;
 #include <cstdint>
 #include <string>
 #include <functional>
-#include <memory>
 export module Script.AngelScript.Engine;
 
 export namespace ArtifactCore {

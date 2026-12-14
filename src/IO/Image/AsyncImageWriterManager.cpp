@@ -4,7 +4,6 @@ module;
 #include <cmath>
 #include <cstddef>
 #include <cstring>
-#include <memory>
 #include <string>
 #include <thread>
 #include <utility>

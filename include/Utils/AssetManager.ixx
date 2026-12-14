@@ -5,7 +5,6 @@ module;
 #include <QJsonObject>
 #include <QJsonArray>
 #include <cstdint>
-#include <memory>
 export module Asset.Manager;
 
 import AssetType;

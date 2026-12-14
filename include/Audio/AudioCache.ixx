@@ -1,7 +1,6 @@
 module;
 #include <utility>
 
-#include <memory>
 #include "../Define/DllExportMacro.hpp"
 #include <QMap>
 #include <QReadWriteLock>

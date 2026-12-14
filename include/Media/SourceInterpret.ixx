@@ -2,7 +2,6 @@ module;
 
 #include <QString>
 #include <QVector>
-#include <memory>
 
 export module Media.SourceInterpret;
 

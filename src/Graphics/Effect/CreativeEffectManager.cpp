@@ -1,6 +1,5 @@
 module;
 #include <utility>
-#include <memory>
 #include <algorithm>
 
 module Graphics.Effect.Creative.Manager;

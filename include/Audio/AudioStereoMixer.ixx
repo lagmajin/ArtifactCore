@@ -1,6 +1,5 @@
 module;
 #include <utility>
-#include <memory>
 #include <algorithm>
 #include <cmath>
 #include "../Define/DllExportMacro.hpp"

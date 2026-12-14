@@ -1,6 +1,5 @@
 module;
 #include <utility>
-#include <memory>
 export module Utils.ExplorerUtils;
 
 import Utils.String.UniString;

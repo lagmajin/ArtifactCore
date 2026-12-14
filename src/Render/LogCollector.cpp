@@ -9,7 +9,6 @@ module;
 #include <algorithm>
 #include <deque>
 #include <fstream>
-#include <memory>
 #include <mutex>
 #include <utility>
 

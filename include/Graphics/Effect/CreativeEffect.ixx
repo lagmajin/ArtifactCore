@@ -2,7 +2,6 @@ module;
 #include <utility>
 #include <string>
 #include <vector>
-#include <memory>
 #include <variant>
 #include "../Define/DllExportMacro.hpp"
 

@@ -9,7 +9,6 @@ module;
 #include <QPointF>
 #include "../Define/DllExportMacro.hpp"
 
-#include <memory>
 #include <vector>
 #include <functional>
 #include <optional>

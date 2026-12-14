@@ -2,7 +2,6 @@ module;
 
 #include <vector>
 #include <mutex>
-#include <memory>
 #include <optional>
 
 export module Artifact.Diagnostic.Registry;

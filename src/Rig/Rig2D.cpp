@@ -18,7 +18,6 @@ module;
 #include <numeric>
 #include <limits>
 #include <utility>
-#include <memory>
 
 module ArtifactCore.Rig2D;
 

@@ -6,7 +6,6 @@ module;
 
 #include <QString>
 #include <functional>
-#include <memory>
 #include <QHash>
 
 export module Video.TransitionFactory;

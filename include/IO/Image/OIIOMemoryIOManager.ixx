@@ -4,7 +4,6 @@ module;
 #include <OpenImageIO/imageio.h>
 #include <OpenImageIO/filesystem.h>
 #include <vector>
-#include <memory>
 #include <iostream>
 #include <boost/iostreams/stream.hpp>
 #include <boost/iostreams/device/array.hpp>

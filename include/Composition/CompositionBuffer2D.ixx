@@ -1,7 +1,6 @@
 module;
 #include <utility>
 #include <cstdint>
-#include <memory>
 #include "../Image/FloatImage.hpp"
 #include "../Define/DllExportMacro.hpp"
 #undef emit

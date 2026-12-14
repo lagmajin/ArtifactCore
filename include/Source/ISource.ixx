@@ -4,7 +4,6 @@ module;
 #include "../Define/DllExportMacro.hpp"
 
 #include <functional>
-#include <memory>
 #include <QByteArray>
 #include <QDateTime>
 #include <QSize>

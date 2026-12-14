@@ -3,7 +3,6 @@ module;
 #include <vector>
 #include <algorithm>
 #include <cmath>
-#include <memory>
 #include <atomic>
 #include <QJsonObject>
 #include "../Define/DllExportMacro.hpp"

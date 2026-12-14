@@ -3,7 +3,6 @@ module;
 
 #include <iostream>
 #include <vector>
-#include <memory>
 #include <functional>
 #include <optional>
 #include <utility>

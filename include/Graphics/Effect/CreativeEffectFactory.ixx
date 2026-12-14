@@ -1,7 +1,6 @@
 module;
 #include <utility>
 #include <vector>
-#include <memory>
 #include <QDebug>
 #include "../Define/DllExportMacro.hpp"
 

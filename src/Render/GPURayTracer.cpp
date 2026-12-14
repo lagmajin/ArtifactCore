@@ -1,5 +1,4 @@
 module;
-#include <memory>
 #include <cstddef>
 #include <iostream>
 #include <cstring>

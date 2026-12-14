@@ -1,7 +1,6 @@
 module;
 
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <vector>
 #include <utility>
