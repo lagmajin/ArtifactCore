@@ -1,7 +1,6 @@
 module;
 #include <functional>
 #include <future>
-#include <vector>
 #include <cstddef>
 #include <thread>
 #include <QObject>

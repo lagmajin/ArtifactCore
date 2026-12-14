@@ -1,7 +1,6 @@
 module;
 
 #include <string>
-#include <vector>
 
 export module ArtifactCore.Plugin.Common;
 

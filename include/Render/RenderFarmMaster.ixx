@@ -1,7 +1,6 @@
 module;
 #include <utility>
 #include <memory>
-#include <vector>
 #include <functional>
 #include <atomic>
 #include <QStringList>

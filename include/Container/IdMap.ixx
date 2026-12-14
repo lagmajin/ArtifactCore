@@ -3,7 +3,6 @@ module;
 #include <typeinfo>
 #include <unordered_map>
 #include <utility>
-#include <vector>
 
 export module Container.IdMap;
 

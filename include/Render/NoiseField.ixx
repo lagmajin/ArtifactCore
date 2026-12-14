@@ -6,7 +6,6 @@ module;
 #include <functional>
 #include <limits>
 #include <utility>
-#include <vector>
 
 export module Render.NoiseField;
 

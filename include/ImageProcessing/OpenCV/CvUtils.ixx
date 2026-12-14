@@ -2,7 +2,6 @@ module;
 #include <utility>
 #include <QImage>
 #include <QColor>
-#include <vector>
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>

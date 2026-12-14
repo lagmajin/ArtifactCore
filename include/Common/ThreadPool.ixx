@@ -5,7 +5,6 @@ module;
 #include <future>
 #include <atomic>
 #include <mutex>
-#include <vector>
 #include <tbb/task_group.h>
 #include <tbb/task_arena.h>
 #include <tbb/global_control.h>

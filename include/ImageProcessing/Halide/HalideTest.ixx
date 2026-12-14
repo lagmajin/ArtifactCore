@@ -3,7 +3,6 @@ module;
 #include <Halide.h>
 #include "../../Define/DllExportMacro.hpp"
 #include <iostream>
-#include <vector>
 #include <string>
 #include <map>
 #include <unordered_map>

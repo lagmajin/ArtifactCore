@@ -2,7 +2,6 @@ module;
 #include <cstdint>
 #include <functional>
 #include <string>
-#include <vector>
 
 #include <QObject>
 #include <QString>

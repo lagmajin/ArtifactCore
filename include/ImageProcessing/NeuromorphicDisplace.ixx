@@ -1,6 +1,5 @@
 module;
 #include "../Define/DllExportMacro.hpp"
-#include <vector>
 
 export module ImageProcessing:NeuromorphicDisplace;
 

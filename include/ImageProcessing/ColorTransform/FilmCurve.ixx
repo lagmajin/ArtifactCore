@@ -1,7 +1,6 @@
 module;
 #include <algorithm>
 #include <cmath>
-#include <vector>
 #include <utility>
 #include <QString>
 #include <QImage>

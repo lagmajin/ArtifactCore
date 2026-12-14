@@ -1,7 +1,6 @@
 module;
 #include <utility>
 #include "../../Define/DllExportMacro.hpp"
-#include <vector>
 #include <cmath>
 #include <algorithm> // For std::min
 #include <opencv2/core/mat.hpp>

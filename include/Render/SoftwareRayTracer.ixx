@@ -3,7 +3,6 @@ module;
 #include <cstdint>
 #include <random>
 #include <algorithm>
-#include <vector>
 #include <cmath>
 
 export module Render.SoftwareRayTracer;

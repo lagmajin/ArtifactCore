@@ -5,7 +5,6 @@ module;
 #include <QVector>
 #include <QString>
 #include <memory>
-#include <vector>
 
 #include <opencv2/core/mat.hpp>
 #include <opencv2/objdetect.hpp>

@@ -2,7 +2,6 @@ module;
 #include <utility>
 #include <cstddef>
 #include <string>
-#include <vector>
 #include "../Define/DllExportMacro.hpp"
 
 export module Graphics.Effect.Creative.PigmentSeparation;

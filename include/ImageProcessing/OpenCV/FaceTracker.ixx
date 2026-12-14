@@ -5,7 +5,6 @@ module;
 #include <QVector>
 //#include <opencv2/tracking.hpp>
 #include <memory>
-#include <vector>
 #include <map>
 
 export module ArtifactCore.ImageProcessing.FaceTracker;

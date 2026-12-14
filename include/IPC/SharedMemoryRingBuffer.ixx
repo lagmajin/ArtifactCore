@@ -5,7 +5,6 @@ module;
 #include <cstdint>
 #include <atomic>
 #include <memory>
-#include <vector>
 
 export module IPC.SharedMemoryRingBuffer;
 

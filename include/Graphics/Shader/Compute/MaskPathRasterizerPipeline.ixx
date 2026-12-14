@@ -1,7 +1,6 @@
 module;
 #include <utility>
 #include <memory>
-#include <vector>
 #include <QImage>
 #include <QByteArray>
 #include <DiligentCore/Graphics/GraphicsEngine/interface/Buffer.h>

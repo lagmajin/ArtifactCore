@@ -2,7 +2,6 @@ module;
 #include "../../Define/DllExportMacro.hpp"
 #include <cstdint>
 #include <string>
-#include <vector>
 #include <functional>
 #include <memory>
 export module Script.AngelScript.Engine;

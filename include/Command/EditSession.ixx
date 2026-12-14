@@ -1,7 +1,6 @@
 module;
 #include <memory>
 #include <utility>
-#include <vector>
 #include "../Define/DllExportMacro.hpp"
 #include <QString>
 #include <QObject>

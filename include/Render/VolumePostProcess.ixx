@@ -3,7 +3,6 @@ module;
 #include <cmath>
 #include <cstdint>
 #include <utility>
-#include <vector>
 
 export module Render.VolumePostProcess;
 
