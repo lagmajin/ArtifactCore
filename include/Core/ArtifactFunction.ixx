@@ -151,6 +151,13 @@ public:
         return invoker_(ptr(), std::forward<Args>(args)...);
     }
 
+    // Mirrors std::function const-invocation semantics: the stored
+    // callable is invoked through a non-const pointer, so mutable
+    // state captured in the callable advances across const calls.
+    R operator()(Args... args) const {
+        return invoker_(const_cast<void*>(ptr()), std::forward<Args>(args)...);
+    }
+
     void swap(ArtifactFunction& other) noexcept {
         ArtifactFunction tmp(std::move(other));
         other = std::move(*this);
