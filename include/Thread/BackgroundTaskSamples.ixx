@@ -9,6 +9,7 @@ export module Core.Thread.BackgroundTaskSamples;
 
 import Core.Thread.BackgroundTaskRuntime;
 import Core.Thread.BackgroundTaskWorkerPool;
+import Core.ArtifactFunctionRef;
 
 namespace ArtifactCore {
 
@@ -25,7 +26,7 @@ public:
         : name_(std::move(name))
         , totalWorkItems_(totalWorkItems) {}
     
-    auto Execute(CancelToken& cancelToken, std::function<void(TaskProgress)> reportProgress) -> void override {
+    auto Execute(CancelToken& cancelToken, ArtifactFunctionRef<void(TaskProgress)> reportProgress) -> void override {
         for (int i = 0; i < totalWorkItems_; ++i) {
             // キャンセルチェック
             cancelToken.ThrowIfCancelled();
@@ -78,7 +79,7 @@ public:
     explicit RenderBackgroundTask(RenderParams params)
         : params_(std::move(params)) {}
     
-    auto Execute(CancelToken& cancelToken, std::function<void(TaskProgress)> reportProgress) -> void override {
+    auto Execute(CancelToken& cancelToken, ArtifactFunctionRef<void(TaskProgress)> reportProgress) -> void override {
         const int totalFrames = params_.endFrame - params_.startFrame + 1;
         
         for (int frame = params_.startFrame; frame <= params_.endFrame; ++frame) {
@@ -138,7 +139,7 @@ public:
     explicit ProxyGenerationTask(ProxyParams params)
         : params_(std::move(params)) {}
     
-    auto Execute(CancelToken& cancelToken, std::function<void(TaskProgress)> reportProgress) -> void override {
+    auto Execute(CancelToken& cancelToken, ArtifactFunctionRef<void(TaskProgress)> reportProgress) -> void override {
         // Proxy生成処理（サンプル）
         const int totalSteps = 10;
         
@@ -196,7 +197,7 @@ public:
         : type_(type)
         , targetPath_(std::move(targetPath)) {}
     
-    auto Execute(CancelToken& cancelToken, std::function<void(TaskProgress)> reportProgress) -> void override {
+    auto Execute(CancelToken& cancelToken, ArtifactFunctionRef<void(TaskProgress)> reportProgress) -> void override {
         const int totalSteps = 20;
         
         for (int step = 0; step < totalSteps; ++step) {

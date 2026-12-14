@@ -254,7 +254,7 @@ public:
   /// Taskの実行本体。例外を投げるとFailed扱いになる。
   /// </summary>
   virtual auto Execute(CancelToken &cancelToken,
-                       std::function<void(TaskProgress)> reportProgress)
+                       ArtifactFunctionRef<void(TaskProgress)> reportProgress)
       -> void = 0;
 
   /// <summary>
