@@ -1,6 +1,5 @@
 module;
 #include <chrono>
-#include <functional>
 #include <thread>
 #include <utility>
 #include <QString>
