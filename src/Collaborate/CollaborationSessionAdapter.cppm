@@ -10,6 +10,7 @@ module;
 
 export module Collaborate.SessionAdapter;
 
+import Core.ArtifactFunction;
 import Network.CollaborationWebSocket;
 import Collaborate.Session;
 import Collaborate.Operations;
@@ -46,22 +47,22 @@ public:
     }
     [[nodiscard]] const QString& projectId() const noexcept { return projectId_; }
 
-    void setParticipantsChangedCallback(std::function<void()> callback) {
+    void setParticipantsChangedCallback(ArtifactFunction<void()> callback) {
         participantsChangedCallback_ = std::move(callback);
     }
 
     void setLockStateChangedCallback(
-        std::function<void(const QString&)> callback) {
+        ArtifactFunction<void(const QString&)> callback) {
         lockStateChangedCallback_ = std::move(callback);
     }
 
     void setOperationAppliedCallback(
-        std::function<void(const CollabOperationData&)> callback) {
+        ArtifactFunction<void(const CollabOperationData&)> callback) {
         operationAppliedCallback_ = std::move(callback);
     }
 
     void setRemoteOperationValidator(
-        std::function<bool(const CollabOperationData&)> validator) {
+        ArtifactFunction<bool(const CollabOperationData&)> validator) {
         remoteOperationValidator_ = std::move(validator);
     }
 
@@ -233,10 +234,10 @@ private:
     CollaborationSession& session_;
     QString projectId_;
     Array<QMetaObject::Connection> connections_;
-    std::function<void()> participantsChangedCallback_;
-    std::function<void(const QString&)> lockStateChangedCallback_;
-    std::function<void(const CollabOperationData&)> operationAppliedCallback_;
-    std::function<bool(const CollabOperationData&)> remoteOperationValidator_;
+    ArtifactFunction<void()> participantsChangedCallback_;
+    ArtifactFunction<void(const QString&)> lockStateChangedCallback_;
+    ArtifactFunction<void(const CollabOperationData&)> operationAppliedCallback_;
+    ArtifactFunction<bool(const CollabOperationData&)> remoteOperationValidator_;
 };
 
 } // namespace ArtifactCore

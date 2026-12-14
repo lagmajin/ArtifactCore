@@ -10,6 +10,7 @@ module;
 
 export module EnvironmentVariable.Expansion;
 
+import Core.ArtifactFunction;
 import EnvironmentVariable;
 
 export namespace ArtifactCore {
@@ -20,7 +21,7 @@ struct ExpansionContext {
     double frame = 0.0;
     double fps = 30.0;
     /// env マネージャより優先される解決器 (プロジェクト変数等)。nullptr 可。
-    std::function<QString(const QString&)> customResolver;
+    ArtifactFunction<QString(const QString&)> customResolver;
 };
 
 /// 入力に展開マーカー ($ ) を含むか。ホットパスのガード用。

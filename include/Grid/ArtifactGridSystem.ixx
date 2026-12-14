@@ -17,6 +17,7 @@ module;
 
 export module Artifact.Grid.System;
 
+import Core.ArtifactFunction;
 import Particle;
 import Color.Float;
 import Container.NamedVector;
@@ -193,7 +194,7 @@ struct GridDescriptor {
     float labelFontSize = 9.0f;
     bool snapEnabled = true;
     float snapPriority = 1.0f;
-    std::function<std::vector<GridLine>(const GridDescriptor&,
+    ArtifactFunction<std::vector<GridLine>(const GridDescriptor&,
                                         const GridViewTransform&)> customGenerator;
 };
 
