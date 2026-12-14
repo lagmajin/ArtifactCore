@@ -14,6 +14,7 @@ export module Core.Diagnostics.FallbackPolicy;
 import Utils.Optional;
 import Container.NamedVector;
 import Container.Debug;
+import Core.ArtifactFunctionRef;
 
 export namespace ArtifactCore {
 
@@ -115,8 +116,8 @@ private:
 
 template<typename T>
 inline Optional<T> tryFallbackPolicy(FallbackCategory category,
-    std::function<Optional<T>()> resolver,
-    std::function<T()> fallback,
+    ArtifactFunctionRef<Optional<T>()> resolver,
+    ArtifactFunctionRef<T()> fallback,
     const QString& originalId)
 {
     auto* tracker = FallbackTracker::instance();

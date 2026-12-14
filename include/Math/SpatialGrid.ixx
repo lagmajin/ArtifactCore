@@ -9,6 +9,7 @@ module;
 export module Math.SpatialGrid;
 
 import Particle;
+import Core.ArtifactFunctionRef;
 
 namespace ArtifactCore {
 
@@ -44,7 +45,7 @@ public:
      * @param radius Search radius
      * @param callback Function called for each neighbor index found
      */
-    void query(const float3& position, float radius, std::function<void(size_t)> callback) const {
+    void query(const float3& position, float radius, ArtifactFunctionRef<void(size_t)> callback) const {
         if (grid_.empty()) return;
 
         int minX = static_cast<int>(std::floor((position.x - radius) / cellSize_));

@@ -14,6 +14,8 @@ module;
 
 export module Core.Thread.BackgroundTaskRuntime;
 
+import Core.ArtifactFunctionRef;
+
 // import Core.Define; // Module not found
 // import Core.Time.Rational; // Module not found
 
@@ -286,7 +288,7 @@ public:
   }
 
 protected:
-  void UpdateSnapshot(std::function<void(TaskSnapshot &)> update) {
+  void UpdateSnapshot(ArtifactFunctionRef<void(TaskSnapshot &)> update) {
     std::lock_guard<std::mutex> lock(snapshotMutex_);
     update(snapshot_);
   }
