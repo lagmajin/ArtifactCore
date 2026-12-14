@@ -765,7 +765,6 @@ public:
             !solver->setGridOrigin(solverGridOriginX, solverGridOriginY)) {
             return nullptr;
         }
-        solver->setBoundaryFriction(0.25f);
         solver->setMaterial(youngModulus, poissonRatio);
         if (!solver->setConstitutiveModel(
                 MpmConstitutiveModel::GranularDruckerPrager) ||

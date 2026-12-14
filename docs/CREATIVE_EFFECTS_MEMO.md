@@ -23,7 +23,7 @@ Given a target output coordinate $(x, y)$ and center $(cx, cy)$:
 5. Fetch pixel using bilinear interpolation from $(sx, sy)$.
 
 ### Implementation Details
-- Declared in: [Distortion.ixx](file:///x:/Dev/ArtifactStudio/ArtifactCore/include/ImageProcessing/Distortion.ixx)
+- Declared in: [Distortion.ixx](../include/ImageProcessing/Distortion.ixx)
 - Implemented in: [Distortion.cpp](../src/ImageProcessing/Distortion.cpp)
 - Integrated into `makeKaleidoscope(...)` and available as a standard `DisplacementFunc`.
 
@@ -63,6 +63,6 @@ For each pixel $(x, y)$:
    - Color: output `(original * factor)`.
 
 ### Implementation Details
-- Interface Partition: [Halftone.ixx](file:///x:/Dev/ArtifactStudio/ArtifactCore/include/ImageProcessing/Halftone.ixx)
-- Implementation Module: [Halftone.cppm](file:///x:/Dev/ArtifactStudio/ArtifactCore/src/ImageProcessing/Halftone.cppm)
-- Exported via [AbstractImageEffect.ixx](file:///x:/Dev/ArtifactStudio/ArtifactCore/include/ImageProcessing/AbstractImageEffect.ixx) under partition `:Halftone`. It is automatically visible by importing the core `ImageProcessing` module.
+- Interface Partition: [Halftone.ixx](../include/ImageProcessing/Halftone.ixx)
+- Implementation Module: [Halftone.cppm](../src/ImageProcessing/Halftone.cpp)
+- Exported via [AbstractImageEffect.ixx](../include/ImageProcessing/AbstractImageEffect.ixx) under partition `:Halftone`. It is automatically visible by importing the core `ImageProcessing` module.

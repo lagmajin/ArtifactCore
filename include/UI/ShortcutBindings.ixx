@@ -221,7 +221,56 @@ enum class ShortcutId {
     LayerEditorShapeExtrude = 196,
     LayerEditorShapeToggleClosed = 197,
     LayerEditorShapeSelectAll = 198,
-    Count = 199
+    // Timeline search navigation. Appended after the original list so the
+    // persisted ordinals above stay stable.
+    TimelineFindNext = 199,
+    TimelineFindPrevious = 200,
+    TimelineFindNextEnter = 201,
+    TimelineFindNextEnterPad = 202,
+    TimelineFindPreviousEnter = 203,
+    TimelineFindPreviousEnterPad = 204,
+    // Workspace mode quick switch. Appended after the original list so the
+    // persisted ordinals above stay stable.
+    WorkspaceDefaultMode = 205,
+    WorkspaceAnimationMode = 206,
+    WorkspaceCompositingMode = 207,
+    WorkspaceAudioMode = 208,
+    // Command palette toggle. Appended after the original list so the
+    // persisted ordinals above stay stable.
+    CommandPaletteToggle = 209,
+    // Focus mode / immersive dock toggles. Appended after the original
+    // list so the persisted ordinals above stay stable.
+    FocusModeToggle = 210,
+    FocusModeExit = 211,
+    DockImmersiveToggle = 212,
+    // Focus-mode review transport. Appended after the original list so
+    // the persisted ordinals above stay stable.
+    FocusReviewPlayToggle = 213,
+    FocusReviewStepPrevious = 214,
+    FocusReviewStepNext = 215,
+    // Curve editor view/selection toggles. Appended after the original
+    // list so the persisted ordinals above stay stable.
+    CurveEditorToggleBufferCurve = 216,
+    CurveEditorToggleNormalizedView = 217,
+    CurveEditorFrameSelection = 218,
+    CurveEditorSelectAllKeys = 219,
+    CurveEditorClearSelection = 220,
+    CurveEditorSetKeyValuePrompt = 221,
+    CurveEditorSetKeyFramePrompt = 222,
+    CurveEditorDeleteKeys = 223,
+    CurveEditorDeleteKeysBackspace = 224,
+    CurveEditorDeleteKeysX = 225,
+    CurveEditorCopyKeys = 226,
+    CurveEditorPasteKeys = 227,
+    CurveEditorCloneKeys = 228,
+    // Backspace variant of layer deletion. Appended after the original
+    // list so the persisted ordinals above stay stable.
+    LayerDeleteSelectedBackspace = 229,
+    // Timeline work-area in/out. Appended after the original list so the
+    // persisted ordinals above stay stable.
+    TimelineSetWorkAreaStart = 230,
+    TimelineSetWorkAreaEnd = 231,
+    Count = 232
 };
 
 QString shortcutDisplayName(ShortcutId id);
@@ -241,7 +290,10 @@ public:
     bool loadFromJson(const QJsonObject& json);
 
     bool matches(const QKeyEvent* event, ShortcutId id) const;
+    bool matchesInContext(const QKeyEvent* event, ShortcutId id,
+                          const QString& activeContext) const;
     QString shortcutText(ShortcutId id) const;
+    QString shortcutContext(ShortcutId id) const;
 
 private:
     ShortcutBindings();

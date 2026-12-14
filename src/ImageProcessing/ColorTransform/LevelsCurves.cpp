@@ -283,7 +283,7 @@ double LevelsEffect::transformValue(double value) const {
 
 class CurveChannel::Impl {
 public:
-    QVector<CurvePoint> points;
+    QVector<LevelsCurvePoint> points;
     
     Impl() {
         reset();
@@ -291,8 +291,8 @@ public:
     
     void reset() {
         points.clear();
-        points.append(CurvePoint(0.0, 0.0));
-        points.append(CurvePoint(1.0, 1.0));
+        points.append(LevelsCurvePoint(0.0, 0.0));
+        points.append(LevelsCurvePoint(1.0, 1.0));
     }
 };
 
@@ -307,7 +307,7 @@ CurveChannel::~CurveChannel() {
 }
 
 void CurveChannel::addPoint(const QPointF& point) {
-    impl_->points.append(CurvePoint(point));
+    impl_->points.append(LevelsCurvePoint(point));
     normalize();
 }
 
@@ -336,14 +336,14 @@ int CurveChannel::pointCount() const {
     return impl_->points.size();
 }
 
-CurvePoint CurveChannel::pointAt(int index) const {
+LevelsCurvePoint CurveChannel::pointAt(int index) const {
     if (index >= 0 && index < impl_->points.size()) {
         return impl_->points[index];
     }
-    return CurvePoint();
+    return LevelsCurvePoint();
 }
 
-QVector<CurvePoint> CurveChannel::points() const {
+QVector<LevelsCurvePoint> CurveChannel::points() const {
     return impl_->points;
 }
 
@@ -376,7 +376,7 @@ void CurveChannel::invert() {
 void CurveChannel::normalize() {
     // X座標でソート
     std::sort(impl_->points.begin(), impl_->points.end(),
-              [](const CurvePoint& a, const CurvePoint& b) {
+              [](const LevelsCurvePoint& a, const LevelsCurvePoint& b) {
                   return a.point.x() < b.point.x();
               });
 }

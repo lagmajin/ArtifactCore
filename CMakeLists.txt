@@ -64,9 +64,20 @@ set(CORE_IMPL ${ARTIFACTCORE_IMPL_SOURCES})
 # extracted domain lists below are rooted at ArtifactCore itself.  Normalize
 # both manifest lists before the domain split so list(REMOVE_ITEM) compares
 # the same paths and a module is owned by exactly one target.
+# Lexical path normalization (no filesystem canonicalization per file).
+# Source trees contain no symlinks, so this matches file(REAL_PATH) results
+# for every path the manifest produces, at string-operation cost.
+function(_artifact_normalize_source_path _input _output)
+    set(_path_value "${_input}")
+    cmake_path(ABSOLUTE_PATH _path_value
+               BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+               OUTPUT_VARIABLE _abs_path NORMALIZE)
+    set(${_output} "${_abs_path}" PARENT_SCOPE)
+endfunction()
+
 set(_artifact_normalized_core_modules)
 foreach(_artifact_source IN LISTS CORE_MODULES)
-    file(REAL_PATH "${_artifact_source}" _artifact_normalized_source)
+    _artifact_normalize_source_path("${_artifact_source}" _artifact_normalized_source)
     list(APPEND _artifact_normalized_core_modules "${_artifact_normalized_source}")
 endforeach()
 set(CORE_MODULES ${_artifact_normalized_core_modules})
@@ -79,7 +90,7 @@ set_source_files_properties(${CORE_MODULES} PROPERTIES LANGUAGE CXX)
 
 set(_artifact_normalized_core_impl)
 foreach(_artifact_source IN LISTS CORE_IMPL)
-    file(REAL_PATH "${_artifact_source}" _artifact_normalized_source)
+    _artifact_normalize_source_path("${_artifact_source}" _artifact_normalized_source)
     list(APPEND _artifact_normalized_core_impl "${_artifact_normalized_source}")
 endforeach()
 set(CORE_IMPL ${_artifact_normalized_core_impl})
@@ -178,6 +189,36 @@ set_source_files_properties(
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Control/MidiInput.cpp"
     PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 
+# Precomputed normalized-path -> owning-domain maps for the reference
+# resolution loops below. Building these once replaces per-entry nested
+# scans that canonicalized every candidate path with file(REAL_PATH).
+set(_artifact_norm_modules_paths "")
+set(_artifact_norm_modules_domains "")
+set(_artifact_norm_impl_paths "")
+set(_artifact_norm_impl_domains "")
+get_cmake_property(_artifact_precompute_vars VARIABLES)
+foreach(_artifact_precompute_var IN LISTS _artifact_precompute_vars)
+    if(_artifact_precompute_var MATCHES "^ARTIFACTCORE_(.+)_MODULES$")
+        string(REGEX REPLACE "^ARTIFACTCORE_(.+)_MODULES$" "\\1"
+            _artifact_precompute_domain "${_artifact_precompute_var}")
+        foreach(_artifact_precompute_path IN LISTS ${_artifact_precompute_var})
+            _artifact_normalize_source_path("${_artifact_precompute_path}"
+                _artifact_precompute_norm)
+            list(APPEND _artifact_norm_modules_paths "${_artifact_precompute_norm}")
+            list(APPEND _artifact_norm_modules_domains "${_artifact_precompute_domain}")
+        endforeach()
+    elseif(_artifact_precompute_var MATCHES "^ARTIFACTCORE_(.+)_IMPL$")
+        string(REGEX REPLACE "^ARTIFACTCORE_(.+)_IMPL$" "\\1"
+            _artifact_precompute_domain "${_artifact_precompute_var}")
+        foreach(_artifact_precompute_path IN LISTS ${_artifact_precompute_var})
+            _artifact_normalize_source_path("${_artifact_precompute_path}"
+                _artifact_precompute_norm)
+            list(APPEND _artifact_norm_impl_paths "${_artifact_precompute_norm}")
+            list(APPEND _artifact_norm_impl_domains "${_artifact_precompute_domain}")
+        endforeach()
+    endif()
+endforeach()
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArtifactCoreModuleReferences.cmake")
 # Math.Random re-exports Math.RandomStream (`export import`), so an
 # implementation unit that reaches Math.Random through an intermediate module
@@ -199,6 +240,33 @@ foreach(_artifact_random_import_reference IN LISTS
     set_property(SOURCE "${_artifact_random_source}" APPEND PROPERTY
         OBJECT_DEPENDS
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Math/RandomStream.ixx.obj")
+endforeach()
+# Precompute domain/ownership lookups once. The per-file resolution below
+# used to enumerate every CMake variable (and, for ownership, every domain
+# source list) for each implementation file: ~600k regex evaluations per
+# configure. The maps below preserve the original first-match-in-VARIABLES
+# order semantics; lookups are list(FIND) calls.
+set(_artifact_domain_target_by_upper_names)
+set(_artifact_domain_target_by_upper)
+set(_artifact_impl_owner_paths)
+set(_artifact_impl_owner_targets)
+get_cmake_property(_artifact_all_core_variables VARIABLES)
+foreach(_artifact_domain_var IN LISTS _artifact_all_core_variables)
+    if(_artifact_domain_var MATCHES "^ARTIFACTCORE_(.+)_IMPL$")
+        string(REGEX REPLACE "^ARTIFACTCORE_(.+)_IMPL$" "\\1" _artifact_domain "${_artifact_domain_var}")
+        string(TOUPPER "${_artifact_domain}" _artifact_domain_upper)
+        list(APPEND _artifact_domain_target_by_upper_names "${_artifact_domain_upper}")
+        list(APPEND _artifact_domain_target_by_upper "ArtifactCore${_artifact_domain}.dir")
+        foreach(_artifact_domain_source IN LISTS ${_artifact_domain_var})
+            file(RELATIVE_PATH _artifact_domain_relative
+                "${CMAKE_CURRENT_SOURCE_DIR}" "${_artifact_domain_source}")
+            list(FIND _artifact_impl_owner_paths "${_artifact_domain_relative}" _artifact_owner_existing)
+            if(_artifact_owner_existing EQUAL -1)
+                list(APPEND _artifact_impl_owner_paths "${_artifact_domain_relative}")
+                list(APPEND _artifact_impl_owner_targets "ArtifactCore${_artifact_domain}.dir")
+            endif()
+        endforeach()
+    endif()
 endforeach()
 foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_REFERENCES)
     string(REPLACE "|" ";" _artifact_module_fields "${_artifact_module_reference}")
@@ -349,8 +417,7 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
     elseif(_artifact_impl_relative STREQUAL "src/Core/FastSettingsStore.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY
             COMPILE_OPTIONS
-                "/reference;Core.FastSettingsStore=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.FastSettingsStore.ifc"
-                [=[/reference;std=CMakeFiles\\__cmake_cxx23.dir\\artifact_std.ifc]=])
+                "/reference;Core.FastSettingsStore=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.FastSettingsStore.ifc")
     elseif(_artifact_impl_relative STREQUAL "src/Color/ColorSwatch.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY
             COMPILE_OPTIONS
@@ -367,8 +434,7 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
     elseif(_artifact_impl_relative STREQUAL "src/Diagnostics/CrashHandler.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY
             COMPILE_OPTIONS
-                "/reference;Diagnostics.CrashHandler=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Diagnostics.CrashHandler.ifc"
-                [=[/reference;std=CMakeFiles\\__cmake_cxx23.dir\\artifact_std.ifc]=])
+                "/reference;Diagnostics.CrashHandler=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Diagnostics.CrashHandler.ifc")
     elseif(_artifact_impl_relative STREQUAL "src/Core/Position2D.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY
             COMPILE_OPTIONS
@@ -827,8 +893,7 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
             "/reference;Image.Cryptomatte.Pixel=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Image.Cryptomatte.Pixel.ifc")
     elseif(_artifact_impl_relative STREQUAL "src/Render/RenderStatics.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
-            "/reference;Render.Statics=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Render.Statics.ifc"
-            [=[/reference;std=CMakeFiles\\__cmake_cxx23.dir\\artifact_std.ifc]=])
+            "/reference;Render.Statics=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Render.Statics.ifc")
     elseif(_artifact_impl_relative STREQUAL "src/Render/RenderJobModel.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
             "/reference;Render.JobModel=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Render.JobModel.ifc"
@@ -925,7 +990,6 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
     elseif(_artifact_impl_relative STREQUAL "src/Graphics/ParticleRenderer.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
             "/reference;Graphics.ParticleRenderer=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Graphics.ParticleRenderer.ifc"
-            [=[/reference;std=CMakeFiles\\__cmake_cxx23.dir\\artifact_std.ifc]=]
             "/reference;Frame.Debug=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Frame.Debug.ifc"
             "/reference;Graphics.GPUcomputeContext=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Graphics.GPUcomputeContext.ifc"
             "/reference;Graphics.GPU.Info=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Graphics.GPU.Info.ifc"
@@ -934,7 +998,6 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
     elseif(_artifact_impl_relative STREQUAL "src/Graphics/MeshRenderer.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
             "/reference;Graphics.MeshRenderer=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Graphics.MeshRenderer.ifc"
-            [=[/reference;std=CMakeFiles\\__cmake_cxx23.dir\\artifact_std.ifc]=]
             "/reference;Core.Light=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.Light.ifc"
             "/reference;Frame.Debug=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Frame.Debug.ifc"
             "/reference;Graphics.GPUcomputeContext=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Graphics.GPUcomputeContext.ifc"
@@ -949,18 +1012,9 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY OBJECT_DEPENDS
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Artifact.ShaderNode.Core.ifc"
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.Parallel.ifc")
-        if(ARTIFACT_COMPILER_CLANG_CL)
-            # Asset.Database and AssetType are provided by the split asset
-            # target rather than ArtifactCore's own module file set. Expose
-            # those PCMs explicitly to this implementation unit without
-            # creating a target-level dependency cycle back to ArtifactCore.
-            set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
-                "-fmodule-file=Asset.Database=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/Asset.Database.pcm"
-                "-fmodule-file=AssetType=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/AssetType.pcm")
-            set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY OBJECT_DEPENDS
-                "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/include/Asset/AssetDatabase.ixx.obj"
-                "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreAsset.dir/include/Asset/AssetType.ixx.obj")
-        endif()
+        # Asset.Database/AssetType used to live in the split asset target
+        # and needed explicit PCM edges here; both modules are now owned
+        # by this aggregate target, so same-target dyndep resolves them.
     elseif(_artifact_impl_relative STREQUAL "src/ImageProcessing/NoiseImageGenerator.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
             "/reference;Generator=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Generator.ifc"
@@ -1307,7 +1361,6 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
     elseif(_artifact_impl_relative STREQUAL "src/Layer/LayerMatte.cpp")
         set_property(SOURCE "${_artifact_impl_file}" APPEND PROPERTY COMPILE_OPTIONS
             "/reference;Layer.Matte=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Layer.Matte.ifc"
-            [=[/reference;std=CMakeFiles\\__cmake_cxx23.dir\\artifact_std.ifc]=]
              "/reference;Color.Luminance=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Color.Luminance.ifc"
              "/reference;FloatRGBA=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/FloatRGBA.ifc"
              "/reference;Container.NamedVector=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Container.NamedVector.ifc"
@@ -1848,6 +1901,7 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
             "/reference;ArtifactCore.ImageProcessing.OpenCV.RotoBrushEngine=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/ArtifactCore.ImageProcessing.OpenCV.RotoBrushEngine.ifc"
             "/reference;Core.Parallel=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.Parallel.ifc")
     elseif(_artifact_impl_relative STREQUAL "src/ImageProcessing/ChromaSpreadGlow.cpp" OR
+           _artifact_impl_relative STREQUAL "src/ImageProcessing/AnamorphicFlare.cpp" OR
            _artifact_impl_relative STREQUAL "src/ImageProcessing/OpenCV/AffineCV.cpp" OR
            _artifact_impl_relative STREQUAL "src/ImageProcessing/Duotone.cpp" OR
            _artifact_impl_relative STREQUAL "src/ImageProcessing/Echo.cpp" OR
@@ -2067,7 +2121,6 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
             "/reference;Core.ArtifactString=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.ArtifactString.ifc"
             "/reference;Core.Diagnostics.FallbackPolicy=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.Diagnostics.FallbackPolicy.ifc"
             "/reference;Core.Parallel=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.Parallel.ifc"
-            [=[/reference;std=CMakeFiles\\__cmake_cxx23.dir\\artifact_std.ifc]=]
             "/reference;Graphics.Effect.Creative=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Graphics.Effect.Creative.ifc"
             "/reference;Math.Noise=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Math.Noise.ifc"
             "/reference;Memory.SharedPtr=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Memory.SharedPtr.ifc"
@@ -2390,41 +2443,28 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
                 "/reference;Configuration.LayeredConfigStore=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreConfiguration.dir/Configuration.LayeredConfigStore.ifc")
     endif()
     set(_artifact_module_provider_target_dir "ArtifactCore.dir")
-    file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/${_artifact_interface_relative}" _artifact_expected_interface)
+    _artifact_normalize_source_path("${CMAKE_CURRENT_SOURCE_DIR}/${_artifact_interface_relative}" _artifact_expected_interface)
     set(_artifact_interface_owner_found OFF)
-    get_cmake_property(_artifact_core_variables VARIABLES)
-    foreach(_artifact_domain_var IN LISTS _artifact_core_variables)
-        if(_artifact_domain_var MATCHES "^ARTIFACTCORE_(.+)_MODULES$")
-            foreach(_artifact_domain_interface IN LISTS ${_artifact_domain_var})
-                file(REAL_PATH "${_artifact_domain_interface}" _artifact_actual_interface)
-                if(_artifact_actual_interface STREQUAL _artifact_expected_interface)
-                    set(_artifact_interface_owner_found ON)
-                    string(REGEX REPLACE "^ARTIFACTCORE_(.+)_MODULES$" "\\1" _artifact_domain "${_artifact_domain_var}")
-                    set(_artifact_module_provider_target_dir "ArtifactCore${_artifact_domain}.dir")
-                    break()
-                endif()
-            endforeach()
-            if(NOT _artifact_module_provider_target_dir STREQUAL "ArtifactCore.dir")
-                break()
-            endif()
-        endif()
-    endforeach()
+    list(FIND _artifact_norm_modules_paths "${_artifact_expected_interface}" _artifact_owner_index)
+    if(_artifact_owner_index GREATER_EQUAL 0)
+        set(_artifact_interface_owner_found ON)
+        list(GET _artifact_norm_modules_domains ${_artifact_owner_index} _artifact_domain)
+        set(_artifact_module_provider_target_dir "ArtifactCore${_artifact_domain}.dir")
+    endif()
+    if(_artifact_interface_relative STREQUAL "include/Core/ArtifactFunction.ixx")
+        # Owned by ArtifactCoreEnvironment (see ENVIRONMENT_MODULES below);
+        # explicit references must point at that target's IFC.
+        set(_artifact_module_provider_target_dir "ArtifactCoreEnvironment.dir")
+    endif()
     string(REGEX REPLACE "^src/([^/]+)/.*$" "\\1" _artifact_source_domain "${_artifact_impl_relative}")
     string(TOUPPER "${_artifact_source_domain}" _artifact_source_domain_upper)
     if(DEFINED ARTIFACTCORE_${_artifact_source_domain_upper}_IMPL)
         set(_artifact_dependency_target_dir "ArtifactCore${_artifact_source_domain}.dir")
     endif()
-    get_cmake_property(_artifact_core_variables VARIABLES)
-    foreach(_artifact_domain_var IN LISTS _artifact_core_variables)
-        if(_artifact_domain_var MATCHES "^ARTIFACTCORE_(.+)_IMPL$")
-            string(REGEX REPLACE "^ARTIFACTCORE_(.+)_IMPL$" "\\1" _artifact_domain "${_artifact_domain_var}")
-            string(TOUPPER "${_artifact_domain}" _artifact_domain_upper)
-            if(_artifact_domain_upper STREQUAL _artifact_source_domain_upper)
-                set(_artifact_dependency_target_dir "ArtifactCore${_artifact_domain}.dir")
-                break()
-            endif()
-        endif()
-    endforeach()
+    list(FIND _artifact_domain_target_by_upper_names "${_artifact_source_domain_upper}" _artifact_domain_idx)
+    if(NOT _artifact_domain_idx EQUAL -1)
+        list(GET _artifact_domain_target_by_upper ${_artifact_domain_idx} _artifact_dependency_target_dir)
+    endif()
     if(_artifact_impl_relative MATCHES "^src/AI/")
         set(_artifact_dependency_target_dir "ArtifactCoreAI.dir")
     elseif(_artifact_impl_relative MATCHES "^src/Analyze/")
@@ -2434,6 +2474,8 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
         set(_artifact_dependency_target_dir "ArtifactCoreConfiguration.dir")
     elseif(_artifact_impl_relative MATCHES "^src/Asset/")
         set(_artifact_dependency_target_dir "ArtifactCoreAsset.dir")
+    elseif(_artifact_interface_relative MATCHES "^include/EnvironmentVariable/")
+        set(_artifact_dependency_target_dir "ArtifactCoreEnvironment.dir")
     elseif(_artifact_impl_relative MATCHES "^src/Audio/")
         set(_artifact_dependency_target_dir "ArtifactCoreAudio.dir")
     elseif(_artifact_impl_relative STREQUAL "src/Codec/FFMpegAudioDecoder.cpp")
@@ -2491,23 +2533,10 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
     # Resolve the owning split target from its explicit implementation list.
     # This keeps the BMI/object dependency aligned when a domain is moved out
     # of the aggregate target, without maintaining a second path-based map.
-    get_cmake_property(_artifact_core_variables VARIABLES)
-    foreach(_artifact_domain_var IN LISTS _artifact_core_variables)
-        if(_artifact_domain_var MATCHES "^ARTIFACTCORE_(.+)_IMPL$")
-            foreach(_artifact_domain_source IN LISTS ${_artifact_domain_var})
-                file(RELATIVE_PATH _artifact_domain_relative
-                    "${CMAKE_CURRENT_SOURCE_DIR}" "${_artifact_domain_source}")
-                if(_artifact_domain_relative STREQUAL _artifact_impl_relative)
-                    string(REGEX REPLACE "^ARTIFACTCORE_(.+)_IMPL$" "\\1" _artifact_domain "${_artifact_domain_var}")
-                    set(_artifact_dependency_target_dir "ArtifactCore${_artifact_domain}.dir")
-                    break()
-                endif()
-            endforeach()
-            if(NOT _artifact_dependency_target_dir STREQUAL "ArtifactCore.dir")
-                break()
-            endif()
-        endif()
-    endforeach()
+    list(FIND _artifact_impl_owner_paths "${_artifact_impl_relative}" _artifact_owner_idx)
+    if(NOT _artifact_owner_idx EQUAL -1)
+        list(GET _artifact_impl_owner_targets ${_artifact_owner_idx} _artifact_dependency_target_dir)
+    endif()
     if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja" AND
        NOT _artifact_impl_relative STREQUAL "src/Scene/SceneNode.cpp")
         # Every implementation unit above is scanner-disabled because MSVC's
@@ -2566,6 +2595,31 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
     endif()
 endforeach()
 
+# Core.ArtifactFunction is owned by ArtifactCoreEnvironment, so scanner-
+# disabled implementation units whose primary interfaces import it can no
+# longer resolve it through the aggregate target's own output directory.
+# Attach the explicit reference (and producer ordering) to those units.
+if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
+    foreach(_artifact_function_consumer IN ITEMS
+            "src/Diagnostics/CrashHandler.cpp"
+            "src/Property/AbstractProperty.cpp"
+            "src/Script/AngelScript/AngelScriptEngine.cpp"
+            "src/Script/AngelScript/AngelScriptBehaviour.cpp"
+            "src/Script/Python/CorePythonAPI.cpp"
+            "src/Script/Python/PythonEngine.cpp"
+            "src/Script/CSharpScriptEngine.cpp"
+            "src/Network/CollaborationWebSocket.cpp"
+            "src/Media/MediaPlaybackController.cpp"
+            "src/Media/MediaEditorController.cpp")
+        set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/${_artifact_function_consumer}"
+            APPEND PROPERTY COMPILE_OPTIONS
+                "/reference;Core.ArtifactFunction=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreEnvironment.dir/Core.ArtifactFunction.ifc")
+        set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/${_artifact_function_consumer}"
+            APPEND PROPERTY OBJECT_DEPENDS
+                "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreEnvironment.dir/include/Core/ArtifactFunction.ixx.obj")
+    endforeach()
+endif()
+
 # MSVC's Ninja generator cannot infer imports for the scanner-disabled
 # implementation attachments above.  Resolve the explicit imported-module
 # table to each provider's IFC and attach both the compile reference and its
@@ -2592,49 +2646,27 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
         endif()
 
         set(_artifact_import_provider_target_dir "ArtifactCore.dir")
-        file(REAL_PATH
-            "${CMAKE_CURRENT_SOURCE_DIR}/${_artifact_import_provider_relative}"
-            _artifact_import_expected_provider)
-        get_cmake_property(_artifact_import_variables VARIABLES)
-        foreach(_artifact_import_domain_var IN LISTS _artifact_import_variables)
-            if(_artifact_import_provider_relative MATCHES "^include/" AND
-               _artifact_import_domain_var MATCHES "^ARTIFACTCORE_(.+)_MODULES$")
-                foreach(_artifact_import_domain_path IN LISTS ${_artifact_import_domain_var})
-                    file(REAL_PATH "${_artifact_import_domain_path}"
-                        _artifact_import_actual_provider)
-                    if(_artifact_import_actual_provider STREQUAL
-                       _artifact_import_expected_provider)
-                        string(REGEX REPLACE "^ARTIFACTCORE_(.+)_MODULES$" "\\1"
-                            _artifact_import_domain "${_artifact_import_domain_var}")
-                        set(_artifact_import_provider_target_dir
-                            "ArtifactCore${_artifact_import_domain}.dir")
-                        break()
-                    endif()
-                endforeach()
-            elseif(_artifact_import_provider_relative MATCHES "^src/" AND
-                   _artifact_import_domain_var MATCHES "^ARTIFACTCORE_(.+)_IMPL$")
-                foreach(_artifact_import_domain_path IN LISTS ${_artifact_import_domain_var})
-                    file(REAL_PATH "${_artifact_import_domain_path}"
-                        _artifact_import_actual_provider)
-                    if(_artifact_import_actual_provider STREQUAL
-                       _artifact_import_expected_provider)
-                        string(REGEX REPLACE "^ARTIFACTCORE_(.+)_IMPL$" "\\1"
-                            _artifact_import_domain "${_artifact_import_domain_var}")
-                        set(_artifact_import_provider_target_dir
-                            "ArtifactCore${_artifact_import_domain}.dir")
-                        break()
-                    endif()
-                endforeach()
+        _artifact_normalize_source_path("${CMAKE_CURRENT_SOURCE_DIR}/${_artifact_import_provider_relative}" _artifact_import_expected_provider)
+        if(_artifact_import_provider_relative MATCHES "^include/")
+            list(FIND _artifact_norm_modules_paths "${_artifact_import_expected_provider}" _artifact_import_index)
+            if(_artifact_import_index GREATER_EQUAL 0)
+                list(GET _artifact_norm_modules_domains ${_artifact_import_index} _artifact_import_domain)
+                set(_artifact_import_provider_target_dir "ArtifactCore${_artifact_import_domain}.dir")
             endif()
-            if(NOT _artifact_import_provider_target_dir STREQUAL "ArtifactCore.dir")
-                break()
+        elseif(_artifact_import_provider_relative MATCHES "^src/")
+            list(FIND _artifact_norm_impl_paths "${_artifact_import_expected_provider}" _artifact_import_index)
+            if(_artifact_import_index GREATER_EQUAL 0)
+                list(GET _artifact_norm_impl_domains ${_artifact_import_index} _artifact_import_domain)
+                set(_artifact_import_provider_target_dir "ArtifactCore${_artifact_import_domain}.dir")
             endif()
-        endforeach()
+        endif()
         # The split target source manifests are declared later in this file,
         # so their owner lists are not available during this early reference
         # pass.  Resolve the established AI/configuration module directories
         # here; the remaining modules belong to the aggregate Core target.
-        if(_artifact_import_provider_relative STREQUAL "src/Audio/QtAudioBackend.cppm")
+        if(_artifact_import_provider_relative STREQUAL "include/Core/ArtifactFunction.ixx")
+            set(_artifact_import_provider_target_dir "ArtifactCoreEnvironment.dir")
+        elseif(_artifact_import_provider_relative STREQUAL "src/Audio/QtAudioBackend.cppm")
             set(_artifact_import_provider_target_dir "ArtifactCoreAudio.dir")
         elseif(_artifact_import_provider_relative STREQUAL "src/Image/FFmpegEncoder.Helpers.cpp")
             set(_artifact_import_provider_target_dir "ArtifactCoreVideo.dir")
@@ -2694,8 +2726,15 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
             set(_artifact_import_provider_target_dir "ArtifactCoreUI.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Audio/")
             set(_artifact_import_provider_target_dir "ArtifactCoreAudio.dir")
+        elseif(_artifact_import_provider_relative MATCHES "^include/Application/")
+            set(_artifact_import_provider_target_dir "ArtifactCoreConfiguration.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Configuration/")
             set(_artifact_import_provider_target_dir "ArtifactCoreConfiguration.dir")
+        elseif(_artifact_import_provider_relative STREQUAL "include/Asset/AssetType.ixx" OR
+               _artifact_import_provider_relative STREQUAL "include/Asset/AssetDatabase.ixx")
+            # Moved to the aggregate target; the Asset prefix below would
+            # resolve to the split target, which no longer compiles them.
+            set(_artifact_import_provider_target_dir "ArtifactCore.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Asset/")
             set(_artifact_import_provider_target_dir "ArtifactCoreAsset.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Mask/")
@@ -2716,6 +2755,8 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
             set(_artifact_import_provider_target_dir "ArtifactCorePlatform.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Project/")
             set(_artifact_import_provider_target_dir "ArtifactCoreProject.dir")
+        elseif(_artifact_import_provider_relative MATCHES "^include/EnvironmentVariable/")
+            set(_artifact_import_provider_target_dir "ArtifactCoreEnvironment.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Environment/")
             set(_artifact_import_provider_target_dir "ArtifactCoreEnvironment.dir")
         elseif(_artifact_import_provider_relative MATCHES "^include/Grid/")
@@ -2801,18 +2842,80 @@ endif()
 # the transitive IFC reference on each implementation unit explicitly; the
 # per-source table above is intentionally kept for direct dependencies, while
 # this content-based pass prevents omissions as new GPU consumers are added.
+# The content scans below read every CORE_IMPL file (plus its interface)
+# on each configure. Cache the import flags by path+mtime in the binary
+# dir and rescan only changed/new files; misses run the original scans.
+set(_artifact_gpu_cache_file
+    "${CMAKE_CURRENT_BINARY_DIR}/artifact-gpu-scan-cache.cmake")
+set(_artifact_gpu_cache_paths)
+set(_artifact_gpu_cache_data)
+if(EXISTS "${_artifact_gpu_cache_file}")
+    include("${CMAKE_CURRENT_BINARY_DIR}/artifact-gpu-scan-cache.cmake")
+endif()
+set(_artifact_gpu_cache_dirty OFF)
+set(_artifact_gpu_cache_new_paths)
+set(_artifact_gpu_cache_new_data)
 foreach(_artifact_gpu_impl IN LISTS CORE_IMPL)
-    unset(_artifact_gpu_context_imports)
-    file(STRINGS "${_artifact_gpu_impl}" _artifact_gpu_context_imports
-         REGEX "^[ \t]*import[ \t]+Graphics\\.GPUcomputeContext[ \t]*;")
+    string(REPLACE "\\" "/" _artifact_gpu_key "${_artifact_gpu_impl}")
     string(REPLACE "/src/" "/include/" _artifact_gpu_interface "${_artifact_gpu_impl}")
     string(REGEX REPLACE "\\.cpp$" ".ixx" _artifact_gpu_interface "${_artifact_gpu_interface}")
+    file(TIMESTAMP "${_artifact_gpu_impl}" _artifact_gpu_impl_mtime "%Y-%m-%d %H:%M:%S")
+    set(_artifact_gpu_iface_mtime "-")
     if(EXISTS "${_artifact_gpu_interface}")
-        file(STRINGS "${_artifact_gpu_interface}" _artifact_gpu_interface_imports
-             REGEX "^[ \t]*import[ \t]+Graphics\\.GPUcomputeContext[ \t]*;")
-        list(APPEND _artifact_gpu_context_imports ${_artifact_gpu_interface_imports})
+        file(TIMESTAMP "${_artifact_gpu_interface}" _artifact_gpu_iface_mtime "%Y-%m-%d %H:%M:%S")
     endif()
-    if(_artifact_gpu_context_imports)
+    list(FIND _artifact_gpu_cache_paths "${_artifact_gpu_key}" _artifact_gpu_cache_idx)
+    set(_artifact_gpu_hit FALSE)
+    set(_artifact_has_gpu_import FALSE)
+    set(_artifact_has_mpm_import FALSE)
+    if(NOT _artifact_gpu_cache_idx EQUAL -1)
+        list(GET _artifact_gpu_cache_data ${_artifact_gpu_cache_idx} _artifact_gpu_entry)
+        string(REPLACE "|" ";" _artifact_gpu_fields "${_artifact_gpu_entry}")
+        list(GET _artifact_gpu_fields 0 _artifact_gpu_cached_impl_mtime)
+        list(GET _artifact_gpu_fields 1 _artifact_gpu_cached_iface_mtime)
+        if(_artifact_gpu_cached_impl_mtime STREQUAL _artifact_gpu_impl_mtime AND
+           _artifact_gpu_cached_iface_mtime STREQUAL _artifact_gpu_iface_mtime)
+            set(_artifact_gpu_hit TRUE)
+            list(GET _artifact_gpu_fields 2 _artifact_gpu_cached_gpu)
+            list(GET _artifact_gpu_fields 3 _artifact_gpu_cached_mpm)
+            if(_artifact_gpu_cached_gpu STREQUAL "1")
+                set(_artifact_has_gpu_import TRUE)
+            endif()
+            if(_artifact_gpu_cached_mpm STREQUAL "1")
+                set(_artifact_has_mpm_import TRUE)
+            endif()
+        endif()
+    endif()
+    if(NOT _artifact_gpu_hit)
+        set(_artifact_gpu_cache_dirty ON)
+        unset(_artifact_gpu_context_imports)
+        file(STRINGS "${_artifact_gpu_impl}" _artifact_gpu_context_imports
+             REGEX "^[ \t]*import[ \t]+Graphics\\.GPUcomputeContext[ \t]*;")
+        if(EXISTS "${_artifact_gpu_interface}")
+            file(STRINGS "${_artifact_gpu_interface}" _artifact_gpu_interface_imports
+                 REGEX "^[ \t]*import[ \t]+Graphics\\.GPUcomputeContext[ \t]*;")
+            list(APPEND _artifact_gpu_context_imports ${_artifact_gpu_interface_imports})
+        endif()
+        if(_artifact_gpu_context_imports)
+            set(_artifact_has_gpu_import TRUE)
+        endif()
+        file(STRINGS "${_artifact_gpu_impl}" _artifact_mpm_compute_imports
+             REGEX "^[ \t]*import[ \t]+Graphics\\.MpmCompute[ \t]*;")
+        if(_artifact_mpm_compute_imports)
+            set(_artifact_has_mpm_import TRUE)
+        endif()
+    endif()
+    list(APPEND _artifact_gpu_cache_new_paths "${_artifact_gpu_key}")
+    set(_artifact_gpu_flag 0)
+    if(_artifact_has_gpu_import)
+        set(_artifact_gpu_flag 1)
+    endif()
+    set(_artifact_mpm_flag 0)
+    if(_artifact_has_mpm_import)
+        set(_artifact_mpm_flag 1)
+    endif()
+    list(APPEND _artifact_gpu_cache_new_data "${_artifact_gpu_impl_mtime}|${_artifact_gpu_iface_mtime}|${_artifact_gpu_flag}|${_artifact_mpm_flag}")
+    if(_artifact_has_gpu_import)
         set_property(SOURCE "${_artifact_gpu_impl}" APPEND PROPERTY
             COMPILE_OPTIONS
                 "/reference;Graphics.GPUCapabilities=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Graphics.GPUCapabilities.ifc"
@@ -2822,13 +2925,23 @@ foreach(_artifact_gpu_impl IN LISTS CORE_IMPL)
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Graphics/GPUCapabilities.ixx.obj"
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Graphics/GPUInfo.ixx.obj")
     endif()
-    file(STRINGS "${_artifact_gpu_impl}" _artifact_mpm_compute_imports
-         REGEX "^[ \t]*import[ \t]+Graphics\\.MpmCompute[ \t]*;")
-    if(_artifact_mpm_compute_imports)
+    if(_artifact_has_mpm_import)
         set_property(SOURCE "${_artifact_gpu_impl}" APPEND PROPERTY OBJECT_DEPENDS
             "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Graphics/MpmCompute.ixx.obj")
     endif()
 endforeach()
+if(_artifact_gpu_cache_dirty)
+    set(_artifact_cache_content "set(_artifact_gpu_cache_paths\n")
+    foreach(_artifact_cache_path IN LISTS _artifact_gpu_cache_new_paths)
+        string(APPEND _artifact_cache_content "    \"${_artifact_cache_path}\"\n")
+    endforeach()
+    string(APPEND _artifact_cache_content "    )\nset(_artifact_gpu_cache_data\n")
+    foreach(_artifact_cache_entry IN LISTS _artifact_gpu_cache_new_data)
+        string(APPEND _artifact_cache_content "    \"${_artifact_cache_entry}\"\n")
+    endforeach()
+    string(APPEND _artifact_cache_content "    )\n")
+    file(WRITE "${_artifact_gpu_cache_file}" "${_artifact_cache_content}")
+endif()
 
 # Split-domain targets emit their primary-interface BMIs under their own
 # target directory.  Override the aggregate-target fallback for these
@@ -3883,7 +3996,14 @@ list(REMOVE_ITEM CORE_IMPL ${ARTIFACTCORE_MATERIAL_IMPL})
 
 set(ARTIFACTCORE_ENVIRONMENT_MODULES
     "${CMAKE_CURRENT_SOURCE_DIR}/include/EnvironmentVariable/EnvironmentVariable.ixx"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/EnvironmentVariable/TokenExpansion.ixx")
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/EnvironmentVariable/TokenExpansion.ixx"
+    # Core.ArtifactFunction is owned here (not by the aggregate target) so
+    # TokenExpansion resolves it within this target: the aggregate links
+    # this target back, and a split->aggregate module edge cannot be
+    # expressed with target links. Aggregate consumers resolve it through
+    # the PUBLIC link from ArtifactCore to this target; the MSVC explicit
+    # reference passes below map this provider to this target's dir.
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Core/ArtifactFunction.ixx")
 set(ARTIFACTCORE_ENVIRONMENT_IMPL "${CMAKE_CURRENT_SOURCE_DIR}/src/EnvironmentVariable/EnvironmentVariable.cpp")
 list(REMOVE_ITEM CORE_MODULES ${ARTIFACTCORE_ENVIRONMENT_MODULES})
 list(REMOVE_ITEM CORE_IMPL ${ARTIFACTCORE_ENVIRONMENT_IMPL})
@@ -3955,21 +4075,49 @@ list(REMOVE_ITEM CORE_IMPL ${ARTIFACTCORE_COLLABORATE_IMPL})
 # ターゲット定義
 # ---------------------------------------------------------------------------
 
+# Rebuild the normalized-path -> owning-domain maps now that every
+# ARTIFACTCORE_<DOMAIN>_MODULES/IMPL list exists. The early precompute
+# above runs before those lists are defined (they are declared further
+# down this file), so its maps are empty and the lookups in this loop
+# would fall back to stale path-prefix chains.
+set(_artifact_norm_modules_paths "")
+set(_artifact_norm_modules_domains "")
+set(_artifact_norm_impl_paths "")
+set(_artifact_norm_impl_domains "")
+get_cmake_property(_artifact_precompute_vars VARIABLES)
+foreach(_artifact_precompute_var IN LISTS _artifact_precompute_vars)
+    if(_artifact_precompute_var MATCHES "^ARTIFACTCORE_(.+)_MODULES$")
+        string(REGEX REPLACE "^ARTIFACTCORE_(.+)_MODULES$" "\\1"
+            _artifact_precompute_domain "${_artifact_precompute_var}")
+        foreach(_artifact_precompute_path IN LISTS ${_artifact_precompute_var})
+            _artifact_normalize_source_path("${_artifact_precompute_path}"
+                _artifact_precompute_norm)
+            list(APPEND _artifact_norm_modules_paths "${_artifact_precompute_norm}")
+            list(APPEND _artifact_norm_modules_domains "${_artifact_precompute_domain}")
+        endforeach()
+    elseif(_artifact_precompute_var MATCHES "^ARTIFACTCORE_(.+)_IMPL$")
+        string(REGEX REPLACE "^ARTIFACTCORE_(.+)_IMPL$" "\\1"
+            _artifact_precompute_domain "${_artifact_precompute_var}")
+        foreach(_artifact_precompute_path IN LISTS ${_artifact_precompute_var})
+            _artifact_normalize_source_path("${_artifact_precompute_path}"
+                _artifact_precompute_norm)
+            list(APPEND _artifact_norm_impl_paths "${_artifact_precompute_norm}")
+            list(APPEND _artifact_norm_impl_domains "${_artifact_precompute_domain}")
+        endforeach()
+    endif()
+endforeach()
+
 # Finalize implementation-unit BMI ordering after all domain lists exist.
 foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_REFERENCES)
     string(REPLACE "|" ";" _artifact_module_fields "${_artifact_module_reference}")
     list(GET _artifact_module_fields 0 _artifact_impl_relative)
     list(GET _artifact_module_fields 2 _artifact_interface_relative)
     set(_artifact_impl_file "${CMAKE_CURRENT_SOURCE_DIR}/${_artifact_impl_relative}")
-    file(REAL_PATH "${_artifact_impl_file}" _artifact_impl_real)
+    _artifact_normalize_source_path("${_artifact_impl_file}" _artifact_impl_real)
     set(_artifact_owner_target_dir "ArtifactCore.dir")
-    get_cmake_property(_artifact_core_variables VARIABLES)
-    foreach(_artifact_domain_var IN LISTS _artifact_core_variables)
-        if(_artifact_domain_var MATCHES "^ARTIFACTCORE_(.+)_IMPL$")
-            foreach(_artifact_domain_source IN LISTS ${_artifact_domain_var})
-                file(REAL_PATH "${_artifact_domain_source}" _artifact_domain_source_real)
-                if(_artifact_domain_source_real STREQUAL _artifact_impl_real)
-                    string(REGEX REPLACE "^ARTIFACTCORE_(.+)_IMPL$" "\\1" _artifact_domain "${_artifact_domain_var}")
+    list(FIND _artifact_norm_impl_paths "${_artifact_impl_real}" _artifact_owner_index)
+    if(_artifact_owner_index GREATER_EQUAL 0)
+        list(GET _artifact_norm_impl_domains ${_artifact_owner_index} _artifact_domain)
                     if(_artifact_domain STREQUAL "AI" OR _artifact_domain STREQUAL "UI" OR
                        _artifact_domain STREQUAL "IPC" OR _artifact_domain STREQUAL "NLE" OR
                        _artifact_domain STREQUAL "VST3")
@@ -3985,22 +4133,11 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
                         set(_artifact_domain_target "${_artifact_domain_initial}${_artifact_domain_tail_lower}")
                     endif()
                     set(_artifact_owner_target_dir "ArtifactCore${_artifact_domain_target}.dir")
-                    break()
-                endif()
-            endforeach()
-            if(NOT _artifact_owner_target_dir STREQUAL "ArtifactCore.dir")
-                break()
-            endif()
-        endif()
-    endforeach()
-    file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/${_artifact_interface_relative}" _artifact_expected_interface)
-    get_cmake_property(_artifact_core_variables VARIABLES)
-    foreach(_artifact_domain_var IN LISTS _artifact_core_variables)
-        if(_artifact_domain_var MATCHES "^ARTIFACTCORE_(.+)_MODULES$")
-            foreach(_artifact_domain_interface IN LISTS ${_artifact_domain_var})
-                file(REAL_PATH "${_artifact_domain_interface}" _artifact_actual_interface)
-                if(_artifact_actual_interface STREQUAL _artifact_expected_interface)
-                    string(REGEX REPLACE "^ARTIFACTCORE_(.+)_MODULES$" "\\1" _artifact_domain "${_artifact_domain_var}")
+    endif()
+    _artifact_normalize_source_path("${CMAKE_CURRENT_SOURCE_DIR}/${_artifact_interface_relative}" _artifact_expected_interface)
+    list(FIND _artifact_norm_modules_paths "${_artifact_expected_interface}" _artifact_owner_index)
+    if(_artifact_owner_index GREATER_EQUAL 0)
+        list(GET _artifact_norm_modules_domains ${_artifact_owner_index} _artifact_domain)
                     if(_artifact_domain STREQUAL "AI" OR _artifact_domain STREQUAL "UI" OR
                        _artifact_domain STREQUAL "IPC" OR _artifact_domain STREQUAL "NLE" OR
                        _artifact_domain STREQUAL "VST3")
@@ -4016,14 +4153,7 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
                         set(_artifact_domain_target "${_artifact_domain_initial}${_artifact_domain_tail_lower}")
                     endif()
                     set(_artifact_owner_target_dir "ArtifactCore${_artifact_domain_target}.dir")
-                    break()
-                endif()
-            endforeach()
-            if(NOT _artifact_owner_target_dir STREQUAL "ArtifactCore.dir")
-                break()
-            endif()
-        endif()
-    endforeach()
+    endif()
     if(NOT _artifact_interface_owner_found AND
        _artifact_interface_relative MATCHES "^include/Utils/Localization\\.ixx$")
         set(_artifact_owner_target_dir "ArtifactCore.dir")
@@ -4036,6 +4166,12 @@ foreach(_artifact_module_reference IN LISTS ARTIFACTCORE_IMPLEMENTATION_MODULE_R
         # MeshImporter は ArtifactCoreMeshImport ライブラリへ分離済み
         # （CORE_MODULES から除外）。依存先も分離先ターゲットの dir を指す。
         set(_artifact_owner_target_dir "ArtifactCoreMeshImport.dir")
+    elseif(_artifact_interface_relative MATCHES "^include/EnvironmentVariable/")
+        set(_artifact_owner_target_dir "ArtifactCoreEnvironment.dir")
+    elseif(_artifact_interface_relative MATCHES "^include/Audio/")
+        set(_artifact_owner_target_dir "ArtifactCoreAudio.dir")
+    elseif(_artifact_interface_relative MATCHES "^include/Application/")
+        set(_artifact_owner_target_dir "ArtifactCoreConfiguration.dir")
     endif()
     # 同一実装ファイルへ複数の参照エントリ（所有モジュール＋import）があるため、
     # 上書きではなく蓄積する。上書きすると最後のエントリ以外（特に所有
@@ -4713,7 +4849,13 @@ FetchContent_Declare(
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR Build
 )
+# NOTE: sccache is intentionally not applied to Jolt: its CMake PCH
+# (/Yu cmake_pch) creation through sccache poisons the .pch for later
+# compiles with the wide-SLoc frontend (intrinsics constexpr conflicts).
 FetchContent_MakeAvailable(JoltPhysics)
+# NOTE: Unity builds are intentionally not enabled for Jolt: amalgamating
+# its SSE/AVX variant files redeclares intrinsics headers with conflicting
+# constexpr declarations. sccache (above) still applies.
 # Clang 24's experimental lifetime analyzer reports suggestion diagnostics
 # throughout the pinned Jolt 5.7.0 headers, promoted to errors by Jolt's
 # warning policy. Keep the exception local to this third-party target; retain
@@ -4726,6 +4868,11 @@ if(ARTIFACT_COMPILER_CLANG_CL)
         -Wno-lifetime-safety-invalidation
         -Wno-experimental-lifetime-safety-field-origin-escape
         -Wno-error=lifetime-safety-use-after-free
+        -Wno-c++98-compat
+        -Wno-c++98-compat-pedantic
+        -Wno-reserved-identifier
+        -Wno-reserved-macro-identifier
+        -Wno-pre-c++17-compat
     )
 endif()
 target_link_libraries(ArtifactCore PUBLIC Jolt)
@@ -5105,6 +5252,39 @@ target_include_directories(ArtifactCore PUBLIC ${_vcpkg_include_dir})
 
 message(STATUS "FFmpeg libraries linked: avcodec, avformat, avutil, swscale, swresample")
 
+# Shared Media Foundation support unit (plain TU in MFSupport.cpp).
+# Defined here so both ArtifactCore and the standalone
+# ArtifactProxyWorker (processed later at the root) can link it.
+if(ARTIFACT_FRONTEND_MSVC)
+    add_library(ArtifactMediaFoundation STATIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Codec/MFSupport.cpp"
+    )
+    set_target_properties(ArtifactMediaFoundation PROPERTIES
+        CXX_STANDARD 23
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+        FOLDER "ArtifactCore/Libraries"
+    )
+    target_include_directories(ArtifactMediaFoundation PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    )
+    target_link_libraries(ArtifactMediaFoundation PUBLIC
+        Qt6::Core
+        mfplat mfreadwrite mfuuid mf ole32
+    )
+    target_compile_options(ArtifactMediaFoundation PRIVATE
+        /utf-8 /WX- /wd5050 /Zc:__cplusplus /permissive- /EHsc
+    )
+    target_compile_definitions(ArtifactMediaFoundation PRIVATE
+        PLATFORM_WIN32
+        _WIN32_WINNT=0x0A00
+        WINVER=0x0A00
+        _UNICODE
+        UNICODE
+    )
+    target_link_libraries(ArtifactCore PRIVATE ArtifactMediaFoundation)
+endif()
+
 if(ARTIFACT_FRONTEND_MSVC)
     target_link_libraries(ArtifactCore PUBLIC
         mfplat
@@ -5376,7 +5556,8 @@ set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/UI/InputOperator.cpp"
         "/reference;Input.Operator=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreUI.dir/Input.Operator.ifc"
         "/reference;InputEvent=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreUI.dir/InputEvent.ifc"
         "/reference;Memory.SharedPtr=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Memory.SharedPtr.ifc"
-        "/reference;Container.Debug.Registry=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Container.Debug.Registry.ifc")
+        "/reference;Container.Debug.Registry=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Container.Debug.Registry.ifc"
+        "/reference;Core.ArtifactFunction=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreEnvironment.dir/Core.ArtifactFunction.ifc")
 set_source_files_properties(
     "${CMAKE_CURRENT_SOURCE_DIR}/src/UI/InputOperator.cpp"
     PROPERTIES CXX_SCAN_FOR_MODULES OFF)
@@ -5384,7 +5565,8 @@ set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/UI/InputOperator.cpp"
     APPEND PROPERTY OBJECT_DEPENDS
         "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreUI.dir/include/UI/InputEvent.ixx.obj"
         "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreUI.dir/include/UI/InputOperator.ixx.obj"
-        "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/src/Memory/SharedPtr.cppm.obj")
+        "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/src/Memory/SharedPtr.cppm.obj"
+        "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreEnvironment.dir/include/Core/ArtifactFunction.ixx.obj")
 set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/UI/InputOperatorManager.cpp"
     PROPERTY COMPILE_OPTIONS
         "/reference;Input.Surface.Manager=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreUI.dir/Input.Surface.Manager.ifc"
@@ -5542,12 +5724,14 @@ set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Plugin/PluginRegistry.cpp"
         "/reference;Utils.Optional=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Utils.Optional.ifc"
         "/reference;Core.ArtifactString=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.ArtifactString.ifc"
         "/reference;Core.ArtifactSet=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.ArtifactSet.ifc"
+        "/reference;Core.ArtifactUtility=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.ArtifactUtility.ifc"
         "/reference;Container.NameMap=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Container.NameMap.ifc")
 set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Plugin/PluginRegistry.cpp"
     APPEND PROPERTY OBJECT_DEPENDS
         "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCorePlugin.dir/include/Plugin/PluginRegistry.ixx.obj"
         "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCorePlugin.dir/include/Plugin/PluginCommon.ixx.obj"
         "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Core/ArtifactSet.ixx.obj"
+        "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Core/ArtifactUtility.ixx.obj"
         "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Container/NameMap.ixx.obj")
 set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Control/OscInput.cpp"
     APPEND PROPERTY COMPILE_OPTIONS
@@ -5570,6 +5754,7 @@ set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Export/Lottie/LottieExporte
         "/reference;Export.Lottie.Exporter=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreExport.dir/Export.Lottie.Exporter.ifc"
         "/reference;Export.Lottie.Types=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreExport.dir/Export.Lottie.Types.ifc"
         "/reference;Core.ArtifactHashMap=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.ArtifactHashMap.ifc"
+        "/reference;Core.ArtifactUtility=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Core.ArtifactUtility.ifc"
         "/reference;Container.NamedVector=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Container.NamedVector.ifc"
         "/reference;Container.Debug.Registry=${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/Container.Debug.Registry.ifc")
 set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Export/Lottie/LottieRigExporter.cpp"
@@ -5598,6 +5783,7 @@ set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Export/Lottie/LottieExporte
         "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCoreExport.dir/include/Export/Lottie/LottieTypes.ixx.obj"
         "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Geometry/InterpolationTypes.ixx.obj"
         "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Container/NamedVector.ixx.obj"
+        "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/include/Core/ArtifactUtility.ixx.obj"
         "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ArtifactCore.dir/src/Core/ArtifactHashMap.cppm.obj")
 set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Export/Lottie/LottieExporter.cpp"
     APPEND PROPERTY OBJECT_DEPENDS
@@ -6613,7 +6799,16 @@ target_include_directories(ArtifactCoreEnvironment PUBLIC "${CMAKE_CURRENT_SOURC
 if(ARTIFACT_FRONTEND_MSVC)
     target_compile_options(ArtifactCoreEnvironment PRIVATE /WX- /wd5050 $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/std:c++latest> $<$<BOOL:${ARTIFACT_COMPILER_MSVC_CL}>:/experimental:module> /Zc:__cplusplus /permissive- /EHsc)
 endif()
-
+# Consumers of this target's modules inherit Jolt's x86 ISA compile options
+# (PUBLIC INTERFACE), so their module usage hashes differed from this
+# provider and CMake generated compatibility BMI rebuilds. Match the ISA
+# set on Clang frontends so one provider BMI serves every consumer.
+if(ARTIFACT_COMPILER_CLANG_CL OR ARTIFACT_COMPILER_CLANG_GNU)
+    target_compile_options(ArtifactCoreEnvironment PRIVATE -mavx2 -mbmi -mpopcnt -mlzcnt -mf16c)
+endif()
+if(ARTIFACT_COMPILER_CLANG_CL)
+    target_compile_options(ArtifactCoreEnvironment PRIVATE /wd4324)
+endif()
 # Script.Expression.Evaluator imports EnvironmentVariable.  The aggregate
 # target must therefore build the split environment module before compiling
 # its consumers; an IFC path alone does not create a Ninja build edge.

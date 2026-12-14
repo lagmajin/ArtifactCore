@@ -26,6 +26,17 @@ public:
     int autoSaveIntervalMinutes() const;
     void setAutoSaveIntervalMinutes(int minutes);
 
+    bool autoSaveEnabled() const;
+    void setAutoSaveEnabled(bool enable);
+
+    int undoHistoryLimit() const;
+    void setUndoHistoryLimit(int entries);
+    int undoMemoryLimitMB() const;
+    void setUndoMemoryLimitMB(int megabytes);
+
+    int projectWorkingColorSpaceIndex() const;
+    void setProjectWorkingColorSpaceIndex(int index);
+
     bool loadLastProjectOnStartup() const;
     void setLoadLastProjectOnStartup(bool enable);
 

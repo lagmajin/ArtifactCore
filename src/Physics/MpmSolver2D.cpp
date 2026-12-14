@@ -157,9 +157,10 @@ double granularHenckyAcousticSpeedSquaredUpperBound(
         return std::numeric_limits<double>::quiet_NaN();
     }
 
-    // In the elastic principal basis, the weighted longitudinal tangent
-    // entries are sigma_i^2 * d^2(psi)/d(sigma_i)^2. The off-diagonal
-    // shear tangent has the repeated-stretch limit mu / sigma^2.
+    // In the elastic principal basis, the longitudinal tangent entries are
+    // d^2(psi)/d(sigma_i)^2 = ((lambda+2*mu) - tau_i) / sigma_i^2. The
+    // shear factor below is the divided difference of log stretch, with
+    // repeated-stretch limit mu / sigma^2.
     const double stretchDifference = sigma0 - sigma1;
     double shearFactor = 0.0;
     if (stretchDifference == 0.0) {
@@ -175,11 +176,27 @@ double granularHenckyAcousticSpeedSquaredUpperBound(
         return std::numeric_limits<double>::quiet_NaN();
     }
 
-    const double longitudinal0 = referenceLongitudinal - tau0;
-    const double longitudinal1 = referenceLongitudinal - tau1;
-    const double shear0 = shearFactor * sigma1 * sigma1;
-    const double shear1 = shearFactor * sigma0 * sigma0;
-    const double offDiagonal = lameLambda + shearFactor * sigma0 * sigma0 - tau0;
+    // Principal-basis tangent entries (verified against finite differences
+    // of the Hencky PK1 stress): longitudinal terms carry the 1/sigma_i^2
+    // push-forward weight, both shear terms equal shearFactor, and the
+    // cross term combines lambda/(sigma0*sigma1) with the rotated shear
+    // tangent ((p0-p1)/(sigma0-sigma1) - shearFactor), p_i = tau_i/sigma_i.
+    const double longitudinal0 =
+        (referenceLongitudinal - tau0) / (sigma0 * sigma0);
+    const double longitudinal1 =
+        (referenceLongitudinal - tau1) / (sigma1 * sigma1);
+    const double shear0 = shearFactor;
+    const double shear1 = shearFactor;
+    double crossShear = 0.0;
+    if (stretchDifference == 0.0) {
+        crossShear = (lameLambda + shearModulus - tau0) / (sigma0 * sigma0);
+    } else {
+        const double p0 = tau0 / sigma0;
+        const double p1 = tau1 / sigma1;
+        crossShear = (p0 - p1) / stretchDifference - shearFactor;
+    }
+    const double offDiagonal =
+        lameLambda / (sigma0 * sigma1) + crossShear;
 
     // For a current-space propagation direction n, the 2x2 acoustic tensor
     // has diagonal entries that are affine in cos^2(theta), plus an off-
@@ -308,22 +325,27 @@ MpmHenckyProjection2D projectMpmGranularHencky2D(
 }
 
 // ---- B-spline weight and derivative (quadratic, 2-cell support) ----
-// N(x)  domain: [-1.5, 1.5] in normalised coordinates r = x/dx
+// N(x)  domain: [-1.5, 1.5] in normalised coordinates r = x/dx.
+// Callers pass the world-space offset x (px); both helpers normalise by dx
+// so the kernel support and partition of unity hold for any cell size.
 
-float MpmSolver2D::weight(float r, float /*dx*/) {
-    float ra = std::abs(r);
+float MpmSolver2D::weight(float x, float dx) {
+    if (!(dx > 0.0f) || !std::isfinite(x)) return 0.0f;
+    float ra = std::abs(x / dx);
     if (ra >= 1.5f) return 0.0f;
     if (ra >= 0.5f) return 0.5f * (1.5f - ra) * (1.5f - ra);
     return 0.75f - ra * ra;
 }
 
-float MpmSolver2D::dweight(float r, float dx) {
+float MpmSolver2D::dweight(float x, float dx) {
+    if (!(dx > 0.0f) || !std::isfinite(x)) return 0.0f;
     float inv = 1.0f / dx;
-    float ra  = std::abs(r);
-    float sgn = (r > 0.0f) ? 1.0f : ((r < 0.0f) ? -1.0f : 0.0f);
+    float rn  = x * inv;
+    float ra  = std::abs(rn);
+    float sgn = (rn > 0.0f) ? 1.0f : ((rn < 0.0f) ? -1.0f : 0.0f);
     if (ra >= 1.5f) return 0.0f;
     if (ra >= 0.5f) return -(1.5f - ra) * sgn * inv;
-    return -2.0f * r * inv;
+    return -2.0f * rn * inv;
 }
 
 // ---- 2x2 polar decomposition via Newton iteration ----
@@ -437,7 +459,45 @@ bool MpmSolver2D::setGrid(float cellSize, int nx, int ny) {
     nx_ = safeNx;
     ny_ = safeNy;
     gridExpansionLimitReached_ = false;
+    ensureScatterScratch(nodeCount);
     return true;
+}
+
+void MpmSolver2D::ensureScatterScratch(std::size_t capacityNodes) {
+    // Bound total scratch nodes so huge grids degrade to fewer chunks
+    // instead of multiplying grid memory (20 bytes per node).
+    constexpr std::size_t kMaxScatterNodes = 2000000;
+    constexpr unsigned kMaxScatterChunks = 8;
+    unsigned chunks = kMaxScatterChunks;
+    if (capacityNodes > 0) {
+        const std::size_t byBudget = kMaxScatterNodes / capacityNodes;
+        chunks = byBudget == 0 ? 1u
+                 : static_cast<unsigned>(std::min<std::size_t>(byBudget, kMaxScatterChunks));
+    }
+    try {
+        if (scatterScratch_.size() < chunks) {
+            scatterScratch_.resize(chunks);
+        }
+        for (auto& scratch : scatterScratch_) {
+            if (scratch.size() < capacityNodes) {
+                scratch.resize(capacityNodes);
+            }
+        }
+    } catch (const std::bad_alloc&) {
+        scatterScratch_.clear();
+    }
+}
+
+unsigned MpmSolver2D::scatterChunkCountFor(std::size_t particleTotal) const noexcept {
+    constexpr std::size_t kParallelParticleThreshold = 4096;
+    if (particleTotal < kParallelParticleThreshold ||
+        particleTotal > 2000000000 ||
+        scatterScratch_.empty()) {
+        return 1;
+    }
+    const std::size_t wanted = (particleTotal + 1023) / 1024;
+    const std::size_t chunks = std::min<std::size_t>(wanted, scatterScratch_.size());
+    return chunks == 0 ? 1u : static_cast<unsigned>(chunks);
 }
 
 bool MpmSolver2D::reserveGridNodeCapacity(std::size_t maximumNodes) {
@@ -453,6 +513,7 @@ bool MpmSolver2D::reserveGridNodeCapacity(std::size_t maximumNodes) {
         return false;
     }
     gridExpansionLimitReached_ = false;
+    ensureScatterScratch(maximumNodes);
     return true;
 }
 
@@ -489,6 +550,10 @@ bool MpmSolver2D::setGranularFrictionAngle(float radians) noexcept {
         return false;
     }
     granularFrictionAngle_ = radians;
+    // Keep the grid-wall (floor) Coulomb coefficient coupled to the authored
+    // friction angle: mu = tan(phi), clamped to the legacy [0, 1] range used
+    // by the elastic wall damping path.
+    setBoundaryFriction(std::tan(radians));
     return true;
 }
 
@@ -1270,6 +1335,72 @@ void MpmSolver2D::addParticlesRandom(float cx, float cy, float radius,
 void MpmSolver2D::particleToGrid() {
     float dx  = cellSize_;
     float inv = 1.0f / dx;
+    // Granular mode uses PIC transfers (no APIC affine term): the affine
+    // velocity reconstructed from grid velocities amplifies the velocity
+    // discontinuities at the floor/toe contact and destabilizes settling
+    // piles, while PIC dissipation is appropriate for frictional settling.
+    const bool usePicTransfer = constitutiveModel_ ==
+        MpmConstitutiveModel::GranularDruckerPrager;
+
+    // Parallel scatter for large particle counts: each chunk accumulates
+    // into its own scratch grid, then a deterministic reduction merges them
+    // in chunk order. Small solves keep the serial path (bit-identical).
+    {
+        const std::size_t particleTotal = particles_.size();
+        const unsigned chunks = scatterChunkCountFor(particleTotal);
+        const std::size_t nodeCount =
+            static_cast<std::size_t>(nx_) * static_cast<std::size_t>(ny_);
+        if (chunks > 1 && scatterScratch_.size() >= chunks &&
+            scatterScratch_[0].size() >= nodeCount) {
+            Parallel::For(0, static_cast<int>(chunks),
+                          static_cast<int>(particleTotal), 1,
+                          [&](int chunk) {
+                auto& scratch = scatterScratch_[static_cast<std::size_t>(chunk)];
+                std::fill(scratch.begin(),
+                          scratch.begin() + static_cast<std::ptrdiff_t>(nodeCount),
+                          MpmGridNode{});
+                const std::size_t begin =
+                    particleTotal * static_cast<std::size_t>(chunk) / chunks;
+                const std::size_t end =
+                    particleTotal * static_cast<std::size_t>(chunk + 1) / chunks;
+                for (std::size_t pi = begin; pi < end; ++pi) {
+                    auto& p = particles_[pi];
+                    if (!p.active) continue;
+                    float fx = (p.pos.x - gridOrigin_.x) * inv;
+                    float fy = (p.pos.y - gridOrigin_.y) * inv;
+                    int ix = static_cast<int>(std::floor(fx));
+                    int iy = static_cast<int>(std::floor(fy));
+                    for (int dj = -1; dj <= 2; ++dj) {
+                        for (int di = -1; di <= 2; ++di) {
+                            int ni = ix + di;
+                            int nj = iy + dj;
+                            if (ni < 0 || ni >= nx_ || nj < 0 || nj >= ny_) continue;
+                            float rx = p.pos.x - (gridOrigin_.x + (static_cast<float>(ni) + 0.5f) * dx);
+                            float ry = p.pos.y - (gridOrigin_.y + (static_cast<float>(nj) + 0.5f) * dx);
+                            float w  = weight(rx, dx) * weight(ry, dx);
+                            if (w <= 0.0f) continue;
+                            MpmVec2 nodePos{ gridOrigin_.x + (static_cast<float>(ni) + 0.5f) * dx,
+                                             gridOrigin_.y + (static_cast<float>(nj) + 0.5f) * dx };
+                            MpmVec2 diff = nodePos - p.pos;
+                            MpmVec2 apicContrib = usePicTransfer ? MpmVec2{} : p.C * diff;
+                            int idx = ni + nj * nx_;
+                            scratch[idx].mass += w * p.mass;
+                            scratch[idx].vel += w * p.mass * (p.vel + apicContrib);
+                        }
+                    }
+                }
+            });
+            Parallel::ForSize(0, nodeCount, nodeCount, [&](std::size_t idx) {
+                auto& node = grid_[idx];
+                for (unsigned c = 0; c < chunks; ++c) {
+                    const auto& s = scatterScratch_[c][idx];
+                    node.mass += s.mass;
+                    node.vel += s.vel;
+                }
+            });
+            return;
+        }
+    }
 
     for (auto& p : particles_) {
         if (!p.active) continue;
@@ -1295,7 +1426,7 @@ void MpmSolver2D::particleToGrid() {
                 MpmVec2 nodePos{ gridOrigin_.x + (static_cast<float>(ni) + 0.5f) * dx,
                                  gridOrigin_.y + (static_cast<float>(nj) + 0.5f) * dx };
                 MpmVec2 diff = nodePos - p.pos;
-                MpmVec2 apicContrib = p.C * diff;
+                MpmVec2 apicContrib = usePicTransfer ? MpmVec2{} : p.C * diff;
 
                 int idx = ni + nj * nx_;
                 grid_[idx].mass += w * p.mass;
@@ -1311,6 +1442,69 @@ void MpmSolver2D::particleToGrid() {
 void MpmSolver2D::computeGridForces() {
     float dx  = cellSize_;
     float inv = 1.0f / dx;
+
+    // Parallel scatter mirror of particleToGrid(): per-chunk scratch grids
+    // plus a deterministic reduction over the force field only.
+    {
+        const std::size_t particleTotal = particles_.size();
+        const unsigned chunks = scatterChunkCountFor(particleTotal);
+        const std::size_t nodeCount =
+            static_cast<std::size_t>(nx_) * static_cast<std::size_t>(ny_);
+        if (chunks > 1 && scatterScratch_.size() >= chunks &&
+            scatterScratch_[0].size() >= nodeCount) {
+            Parallel::For(0, static_cast<int>(chunks),
+                          static_cast<int>(particleTotal), 1,
+                          [&](int chunk) {
+                auto& scratch = scatterScratch_[static_cast<std::size_t>(chunk)];
+                std::fill(scratch.begin(),
+                          scratch.begin() + static_cast<std::ptrdiff_t>(nodeCount),
+                          MpmGridNode{});
+                const std::size_t begin =
+                    particleTotal * static_cast<std::size_t>(chunk) / chunks;
+                const std::size_t end =
+                    particleTotal * static_cast<std::size_t>(chunk + 1) / chunks;
+                for (std::size_t pi = begin; pi < end; ++pi) {
+                    auto& p = particles_[pi];
+                    if (!p.active) continue;
+                    const MpmMat2 FpInverse = p.Fp.inverse();
+                    MpmMat2 Fe = p.F * FpInverse;
+                    MpmMat2 P  = firstPiolaKirchhoff(Fe);
+                    if (constitutiveModel_ == MpmConstitutiveModel::GranularDruckerPrager) {
+                        P = P * FpInverse.transpose();
+                    }
+                    float fx = (p.pos.x - gridOrigin_.x) * inv;
+                    float fy = (p.pos.y - gridOrigin_.y) * inv;
+                    int ix = static_cast<int>(std::floor(fx));
+                    int iy = static_cast<int>(std::floor(fy));
+                    for (int dj = -1; dj <= 2; ++dj) {
+                        for (int di = -1; di <= 2; ++di) {
+                            int ni = ix + di;
+                            int nj = iy + dj;
+                            if (ni < 0 || ni >= nx_ || nj < 0 || nj >= ny_) continue;
+                            float rx = p.pos.x - (gridOrigin_.x + (static_cast<float>(ni) + 0.5f) * dx);
+                            float ry = p.pos.y - (gridOrigin_.y + (static_cast<float>(nj) + 0.5f) * dx);
+                            float w  = weight(rx, dx);
+                            float dwx = dweight(rx, dx);
+                            float dwy = dweight(ry, dx);
+                            float gradW = dwx * weight(ry, dx);
+                            float gradH = w * dwy;
+                            float V = p.volume0;
+                            int idx = ni + nj * nx_;
+                            scratch[idx].force.x -= V * (P.m00 * gradW + P.m01 * gradH);
+                            scratch[idx].force.y -= V * (P.m10 * gradW + P.m11 * gradH);
+                        }
+                    }
+                }
+            });
+            Parallel::ForSize(0, nodeCount, nodeCount, [&](std::size_t idx) {
+                auto& node = grid_[idx];
+                for (unsigned c = 0; c < chunks; ++c) {
+                    node.force += scatterScratch_[c][idx].force;
+                }
+            });
+            return;
+        }
+    }
 
     for (auto& p : particles_) {
         if (!p.active) continue;
@@ -1407,8 +1601,10 @@ void MpmSolver2D::gridToParticle(float dt) {
         int iy = static_cast<int>(std::floor(fy));
 
         MpmVec2  newVel;
-        MpmMat2  newC;  // zero initialised
-        MpmMat2  gradV;
+        // MpmMat2's default is the identity, so accumulators must start at
+        // zero explicitly (identity gradV inflated F by (1+dt) per substep).
+        MpmMat2  newC = MpmMat2::zero();
+        MpmMat2  gradV = MpmMat2::zero();
 
         for (int dj = -1; dj <= 2; ++dj) {
             for (int di = -1; di <= 2; ++di) {
@@ -1443,11 +1639,14 @@ void MpmSolver2D::gridToParticle(float dt) {
                 MpmVec2 diff{ gridOrigin_.x + (static_cast<float>(ni) + 0.5f) * dx - p.pos.x,
                               gridOrigin_.y + (static_cast<float>(nj) + 0.5f) * dx - p.pos.y };
 
-                // APIC C update: outer product * w * 4/dx^2
-                newC.m00 += w * vNode.x * diff.x * dScale;
-                newC.m01 += w * vNode.x * diff.y * dScale;
-                newC.m10 += w * vNode.y * diff.x * dScale;
-                newC.m11 += w * vNode.y * diff.y * dScale;
+                // APIC C update: outer product * w * 4/dx^2. Granular mode
+                // stays on PIC above (newC remains zero); see particleToGrid.
+                if (!updateGranularDeformation) {
+                    newC.m00 += w * vNode.x * diff.x * dScale;
+                    newC.m01 += w * vNode.x * diff.y * dScale;
+                    newC.m10 += w * vNode.y * diff.x * dScale;
+                    newC.m11 += w * vNode.y * diff.y * dScale;
+                }
             }
         }
 
@@ -1481,7 +1680,7 @@ void MpmSolver2D::updateDeformationGradient(float dt) {
         int ix = static_cast<int>(std::floor(fx));
         int iy = static_cast<int>(std::floor(fy));
 
-        MpmMat2 gradV; // velocity gradient (dv/dx)
+        MpmMat2 gradV = MpmMat2::zero(); // velocity gradient (dv/dx)
 
         for (int dj = -1; dj <= 2; ++dj) {
             for (int di = -1; di <= 2; ++di) {
@@ -2610,6 +2809,20 @@ void MpmSolver2D::updateGranularTimeStepForState() noexcept {
                     std::max(acousticSpeedSquaredUpperBound, stateUpperBound);
             }
         }
+        // The plastic factor does not cancel from the current-configuration
+        // acoustic tensor: with Fe fixed, the largest wave stiffness scales
+        // by 1/sigma_p,min^2 (finite-difference verified). Ignoring it
+        // underbounds the CFL step for plastically compressed particles.
+        const MpmPositiveSingularValues2D plasticSingularValues =
+            positiveMpmSingularValues2D(particle.Fp);
+        double plasticAmplification = 1.0e12;
+        if (plasticSingularValues.valid &&
+            plasticSingularValues.singular1 > 0.0f) {
+            const double sigmaPMin =
+                static_cast<double>(plasticSingularValues.singular1);
+            plasticAmplification = 1.0 / (sigmaPMin * sigmaPMin);
+        }
+        acousticSpeedSquaredUpperBound *= plasticAmplification;
         const double particleWaveSpeedSquared =
             acousticSpeedSquaredUpperBound / density;
         if (!std::isfinite(particleWaveSpeedSquared) ||

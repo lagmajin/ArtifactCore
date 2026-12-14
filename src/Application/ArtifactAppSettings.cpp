@@ -25,6 +25,10 @@ void notifySettingsChanged() {
 void registerBuiltInConfigSchema() {
     auto& schema = ConfigSchema::instance();
     schema.registerProperty({"General/AutoSaveInterval", "Automatic save interval in minutes", QVariant::Int, 5, 1, 120});
+    schema.registerProperty({"General/AutoSaveEnabled", "Enable automatic saving", QVariant::Bool, true});
+    schema.registerProperty({"Undo/HistoryLimit", "Undo history entry limit", QVariant::Int, 100, 1, 10000});
+    schema.registerProperty({"Undo/MemoryLimitMB", "Undo history memory limit in megabytes", QVariant::Int, 256, 16, 8192});
+    schema.registerProperty({"Project/WorkingColorSpaceIndex", "Default working color space for new compositions", QVariant::Int, 5, 0, 6});
     schema.registerProperty({"General/DefaultFontFamily", "Default application font family", QVariant::String, QStringLiteral("Segoe UI")});
     schema.registerProperty({"General/LoadLastProject", "Load the last project on startup", QVariant::Bool, true});
     schema.registerProperty({"General/LanguageCode", "UI language code (empty follows the system locale)", QVariant::String, QString()});
@@ -261,6 +265,42 @@ int ArtifactAppSettings::autoSaveIntervalMinutes() const {
 
 void ArtifactAppSettings::setAutoSaveIntervalMinutes(int minutes) {
     impl_->store.setValue("General/AutoSaveInterval", minutes);
+    notifySettingsChanged();
+}
+
+bool ArtifactAppSettings::autoSaveEnabled() const {
+    return impl_->store.valueBool("General/AutoSaveEnabled", true);
+}
+
+void ArtifactAppSettings::setAutoSaveEnabled(bool enable) {
+    impl_->store.setValue("General/AutoSaveEnabled", enable);
+    notifySettingsChanged();
+}
+
+int ArtifactAppSettings::undoHistoryLimit() const {
+    return (int)impl_->store.valueInt64("Undo/HistoryLimit", 100);
+}
+
+void ArtifactAppSettings::setUndoHistoryLimit(int entries) {
+    impl_->store.setValue("Undo/HistoryLimit", entries);
+    notifySettingsChanged();
+}
+
+int ArtifactAppSettings::undoMemoryLimitMB() const {
+    return (int)impl_->store.valueInt64("Undo/MemoryLimitMB", 256);
+}
+
+void ArtifactAppSettings::setUndoMemoryLimitMB(int megabytes) {
+    impl_->store.setValue("Undo/MemoryLimitMB", megabytes);
+    notifySettingsChanged();
+}
+
+int ArtifactAppSettings::projectWorkingColorSpaceIndex() const {
+    return (int)impl_->store.valueInt64("Project/WorkingColorSpaceIndex", 5);
+}
+
+void ArtifactAppSettings::setProjectWorkingColorSpaceIndex(int index) {
+    impl_->store.setValue("Project/WorkingColorSpaceIndex", index);
     notifySettingsChanged();
 }
 

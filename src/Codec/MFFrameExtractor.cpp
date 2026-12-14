@@ -41,6 +41,9 @@ namespace ArtifactCore {
   double frameRate_ = 0.0;
   QString codecName_;
    int rotationDegrees_ = 0;
+   int stride_ = 0;
+   int64_t lastExtractedTimestamp_ = 0;
+   bool hasLastExtracted_ = false;
   
   // 出力設定
   OutputFormat outputFormat_ = OutputFormat::RGBA;
@@ -100,6 +103,7 @@ namespace ArtifactCore {
     duration_ = reader_.Duration();
     codecName_ = reader_.CodecName();
     rotationDegrees_ = reader_.RotationDegrees();
+    stride_ = reader_.Stride();
     return true;
    }
 
@@ -111,6 +115,8 @@ namespace ArtifactCore {
    frameRate_ = 0.0;
    codecName_.clear();
    rotationDegrees_ = 0;
+   stride_ = 0;
+   hasLastExtracted_ = false;
   }
   
    // 4バイト/ピクセルのフレームを時計回りに回転する。width/height は表示向きに更新される。
@@ -148,29 +154,41 @@ namespace ArtifactCore {
     lastError_ = "Video not opened";
     return nullptr;
    }
-   
-   const ULONGLONG startTimeMs = GetTickCount64();
-   
-   // シーク
-   PROPVARIANT var;
-   PropVariantInit(&var);
-   var.vt = VT_I8;
-   var.hVal.QuadPart = timestamp;
-   
-   HRESULT hr = reader_.sourceReader()->SetCurrentPosition(GUID_NULL, var);
-   PropVariantClear(&var);
-   
-   if (FAILED(hr)) {
-    lastError_ = QString("Seek failed: 0x%1").arg(hr, 0, 16);
+   if (timestamp < 0) {
+    lastError_ = "Negative timestamp";
     return nullptr;
    }
    
-   // SetCurrentPosition 直後は stream tick / empty sample が返ることがあるため、少し待つ。
-   // またキーフレームから復号が始まるため、目標時刻より前のサンプルを読み捨て、
-   // 目標時刻を含むフレーム（直前サンプルしか得られない場合はその直前フレーム）を返す。
+   const ULONGLONG startTimeMs = GetTickCount64();
+   
    const LONGLONG frameInterval = frameRate_ > 0.0
        ? static_cast<LONGLONG>(10000000.0 / frameRate_) : 0;
    const LONGLONG tolerance = frameInterval > 0 ? frameInterval : 1;
+
+   // 前フレームの直後を要求されている場合は seek せず逐次読みを継続する。
+   bool sequential = false;
+   if (hasLastExtracted_ && frameInterval > 0) {
+    int64_t difference = timestamp - (lastExtractedTimestamp_ + frameInterval);
+    if (difference < 0) {
+     difference = -difference;
+    }
+    sequential = difference <= tolerance;
+   }
+
+   HRESULT hr = S_OK;
+   if (!sequential) {
+    // シーク
+    PROPVARIANT var;
+    PropVariantInit(&var);
+    var.vt = VT_I8;
+    var.hVal.QuadPart = timestamp;
+    hr = reader_.sourceReader()->SetCurrentPosition(GUID_NULL, var);
+    PropVariantClear(&var);
+    if (FAILED(hr)) {
+     lastError_ = QString("Seek failed: 0x%1").arg(hr, 0, 16);
+     return nullptr;
+    }
+   }
    ComPtr<IMFSample> sample;
    ComPtr<IMFSample> fallbackSample;
    LONGLONG sampleTimestamp = 0;
@@ -261,27 +279,42 @@ namespace ArtifactCore {
    frame->height = outputHeight;
    frame->stride = stride;
    frame->timestamp = sampleTimestamp;
+   lastExtractedTimestamp_ = sampleTimestamp;
+   hasLastExtracted_ = true;
    frame->frameNumber = frameRate_ > 0.0
        ? static_cast<int>(sampleTimestamp * frameRate_ / 10000000)
        : 0;
    frame->data.resize(stride * outputHeight);
    
-   // データをコピー（RGB32 → RGBA）
+   // データをコピー（RGB32 → RGBA）。デコード行にはパディングがありうる。
+   const int sourceStride = stride_ > 0 ? stride_ : width_ * 4;
+   const size_t sourceBytesNeeded = static_cast<size_t>(std::max(0, sourceStride)) *
+       static_cast<size_t>(std::max(0, height_));
    if (outputWidth == width_ && outputHeight == height_) {
-    // サイズ分コピー
-    const size_t copySize = std::min<size_t>(currentLength, frame->data.size());
-    std::memcpy(frame->data.data(), data, copySize);
+    if (!data || currentLength < sourceBytesNeeded) {
+     frame->data.clear();
+     lastError_ = "Invalid decoded frame dimensions";
+     return nullptr;
+    }
+    if (sourceStride == width_ * 4) {
+     std::memcpy(frame->data.data(), data, frame->data.size());
+    } else {
+     // サイズ分コピー（行パディングを除去）
+     for (int y = 0; y < height_; ++y) {
+      std::memcpy(frame->data.data() + static_cast<size_t>(y) * static_cast<size_t>(stride),
+                  data + static_cast<size_t>(y) * static_cast<size_t>(sourceStride),
+                  static_cast<size_t>(width_) * 4u);
+     }
+    }
    } else {
-    // Media Foundation delivers a tightly packed BGRA/RGBA frame at the
-    // source dimensions.  Resample with nearest-neighbour here so the
-    // requested output dimensions do not produce a cropped or partially
-    // initialized frame.
-    const size_t sourceRowBytes = static_cast<size_t>(std::max(0, width_)) * 4u;
+    // Resample with nearest-neighbour here so the requested output
+    // dimensions do not produce a cropped or partially initialized frame.
+    const size_t sourceRowBytes = static_cast<size_t>(std::max(0, sourceStride));
     const size_t sourceBytes = sourceRowBytes * static_cast<size_t>(std::max(0, height_));
     if (data && sourceRowBytes > 0 && sourceBytes <= currentLength) {
       Parallel::For(0, outputHeight, outputWidth * outputHeight, [&](int y) {
        MediaFoundationSupport::ResizeNearestBGRARow(
-           data, width_, height_, width_ * 4,
+           data, width_, height_, sourceStride,
            frame->data.data() + static_cast<size_t>(y) * static_cast<size_t>(stride),
            outputWidth, y, outputHeight, stride);
       });

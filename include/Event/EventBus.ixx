@@ -82,8 +82,13 @@ public:
         requires std::invocable<Callable&, const Event&>
     Subscription subscribe(Callable&& callback) {
         registerTypeNameRaw(std::type_index(typeid(Event)), typeid(Event).name());
-        auto wrapped = [fn = std::decay_t<Callable>(std::forward<Callable>(callback))](const void* payload) mutable {
-            std::invoke(fn, *static_cast<const Event*>(payload));
+        // The decayed callable may be move-only (e.g. ArtifactFunction);
+        // hold it through a shared_ptr so the std::function stored by
+        // subscribeRaw only ever copies the pointer.
+        auto stored = std::make_shared<std::decay_t<Callable>>(
+            std::forward<Callable>(callback));
+        auto wrapped = [stored](const void* payload) mutable {
+            std::invoke(*stored, *static_cast<const Event*>(payload));
         };
         return subscribeRaw(std::type_index(typeid(Event)), std::move(wrapped));
     }

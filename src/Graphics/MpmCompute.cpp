@@ -65,20 +65,22 @@ float OrderedIntToFloat(uint i) {
     return asfloat(u);
 }
 
-// Quadratic B-spline. Mirrors the CPU kernel: the value weight intentionally
-// compares the raw world-space offset (same as MpmSolver2D::weight), while
-// the gradient applies the 1/cellSize factor like MpmSolver2D::dweight.
+// Quadratic B-spline. Mirrors the CPU kernel: callers pass the world-space
+// offset (px); both helpers normalise by CellSize so the kernel support and
+// partition of unity hold for any cell size. WeightGrad is dW/dx in world
+// units (the normalised derivative divided by CellSize).
 float WeightN(float r) {
-    float a = abs(r);
+    float a = abs(r) / CellSize;
     if (a >= 1.5) return 0.0;
     if (a >= 0.5) { float t = 1.5 - a; return 0.5 * t * t; }
     return 0.75 - a * a;
 }
 
 float WeightGrad(float r) {
-    float a = abs(r);
+    float rn = r / CellSize;
+    float a = abs(rn);
     if (a >= 1.5) return 0.0;
-    float sgn = (r > 0.0) ? 1.0 : ((r < 0.0) ? -1.0 : 0.0);
+    float sgn = (rn > 0.0) ? 1.0 : ((rn < 0.0) ? -1.0 : 0.0);
     if (a >= 0.5) return -(1.5 - a) * sgn / CellSize;
     return -2.0 * a * sgn / CellSize;
 }

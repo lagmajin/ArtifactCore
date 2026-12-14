@@ -419,6 +419,72 @@ QString shortcutIdKey(ShortcutId id)
         return QStringLiteral("LayerEditorShapeToggleClosed");
     case ShortcutId::LayerEditorShapeSelectAll:
         return QStringLiteral("LayerEditorShapeSelectAll");
+    case ShortcutId::TimelineFindNext:
+        return QStringLiteral("TimelineFindNext");
+    case ShortcutId::TimelineFindPrevious:
+        return QStringLiteral("TimelineFindPrevious");
+    case ShortcutId::TimelineFindNextEnter:
+        return QStringLiteral("TimelineFindNextEnter");
+    case ShortcutId::TimelineFindNextEnterPad:
+        return QStringLiteral("TimelineFindNextEnterPad");
+    case ShortcutId::TimelineFindPreviousEnter:
+        return QStringLiteral("TimelineFindPreviousEnter");
+    case ShortcutId::TimelineFindPreviousEnterPad:
+        return QStringLiteral("TimelineFindPreviousEnterPad");
+    case ShortcutId::WorkspaceDefaultMode:
+        return QStringLiteral("WorkspaceDefaultMode");
+    case ShortcutId::WorkspaceAnimationMode:
+        return QStringLiteral("WorkspaceAnimationMode");
+    case ShortcutId::WorkspaceCompositingMode:
+        return QStringLiteral("WorkspaceCompositingMode");
+    case ShortcutId::WorkspaceAudioMode:
+        return QStringLiteral("WorkspaceAudioMode");
+    case ShortcutId::CommandPaletteToggle:
+        return QStringLiteral("CommandPaletteToggle");
+    case ShortcutId::FocusModeToggle:
+        return QStringLiteral("FocusModeToggle");
+    case ShortcutId::FocusModeExit:
+        return QStringLiteral("FocusModeExit");
+    case ShortcutId::DockImmersiveToggle:
+        return QStringLiteral("DockImmersiveToggle");
+    case ShortcutId::FocusReviewPlayToggle:
+        return QStringLiteral("FocusReviewPlayToggle");
+    case ShortcutId::FocusReviewStepPrevious:
+        return QStringLiteral("FocusReviewStepPrevious");
+    case ShortcutId::FocusReviewStepNext:
+        return QStringLiteral("FocusReviewStepNext");
+    case ShortcutId::CurveEditorToggleBufferCurve:
+        return QStringLiteral("CurveEditorToggleBufferCurve");
+    case ShortcutId::CurveEditorToggleNormalizedView:
+        return QStringLiteral("CurveEditorToggleNormalizedView");
+    case ShortcutId::CurveEditorFrameSelection:
+        return QStringLiteral("CurveEditorFrameSelection");
+    case ShortcutId::CurveEditorSelectAllKeys:
+        return QStringLiteral("CurveEditorSelectAllKeys");
+    case ShortcutId::CurveEditorClearSelection:
+        return QStringLiteral("CurveEditorClearSelection");
+    case ShortcutId::CurveEditorSetKeyValuePrompt:
+        return QStringLiteral("CurveEditorSetKeyValuePrompt");
+    case ShortcutId::CurveEditorSetKeyFramePrompt:
+        return QStringLiteral("CurveEditorSetKeyFramePrompt");
+    case ShortcutId::CurveEditorDeleteKeys:
+        return QStringLiteral("CurveEditorDeleteKeys");
+    case ShortcutId::CurveEditorDeleteKeysBackspace:
+        return QStringLiteral("CurveEditorDeleteKeysBackspace");
+    case ShortcutId::CurveEditorDeleteKeysX:
+        return QStringLiteral("CurveEditorDeleteKeysX");
+    case ShortcutId::CurveEditorCopyKeys:
+        return QStringLiteral("CurveEditorCopyKeys");
+    case ShortcutId::CurveEditorPasteKeys:
+        return QStringLiteral("CurveEditorPasteKeys");
+    case ShortcutId::CurveEditorCloneKeys:
+        return QStringLiteral("CurveEditorCloneKeys");
+    case ShortcutId::LayerDeleteSelectedBackspace:
+        return QStringLiteral("LayerDeleteSelectedBackspace");
+    case ShortcutId::TimelineSetWorkAreaStart:
+        return QStringLiteral("TimelineSetWorkAreaStart");
+    case ShortcutId::TimelineSetWorkAreaEnd:
+        return QStringLiteral("TimelineSetWorkAreaEnd");
     case ShortcutId::Count:
         break;
     }
@@ -829,6 +895,72 @@ QString shortcutDisplayName(ShortcutId id)
         return QStringLiteral("Layer Editor Toggle Path Closed");
     case ShortcutId::LayerEditorShapeSelectAll:
         return QStringLiteral("Layer Editor Select All Shape Vertices");
+    case ShortcutId::TimelineFindNext:
+        return QStringLiteral("Timeline Find Next");
+    case ShortcutId::TimelineFindPrevious:
+        return QStringLiteral("Timeline Find Previous");
+    case ShortcutId::TimelineFindNextEnter:
+        return QStringLiteral("Timeline Find Next (Enter)");
+    case ShortcutId::TimelineFindNextEnterPad:
+        return QStringLiteral("Timeline Find Next (Enter Pad)");
+    case ShortcutId::TimelineFindPreviousEnter:
+        return QStringLiteral("Timeline Find Previous (Enter)");
+    case ShortcutId::TimelineFindPreviousEnterPad:
+        return QStringLiteral("Timeline Find Previous (Enter Pad)");
+    case ShortcutId::WorkspaceDefaultMode:
+        return QStringLiteral("Workspace Default Mode");
+    case ShortcutId::WorkspaceAnimationMode:
+        return QStringLiteral("Workspace Animation Mode");
+    case ShortcutId::WorkspaceCompositingMode:
+        return QStringLiteral("Workspace Compositing Mode");
+    case ShortcutId::WorkspaceAudioMode:
+        return QStringLiteral("Workspace Audio Mode");
+    case ShortcutId::CommandPaletteToggle:
+        return QStringLiteral("Command Palette Toggle");
+    case ShortcutId::FocusModeToggle:
+        return QStringLiteral("Focus Mode Toggle");
+    case ShortcutId::FocusModeExit:
+        return QStringLiteral("Focus Mode Exit");
+    case ShortcutId::DockImmersiveToggle:
+        return QStringLiteral("Dock Immersive Toggle");
+    case ShortcutId::FocusReviewPlayToggle:
+        return QStringLiteral("Focus Review Play Toggle");
+    case ShortcutId::FocusReviewStepPrevious:
+        return QStringLiteral("Focus Review Step Previous");
+    case ShortcutId::FocusReviewStepNext:
+        return QStringLiteral("Focus Review Step Next");
+    case ShortcutId::CurveEditorToggleBufferCurve:
+        return QStringLiteral("Curve Editor Toggle Buffer Curve");
+    case ShortcutId::CurveEditorToggleNormalizedView:
+        return QStringLiteral("Curve Editor Toggle Normalized View");
+    case ShortcutId::CurveEditorFrameSelection:
+        return QStringLiteral("Curve Editor Frame Selection");
+    case ShortcutId::CurveEditorSelectAllKeys:
+        return QStringLiteral("Curve Editor Select All Keys");
+    case ShortcutId::CurveEditorClearSelection:
+        return QStringLiteral("Curve Editor Clear Selection");
+    case ShortcutId::CurveEditorSetKeyValuePrompt:
+        return QStringLiteral("Curve Editor Set Key Value Prompt");
+    case ShortcutId::CurveEditorSetKeyFramePrompt:
+        return QStringLiteral("Curve Editor Set Key Frame Prompt");
+    case ShortcutId::CurveEditorDeleteKeys:
+        return QStringLiteral("Curve Editor Delete Keys");
+    case ShortcutId::CurveEditorDeleteKeysBackspace:
+        return QStringLiteral("Curve Editor Delete Keys (Backspace)");
+    case ShortcutId::CurveEditorDeleteKeysX:
+        return QStringLiteral("Curve Editor Delete Keys (X)");
+    case ShortcutId::CurveEditorCopyKeys:
+        return QStringLiteral("Curve Editor Copy Keys");
+    case ShortcutId::CurveEditorPasteKeys:
+        return QStringLiteral("Curve Editor Paste Keys");
+    case ShortcutId::CurveEditorCloneKeys:
+        return QStringLiteral("Curve Editor Clone Keys");
+    case ShortcutId::LayerDeleteSelectedBackspace:
+        return QStringLiteral("Layer Delete Selected (Backspace)");
+    case ShortcutId::TimelineSetWorkAreaStart:
+        return QStringLiteral("Timeline Set Work Area Start");
+    case ShortcutId::TimelineSetWorkAreaEnd:
+        return QStringLiteral("Timeline Set Work Area End");
     case ShortcutId::Count:
         break;
     }
@@ -1043,6 +1175,39 @@ std::array<ShortcutId, static_cast<std::size_t>(ShortcutId::Count)> allShortcutI
         ShortcutId::LayerEditorShapeExtrude,
         ShortcutId::LayerEditorShapeToggleClosed,
         ShortcutId::LayerEditorShapeSelectAll,
+        ShortcutId::TimelineFindNext,
+        ShortcutId::TimelineFindPrevious,
+        ShortcutId::TimelineFindNextEnter,
+        ShortcutId::TimelineFindNextEnterPad,
+        ShortcutId::TimelineFindPreviousEnter,
+        ShortcutId::TimelineFindPreviousEnterPad,
+        ShortcutId::WorkspaceDefaultMode,
+        ShortcutId::WorkspaceAnimationMode,
+        ShortcutId::WorkspaceCompositingMode,
+        ShortcutId::WorkspaceAudioMode,
+        ShortcutId::CommandPaletteToggle,
+        ShortcutId::FocusModeToggle,
+        ShortcutId::FocusModeExit,
+        ShortcutId::DockImmersiveToggle,
+        ShortcutId::FocusReviewPlayToggle,
+        ShortcutId::FocusReviewStepPrevious,
+        ShortcutId::FocusReviewStepNext,
+        ShortcutId::CurveEditorToggleBufferCurve,
+        ShortcutId::CurveEditorToggleNormalizedView,
+        ShortcutId::CurveEditorFrameSelection,
+        ShortcutId::CurveEditorSelectAllKeys,
+        ShortcutId::CurveEditorClearSelection,
+        ShortcutId::CurveEditorSetKeyValuePrompt,
+        ShortcutId::CurveEditorSetKeyFramePrompt,
+        ShortcutId::CurveEditorDeleteKeys,
+        ShortcutId::CurveEditorDeleteKeysBackspace,
+        ShortcutId::CurveEditorDeleteKeysX,
+        ShortcutId::CurveEditorCopyKeys,
+        ShortcutId::CurveEditorPasteKeys,
+        ShortcutId::CurveEditorCloneKeys,
+        ShortcutId::LayerDeleteSelectedBackspace,
+        ShortcutId::TimelineSetWorkAreaStart,
+        ShortcutId::TimelineSetWorkAreaEnd,
     };
 }
 
@@ -1099,7 +1264,7 @@ void ShortcutBindings::resetToDefaults()
     defaults_[index(ShortcutId::TimelineEaseOut)] = QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F9);
     defaults_[index(ShortcutId::TimelineEaseInOut)] = QKeySequence(Qt::Key_F9);
     defaults_[index(ShortcutId::TimelineToggleCurveEditor)] = QKeySequence(Qt::CTRL | Qt::Key_G);
-    defaults_[index(ShortcutId::TimelineToggleGraphMode)] = QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G);
+    defaults_[index(ShortcutId::TimelineToggleGraphMode)] = QKeySequence(Qt::Key_Tab);
     defaults_[index(ShortcutId::TimelineSelectionTool)] = QKeySequence(Qt::Key_V);
     defaults_[index(ShortcutId::TimelineHandTool)] = QKeySequence(Qt::Key_H);
     defaults_[index(ShortcutId::TimelineZoomTool)] = QKeySequence(Qt::Key_Z);
@@ -1283,6 +1448,71 @@ void ShortcutBindings::resetToDefaults()
     defaults_[index(ShortcutId::LayerEditorShapeExtrude)] = QKeySequence(Qt::Key_E);
     defaults_[index(ShortcutId::LayerEditorShapeToggleClosed)] = QKeySequence(Qt::Key_F);
     defaults_[index(ShortcutId::LayerEditorShapeSelectAll)] = QKeySequence(Qt::Key_A);
+    defaults_[index(ShortcutId::TimelineFindNext)] = QKeySequence(Qt::Key_F3);
+    defaults_[index(ShortcutId::TimelineFindPrevious)] =
+        QKeySequence(Qt::SHIFT | Qt::Key_F3);
+    defaults_[index(ShortcutId::TimelineFindNextEnter)] =
+        QKeySequence(Qt::Key_Return);
+    defaults_[index(ShortcutId::TimelineFindNextEnterPad)] =
+        QKeySequence(Qt::Key_Enter);
+    defaults_[index(ShortcutId::TimelineFindPreviousEnter)] =
+        QKeySequence(Qt::SHIFT | Qt::Key_Return);
+    defaults_[index(ShortcutId::TimelineFindPreviousEnterPad)] =
+        QKeySequence(Qt::SHIFT | Qt::Key_Enter);
+    defaults_[index(ShortcutId::WorkspaceDefaultMode)] =
+        QKeySequence(Qt::CTRL | Qt::Key_1);
+    defaults_[index(ShortcutId::WorkspaceAnimationMode)] =
+        QKeySequence(Qt::CTRL | Qt::Key_2);
+    defaults_[index(ShortcutId::WorkspaceCompositingMode)] =
+        QKeySequence(Qt::CTRL | Qt::Key_3);
+    defaults_[index(ShortcutId::WorkspaceAudioMode)] =
+        QKeySequence(Qt::CTRL | Qt::Key_4);
+    defaults_[index(ShortcutId::CommandPaletteToggle)] =
+        QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P);
+    defaults_[index(ShortcutId::FocusModeToggle)] =
+        QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F);
+    defaults_[index(ShortcutId::FocusModeExit)] = QKeySequence(Qt::Key_Escape);
+    defaults_[index(ShortcutId::DockImmersiveToggle)] =
+        QKeySequence(Qt::SHIFT | Qt::Key_Space);
+    defaults_[index(ShortcutId::FocusReviewPlayToggle)] =
+        QKeySequence(Qt::Key_Space);
+    defaults_[index(ShortcutId::FocusReviewStepPrevious)] =
+        QKeySequence(Qt::Key_Left);
+    defaults_[index(ShortcutId::FocusReviewStepNext)] =
+        QKeySequence(Qt::Key_Right);
+    defaults_[index(ShortcutId::CurveEditorToggleBufferCurve)] =
+        QKeySequence(Qt::Key_B);
+    defaults_[index(ShortcutId::CurveEditorToggleNormalizedView)] =
+        QKeySequence(Qt::Key_N);
+    defaults_[index(ShortcutId::CurveEditorFrameSelection)] =
+        QKeySequence(Qt::Key_F);
+    defaults_[index(ShortcutId::CurveEditorSelectAllKeys)] =
+        QKeySequence(Qt::Key_A);
+    defaults_[index(ShortcutId::CurveEditorClearSelection)] =
+        QKeySequence(Qt::Key_Escape);
+    defaults_[index(ShortcutId::CurveEditorSetKeyValuePrompt)] =
+        QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V);
+    defaults_[index(ShortcutId::CurveEditorSetKeyFramePrompt)] =
+        QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_F);
+    defaults_[index(ShortcutId::CurveEditorDeleteKeys)] =
+        QKeySequence(Qt::Key_Delete);
+    defaults_[index(ShortcutId::CurveEditorDeleteKeysBackspace)] =
+        QKeySequence(Qt::Key_Backspace);
+    defaults_[index(ShortcutId::CurveEditorDeleteKeysX)] =
+        QKeySequence(Qt::Key_X);
+    defaults_[index(ShortcutId::CurveEditorCopyKeys)] = QKeySequence(Qt::Key_C);
+    defaults_[index(ShortcutId::CurveEditorPasteKeys)] = QKeySequence(Qt::Key_V);
+    defaults_[index(ShortcutId::CurveEditorCloneKeys)] =
+        QKeySequence(Qt::SHIFT | Qt::Key_D);
+    defaults_[index(ShortcutId::LayerDeleteSelectedBackspace)] =
+        QKeySequence(Qt::Key_Backspace);
+    // B/N follow the AE work-area convention; I/O stay with the in/out
+    // point actions, which the input operator resolves first in the
+    // timeline context (the previous I/O defaults here were unreachable).
+    defaults_[index(ShortcutId::TimelineSetWorkAreaStart)] =
+        QKeySequence(Qt::Key_B);
+    defaults_[index(ShortcutId::TimelineSetWorkAreaEnd)] =
+        QKeySequence(Qt::Key_N);
 
     overrides_.fill(QKeySequence());
 }
@@ -1401,9 +1631,95 @@ bool ShortcutBindings::matches(const QKeyEvent* event, ShortcutId id) const
     }
 }
 
+bool ShortcutBindings::matchesInContext(const QKeyEvent* event, ShortcutId id,
+                                          const QString& activeContext) const
+{
+    if (!matches(event, id)) {
+        return false;
+    }
+    const QString context = shortcutContext(id);
+    return context == QStringLiteral("Global") || context == activeContext;
+}
+
 QString ShortcutBindings::shortcutText(ShortcutId id) const
 {
     return shortcut(id).toString(QKeySequence::NativeText);
+}
+
+QString ShortcutBindings::shortcutContext(ShortcutId id) const
+{
+    const int value = static_cast<int>(id);
+    if (id == ShortcutId::Undo || id == ShortcutId::Redo) return QStringLiteral("Global");
+    if (id == ShortcutId::ProjectClearSearch || id == ShortcutId::ProjectRefresh ||
+        id == ShortcutId::ProjectRevealInExplorer)
+        return QStringLiteral("Workspace.Project");
+    if (id == ShortcutId::TimelineFocusSearch || id == ShortcutId::TimelineClearSearch)
+        return QStringLiteral("Workspace.Timeline");
+    if (id == ShortcutId::CompositionImmersiveExit) return QStringLiteral("Viewport.Composition");
+    if (value >= static_cast<int>(ShortcutId::SelectionTool) &&
+        value <= static_cast<int>(ShortcutId::AnchorPointTool))
+        return QStringLiteral("Viewport.Composition");
+    if (id == ShortcutId::PlaybackToggle) return QStringLiteral("Global");
+    if (id == ShortcutId::LayerDeleteSelected ||
+        id == ShortcutId::LayerDeleteSelectedBackspace)
+        return QStringLiteral("Global");
+    if (value >= static_cast<int>(ShortcutId::TimelineCopySelectedKeyframes) &&
+        value <= static_cast<int>(ShortcutId::TimelinePreviousMarker))
+        return QStringLiteral("Workspace.Timeline");
+    if (value >= static_cast<int>(ShortcutId::ContentsViewerFit) &&
+        value <= static_cast<int>(ShortcutId::ContentsViewerViewer4))
+        return QStringLiteral("Panel.ContentsViewer");
+    if (value >= static_cast<int>(ShortcutId::ProjectExpandAll) &&
+        value <= static_cast<int>(ShortcutId::ProjectDeleteSelected))
+        return QStringLiteral("Workspace.Project");
+    if (value >= static_cast<int>(ShortcutId::AnimationAddKeyframe) &&
+        value <= static_cast<int>(ShortcutId::AnimationGoToLastKeyframe))
+        return QStringLiteral("Workspace.Timeline");
+    if (id == ShortcutId::EffectShowInspector) return QStringLiteral("Panel.Inspector");
+    if (id == ShortcutId::CompositionCreate || id == ShortcutId::CompositionColor)
+        return QStringLiteral("Workspace.Composition");
+    if (value >= static_cast<int>(ShortcutId::ViewZoomIn) &&
+        value <= static_cast<int>(ShortcutId::ViewToggleIsolation))
+        return QStringLiteral("Viewport.Composition");
+    if (value >= static_cast<int>(ShortcutId::RenderAddCurrentToQueue) &&
+        value <= static_cast<int>(ShortcutId::RenderStart))
+        return QStringLiteral("Workspace.Render");
+    if (value >= static_cast<int>(ShortcutId::LayerCreateSolid) &&
+        value <= static_cast<int>(ShortcutId::LayerDistributeSpacing))
+        return QStringLiteral("Panel.LayerTree");
+    if (value >= static_cast<int>(ShortcutId::ImportPlacementNextSizeMode) &&
+        value <= static_cast<int>(ShortcutId::ImportPlacementReset))
+        return QStringLiteral("Modal.Import");
+    if (value >= static_cast<int>(ShortcutId::ViewUndo) &&
+        value <= static_cast<int>(ShortcutId::ViewToggleCameraFrustum))
+        return QStringLiteral("Viewport.Composition");
+    if (id == ShortcutId::CompositionViewportMoveGizmo ||
+        id == ShortcutId::CompositionViewportRotateGizmo ||
+        id == ShortcutId::CompositionViewportScaleGizmo)
+        return QStringLiteral("Viewport.Composition");
+    if (id == ShortcutId::ViewDetachedTasks)
+        return QStringLiteral("Panel.DetachedTasks");
+    if (id >= ShortcutId::ViewToggleMagnifier &&
+        id <= ShortcutId::ViewToggleClippingWarnings)
+        return QStringLiteral("Viewport.Composition");
+    if (id >= ShortcutId::ExpressionComplete &&
+        id <= ShortcutId::ExpressionToggleWordWrap)
+        return QStringLiteral("Panel.ExpressionEditor");
+    if (id >= ShortcutId::LayerEditorFitToViewport &&
+        id <= ShortcutId::LayerEditorShapeSelectAll)
+        return QStringLiteral("Panel.LayerEditor");
+    if (id >= ShortcutId::WorkspaceDefaultMode &&
+        id <= ShortcutId::WorkspaceAudioMode)
+        return QStringLiteral("Global");
+    if (id == ShortcutId::CommandPaletteToggle)
+        return QStringLiteral("Global");
+    if (id >= ShortcutId::FocusModeToggle &&
+        id <= ShortcutId::DockImmersiveToggle)
+        return QStringLiteral("Global");
+    if (id >= ShortcutId::FocusReviewPlayToggle &&
+        id <= ShortcutId::FocusReviewStepNext)
+        return QStringLiteral("Global");
+    return QStringLiteral("Workspace.Timeline");
 }
 
 } // namespace ArtifactCore

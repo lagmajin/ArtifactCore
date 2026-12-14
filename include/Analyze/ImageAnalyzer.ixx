@@ -5,11 +5,9 @@ module;
 #include <cstddef>
 #include <cstdint>
 
-namespace ArtifactCore {
-struct ImageSurfaceView;
-struct ImageByteSurfaceView;
-}
 export module Analyze.Histogram;
+
+import Image.ImageSurfaceView;
 
 export namespace ArtifactCore {
 

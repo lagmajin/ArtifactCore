@@ -98,13 +98,13 @@ private:
 // ============================================================================
 
 /// カーブポイント
-struct CurvePoint {
+struct LevelsCurvePoint {
     QPointF point;       ///< 座標 (0-1, 0-1)
     bool selected = false;
     
-    CurvePoint() = default;
-    CurvePoint(double x, double y) : point(x, y) {}
-    CurvePoint(const QPointF& p) : point(p) {}
+    LevelsCurvePoint() = default;
+    LevelsCurvePoint(double x, double y) : point(x, y) {}
+    LevelsCurvePoint(const QPointF& p) : point(p) {}
 };
 
 /// 単一チャンネルのカーブ
@@ -130,8 +130,8 @@ public:
     int pointCount() const;
     
     /// ポイント取得
-    CurvePoint pointAt(int index) const;
-    QVector<CurvePoint> points() const;
+    LevelsCurvePoint pointAt(int index) const;
+    QVector<LevelsCurvePoint> points() const;
     
     /// 値を評価（0-1入力 → 0-1出力）
     double evaluate(double x) const;

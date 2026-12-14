@@ -1,5 +1,7 @@
 # Premium Effects Pack Implementation Memo
 
+**最終更新:** 2026-06-01
+
 This memo documents the mathematical formulations, stateful lifecycle rules, and file maps implemented for the four premium effects: Tilt-Shift, Anamorphic Flare, Duotone, and EdgeEcho.
 
 ---
@@ -18,8 +20,8 @@ To make CPU blurring extremely lightweight, we avoid per-pixel dynamic-radius bo
    - $I_{\text{out}} = I_{\text{src}} \cdot (1.0f - W) + I_{\text{blur}} \cdot W$
 
 ### File Map
-- Interface Partition: [TiltShift.ixx](file:///x:/Dev/ArtifactStudio/ArtifactCore/include/ImageProcessing/TiltShift.ixx)
-- Implementation Module: [TiltShift.cppm](file:///x:/Dev/ArtifactStudio/ArtifactCore/src/ImageProcessing/TiltShift.cppm)
+- Interface Partition: [TiltShift.ixx](../include/ImageProcessing/TiltShift.ixx)
+- Implementation Module: [TiltShift.cppm](../src/ImageProcessing/TiltShift.cpp)
 
 ---
 
@@ -37,8 +39,8 @@ Generates horizontal anamorphic cinema streaks from light sources.
    - $I_{\text{out}} = \text{clamp}(I_{\text{src}} + C_{\text{flare}} \cdot \text{tint} \cdot \text{intensity}, 0.0f, 1.0f)$
 
 ### File Map
-- Interface Partition: [AnamorphicFlare.ixx](file:///x:/Dev/ArtifactStudio/ArtifactCore/include/ImageProcessing/AnamorphicFlare.ixx)
-- Implementation Module: [AnamorphicFlare.cppm](file:///x:/Dev/ArtifactStudio/ArtifactCore/src/ImageProcessing/AnamorphicFlare.cppm)
+- Interface Partition: [AnamorphicFlare.ixx](../include/ImageProcessing/AnamorphicFlare.ixx)
+- Implementation Module: [AnamorphicFlare.cppm](../src/ImageProcessing/AnamorphicFlare.cpp)
 
 ---
 
@@ -54,8 +56,8 @@ Applies a two-color mapped gradient to image pixels based on their perceived bri
    - $I_{\text{out}} = \text{lerp}(I_{\text{src}}, C_{\text{mapped}}, \text{blend})$
 
 ### File Map
-- Interface Partition: [Duotone.ixx](file:///x:/Dev/ArtifactStudio/ArtifactCore/include/ImageProcessing/Duotone.ixx)
-- Implementation Module: [Duotone.cppm](file:///x:/Dev/ArtifactStudio/ArtifactCore/src/ImageProcessing/Duotone.cppm)
+- Interface Partition: [Duotone.ixx](../include/ImageProcessing/Duotone.ixx)
+- Implementation Module: [Duotone.cppm](../src/ImageProcessing/Duotone.cpp)
 
 ---
 
@@ -72,8 +74,8 @@ Creates glowing, temporal echoes of outlines that delay and wave.
 3. **Decay & Blend**: Decay history outline by `decay`, add current edge, and overlay `echoColor` onto the original canvas.
 
 ### File Map
-- Interface Partition: [EdgeEcho.ixx](file:///x:/Dev/ArtifactStudio/ArtifactCore/include/ImageProcessing/EdgeEcho.ixx)
-- Implementation Module: [EdgeEcho.cppm](file:///x:/Dev/ArtifactStudio/ArtifactCore/src/ImageProcessing/EdgeEcho.cppm)
+- Interface Partition: [EdgeEcho.ixx](../include/ImageProcessing/EdgeEcho.ixx)
+- Implementation Module: [EdgeEcho.cppm](../src/ImageProcessing/EdgeEcho.cpp)
 
 ---
 

@@ -40,6 +40,10 @@ public:
     close();
     lastError_.clear();
 
+    if (outputPath.isEmpty()) {
+      lastError_ = QStringLiteral("Output path is empty");
+      return false;
+    }
     if (!session_.ok()) {
       lastError_ = hrError(QStringLiteral("MFStartup"), session_.mfStartupHr());
       return false;

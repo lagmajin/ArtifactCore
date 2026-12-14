@@ -488,6 +488,9 @@ private:
     int ppc_ = 4; // particles per cell per dimension
     std::vector<MpmGridNode> grid_;
     bool gridExpansionLimitReached_ = false;
+    // Per-chunk accumulation grids for parallel P2G/force scatter. Sized by
+    // ensureScatterScratch() at grid setup time; empty means serial scatter.
+    std::vector<std::vector<MpmGridNode>> scatterScratch_;
 
     // particles
     std::vector<MpmParticle2D> particles_;
@@ -540,6 +543,8 @@ private:
 
     // internal helpers
     void resetGrid();
+    void ensureScatterScratch(std::size_t capacityNodes);
+    unsigned scatterChunkCountFor(std::size_t particleTotal) const noexcept;
     void particleToGrid();
     void computeGridForces();
     void updateGridVelocities(float dt);

@@ -4,6 +4,7 @@ module;
 #include <cstdint>
 #include <algorithm>
 #include <cmath>
+#include <atomic>
 #include "../Define/DllExportMacro.hpp"
 
 export module Audio.Effect.BassTreble;
