@@ -10,7 +10,6 @@ namespace ArtifactCore {
 SandSim2D::SandSim2D(int width, int height)
     : width_(width), height_(height), size_(width * height)
     , grid_(size_, SandMaterial::Empty)
-    , next_(size_, SandMaterial::Empty)
     , lifetime_(size_, 0)
     , updated_(size_, false)
     // Fixed default seed keeps playback/bake reproducible across runs;
@@ -37,6 +36,7 @@ bool SandSim2D::isEmpty(int x, int y) const {
 
 bool SandSim2D::isSwappable(int x, int y) const {
     if (!inBounds(x, y)) return false;
+    if (updated_[IX(x, y)]) return false;
     auto m = grid_[IX(x, y)];
     return m == SandMaterial::Empty || m == SandMaterial::Water || m == SandMaterial::Smoke || m == SandMaterial::Acid;
 }
@@ -107,71 +107,32 @@ void SandSim2D::igniteWood(int x, int y) {
     }
 }
 
-void SandSim2D::updateSand(int x, int y, SandMaterial mat) {
-    int idx = IX(x, y);
-
-    // Try fall straight down
-    if (isEmpty(x, y + 1)) {
-        next_[IX(x, y + 1)] = mat;
-        return;
-    }
-    // Swap with water below
-    if (inBounds(x, y + 1) && grid_[IX(x, y + 1)] == SandMaterial::Water) {
-        next_[IX(x, y + 1)] = mat;
-        next_[idx] = SandMaterial::Water;
-        return;
-    }
-    if (inBounds(x, y + 1) && grid_[IX(x, y + 1)] == SandMaterial::Acid) {
-        next_[IX(x, y + 1)] = mat;
-        next_[idx] = SandMaterial::Acid;
-        return;
-    }
-
-    // Slide diagonally
-    int dir = (rng_() % 2 == 0) ? -1 : 1;
-    if (isEmpty(x + dir, y + 1)) {
-        next_[IX(x + dir, y + 1)] = mat;
-        return;
-    }
-    if (isEmpty(x - dir, y + 1)) {
-        next_[IX(x - dir, y + 1)] = mat;
-        return;
-    }
-    // Stay in place
-    next_[idx] = mat;
+void SandSim2D::updateSand(int x, int y, SandMaterial) {
+    auto sink = [&](int nx) {
+        if (!isSwappable(nx, y + 1)) return false;
+        swapCells(x, y, nx, y + 1);
+        return true;
+    };
+    if (sink(x)) return;
+    const int dir = rng_() % 2 ? 1 : -1;
+    if (!sink(x + dir)) sink(x - dir);
 }
 
 void SandSim2D::updateWater(int x, int y) {
-    int idx = IX(x, y);
-
-    // Fall down
+    // Shared by water and acid. Swapping preserves the source material.
     if (isEmpty(x, y + 1)) {
-        next_[IX(x, y + 1)] = SandMaterial::Water;
+        swapCells(x, y, x, y + 1);
         return;
     }
-
-    // Slide diagonally down
-    int dir = (rng_() % 2 == 0) ? -1 : 1;
-    if (isEmpty(x + dir, y + 1)) {
-        next_[IX(x + dir, y + 1)] = SandMaterial::Water;
-        return;
+    const int dir = rng_() % 2 ? 1 : -1;
+    for (int ny : {y + 1, y}) {
+        for (int nx : {x + dir, x - dir}) {
+            if (isEmpty(nx, ny)) {
+                swapCells(x, y, nx, ny);
+                return;
+            }
+        }
     }
-    if (isEmpty(x - dir, y + 1)) {
-        next_[IX(x - dir, y + 1)] = SandMaterial::Water;
-        return;
-    }
-
-    // Spread horizontally
-    if (isEmpty(x + dir, y)) {
-        next_[IX(x + dir, y)] = SandMaterial::Water;
-        return;
-    }
-    if (isEmpty(x - dir, y)) {
-        next_[IX(x - dir, y)] = SandMaterial::Water;
-        return;
-    }
-
-    next_[idx] = SandMaterial::Water;
 }
 
 void SandSim2D::updateFire(int x, int y) {
@@ -179,7 +140,7 @@ void SandSim2D::updateFire(int x, int y) {
     uint8_t& life = lifetime_[idx];
 
     if (life == 0) {
-        next_[idx] = SandMaterial::Smoke;
+        grid_[idx] = SandMaterial::Smoke;
         lifetime_[idx] = static_cast<uint8_t>(rng_() % 80 + 30);
         return;
     }
@@ -196,18 +157,14 @@ void SandSim2D::updateFire(int x, int y) {
     }
 
     // Erratic upward movement
-    int nx = x + (rng_() % 3 - 1);
+    int nx = x + static_cast<int>(rng_() % 3) - 1;
     int ny = y - (rng_() % 2); // upward bias
     if (nx != x || ny != y) {
         if (inBounds(nx, ny) && isEmpty(nx, ny)) {
-            next_[IX(nx, ny)] = SandMaterial::Fire;
-            lifetime_[IX(nx, ny)] = life;
-            next_[idx] = SandMaterial::Empty;
+            swapCells(x, y, nx, ny);
             return;
         }
     }
-
-    next_[idx] = SandMaterial::Fire;
 }
 
 void SandSim2D::updateSmoke(int x, int y) {
@@ -215,34 +172,28 @@ void SandSim2D::updateSmoke(int x, int y) {
     uint8_t& life = lifetime_[idx];
 
     if (life == 0) {
-        next_[idx] = SandMaterial::Empty;
+        grid_[idx] = SandMaterial::Empty;
         return;
     }
     --life;
 
     // Rise with random drift
-    int nx = x + (rng_() % 3 - 1);
+    int nx = x + static_cast<int>(rng_() % 3) - 1;
     int ny = y - 1;
     if (inBounds(nx, ny) && isEmpty(nx, ny)) {
-        next_[IX(nx, ny)] = SandMaterial::Smoke;
-        lifetime_[IX(nx, ny)] = life;
+        swapCells(x, y, nx, ny);
         return;
     }
 
     // Try staying in place with slight horizontal drift
-    nx = x + (rng_() % 3 - 1);
+    nx = x + static_cast<int>(rng_() % 3) - 1;
     if (nx != x && inBounds(nx, y) && isEmpty(nx, y)) {
-        next_[IX(nx, y)] = SandMaterial::Smoke;
-        lifetime_[IX(nx, y)] = life;
+        swapCells(x, y, nx, y);
         return;
     }
-
-    next_[idx] = SandMaterial::Smoke;
 }
 
 void SandSim2D::updateAcid(int x, int y) {
-    int idx = IX(x, y);
-
     // Dissolve adjacent non-stone materials
     for (int dy = -1; dy <= 1; ++dy) {
         for (int dx = -1; dx <= 1; ++dx) {
@@ -252,42 +203,18 @@ void SandSim2D::updateAcid(int x, int y) {
             auto m = grid_[IX(ax, ay)];
             if (m != SandMaterial::Empty && m != SandMaterial::Stone && m != SandMaterial::Acid) {
                 if (rng_() % 3 == 0) {
-                    grid_[IX(ax, ay)] = SandMaterial::Empty;
+                    setCell(ax, ay, SandMaterial::Empty);
                 }
             }
         }
     }
 
-    // Fall like water
-    if (isEmpty(x, y + 1)) {
-        next_[IX(x, y + 1)] = SandMaterial::Acid;
-        return;
-    }
-    int dir = (rng_() % 2 == 0) ? -1 : 1;
-    if (isEmpty(x + dir, y + 1)) {
-        next_[IX(x + dir, y + 1)] = SandMaterial::Acid;
-        return;
-    }
-    if (isEmpty(x - dir, y + 1)) {
-        next_[IX(x - dir, y + 1)] = SandMaterial::Acid;
-        return;
-    }
-    if (isEmpty(x + dir, y)) {
-        next_[IX(x + dir, y)] = SandMaterial::Acid;
-        return;
-    }
-    if (isEmpty(x - dir, y)) {
-        next_[IX(x - dir, y)] = SandMaterial::Acid;
-        return;
-    }
-
-    next_[idx] = SandMaterial::Acid;
+    updateWater(x, y);
 }
 
 void SandSim2D::update(int substeps) {
     for (int step = 0; step < substeps; ++step) {
-        // Copy current to next (default: stay in place if not processed)
-        next_ = grid_;
+        // In-place swaps reserve moved particles until the next substep.
         std::fill(updated_.begin(), updated_.end(), false);
 
         // Process bottom-to-top for correct gravity
@@ -317,8 +244,6 @@ void SandSim2D::update(int substeps) {
                 }
             }
         }
-
-        grid_.swap(next_);
     }
 }
 
