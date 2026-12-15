@@ -36,9 +36,13 @@ bool SandSim2D::isEmpty(int x, int y) const {
 
 bool SandSim2D::isSwappable(int x, int y) const {
     if (!inBounds(x, y)) return false;
-    if (updated_[IX(x, y)]) return false;
-    auto m = grid_[IX(x, y)];
-    return m == SandMaterial::Empty || m == SandMaterial::Water || m == SandMaterial::Smoke || m == SandMaterial::Acid;
+    const int i = IX(x, y);
+    const auto m = grid_[i];
+    // Only particles need a movement lock. A vacancy may propagate up a
+    // falling column without moving any one grain twice.
+    if (m == SandMaterial::Empty) return true;
+    return !updated_[i] && (m == SandMaterial::Water || m == SandMaterial::Smoke ||
+                            m == SandMaterial::Acid);
 }
 
 void SandSim2D::swapCells(int x1, int y1, int x2, int y2) {
@@ -108,6 +112,12 @@ void SandSim2D::igniteWood(int x, int y) {
 }
 
 void SandSim2D::updateSand(int x, int y, SandMaterial) {
+    // Stagger submerged grains to model drag and avoid synchronized
+    // alternating sheets of displaced water and falling sand.
+    if (getCell(x, y + 1) == SandMaterial::Water &&
+        (getCell(x - 1, y) == SandMaterial::Sand || getCell(x + 1, y) == SandMaterial::Sand) &&
+        (rng_() & 3u) == 0u)
+        return;
     auto sink = [&](int nx) {
         if (!isSwappable(nx, y + 1)) return false;
         swapCells(x, y, nx, y + 1);
@@ -219,8 +229,11 @@ void SandSim2D::update(int substeps) {
 
         // Process bottom-to-top for correct gravity
         for (int y = height_ - 1; y >= 0; --y) {
-            for (int x = 0; x < width_; ++x) {
-                int idx = IX(x, y);
+            // Vary scan direction so lateral flow has no persistent preferred side.
+            const bool reverse = (rng_() & 1u) != 0;
+            for (int col = 0; col < width_; ++col) {
+                const int x = reverse ? width_ - 1 - col : col;
+                const int idx = IX(x, y);
                 if (updated_[idx]) continue;
 
                 switch (grid_[idx]) {
